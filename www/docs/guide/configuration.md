@@ -168,4 +168,4 @@ Each file resolves to the nearest config, so monorepos can keep different rules 
 
 ## Migrating from Stylelint
 
-Existing Stylelint JSON configs can usually be reused by renaming the file and updating any JavaScript plugin entries. See [From Stylelint](/guide/migration-from-stylelint), [Config file reference](/guide/config-reference) and the [rules reference](/rules/) for the full surface.
+Existing Stylelint JSON configs can usually be reused by renaming the file and updating any JavaScript plugin entries. See [From Stylelint](/guide/migration-from-stylelint), [Shareable config compatibility](/guide/shareable-configs), [Config file reference](/guide/config-reference) and the [rules reference](/rules/) for the full surface.

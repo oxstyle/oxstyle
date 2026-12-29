@@ -1,0 +1,12 @@
+{
+  "name": "stylelint-prettier",
+  "version": "5.1.0",
+  "type": "module",
+  "exports": {
+    "./recommended": "./recommended.js"
+  },
+  "peerDependencies": {
+    "prettier": ">=3.0.0",
+    "stylelint": ">=16.0.0"
+  }
+}

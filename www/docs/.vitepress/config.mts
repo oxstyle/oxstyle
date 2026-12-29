@@ -43,7 +43,10 @@ const guideSidebar = [
 
   {
     text: 'Migration',
-    items: [{ text: 'From Stylelint', link: '/guide/migration-from-stylelint' }],
+    items: [
+      { text: 'From Stylelint', link: '/guide/migration-from-stylelint' },
+      { text: 'Shareable configs', link: '/guide/shareable-configs' },
+    ],
   },
 
   {

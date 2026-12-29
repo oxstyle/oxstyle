@@ -1,0 +1,12 @@
+{
+  "name": "@stylistic/stylelint-config",
+  "version": "6.1.0",
+  "type": "module",
+  "exports": "./stylelint.config.js",
+  "peerDependencies": {
+    "stylelint": "^18.0.0"
+  },
+  "dependencies": {
+    "@stylistic/stylelint-plugin": "^6.0.0"
+  }
+}

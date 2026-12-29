@@ -1,0 +1,24 @@
+{
+  "name": "stylelint-config-recommended-vue",
+  "version": "2.0.0",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js"
+  },
+  "dependencies": {
+    "semver": "^7.3.5"
+  },
+  "peerDependencies": {
+    "postcss-html": "^2.0.0",
+    "stylelint": ">=16.0.0",
+    "stylelint-config-html": ">=2.0.0",
+    "stylelint-config-recommended": ">=14.0.0",
+    "stylelint-config-recommended-scss": ">=14.0.0"
+  },
+  "peerDependenciesMeta": {
+    "stylelint-config-recommended-scss": {
+      "optional": true
+    }
+  }
+}

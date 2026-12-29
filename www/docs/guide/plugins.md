@@ -48,7 +48,7 @@ Including `node_modules/...` path variants or `index.js` suffixes for those pack
 
 JavaScript plugins are not executed. Any other entry in `plugins` produces a warning and is ignored. The same applies to JavaScript custom syntax modules and Stylelint processors.
 
-If your config depends on a third-party JavaScript plugin, keep that rule in Stylelint or run both linters while you replace the plugin with built-in rules. There is no plugin API for adding new rules to Oxstyle at runtime.
+If your config depends on a third-party JavaScript plugin, keep that rule in Stylelint or run both linters while you replace the plugin with built-in rules. There is no plugin API for adding new rules to Oxstyle at runtime. See [Shareable config compatibility](/guide/shareable-configs) for tested outcomes of common config packages.
 
 ## Presets
 

@@ -123,6 +123,8 @@ Compare rule findings, positions and fixes. For supported rules, behavior follow
 | JavaScript custom syntax modules | Not loaded. Built-in syntaxes are available through `--custom-syntax`, `customSyntax` and `lang`. |
 | Processors | Ignored with a config warning. |
 
+See [Shareable config compatibility](/guide/shareable-configs) for the tested outcomes of common shareable config packages such as `@stylistic/stylelint-config`, `stylelint-prettier`, `stylelint-config-html` and `stylelint-config-recommended-vue`.
+
 ## Node API differences
 
 The `oxstyle` package exposes a Stylelint-compatible ESM API with `lint`, `resolveConfig`, `defineConfig` and `formatters` as named exports and a default export object. Import from `"oxstyle"` instead of `"stylelint"`:

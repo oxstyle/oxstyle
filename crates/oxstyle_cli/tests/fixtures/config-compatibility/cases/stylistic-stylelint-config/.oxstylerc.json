@@ -1,0 +1,5 @@
+{
+  "extends": [
+    "@stylistic/stylelint-config"
+  ]
+}
