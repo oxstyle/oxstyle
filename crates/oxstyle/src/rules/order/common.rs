@@ -1038,6 +1038,8 @@ pub enum PropertySortMode<'a> {
     },
 }
 
+const NO_ORDER: usize = usize::MAX;
+
 #[derive(Clone)]
 struct SortDeclaration<'a> {
     child_index: usize,
@@ -1045,9 +1047,15 @@ struct SortDeclaration<'a> {
     is_shorthand: bool,
     is_decl: bool,
     has_vendor_prefix: bool,
-    order_data: Option<usize>,
-    unspecified: SortUnspecified,
+    order_data: usize,
     initial_index: f64,
+}
+
+impl SortDeclaration<'_> {
+    #[inline]
+    fn has_order_data(&self) -> bool {
+        self.order_data != NO_ORDER
+    }
 }
 
 fn compare_declarations_alphabetically(
@@ -1085,6 +1093,7 @@ fn compare_declarations_alphabetically(
 fn compare_ordered_declarations(
     a: &SortDeclaration<'_>,
     b: &SortDeclaration<'_>,
+    unspecified: SortUnspecified,
 ) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     if a.is_decl && b.is_decl && a.unprefixed_name == b.unprefixed_name {
@@ -1095,34 +1104,29 @@ fn compare_ordered_declarations(
             return Ordering::Less;
         }
     }
-    if let (Some(a_order), Some(b_order)) = (a.order_data, b.order_data)
-        && a_order != b_order
-    {
-        return a_order.cmp(&b_order);
+    let a_has_order = a.has_order_data();
+    let b_has_order = b.has_order_data();
+    if a_has_order && b_has_order && a.order_data != b.order_data {
+        return a.order_data.cmp(&b.order_data);
     }
-    if a.unspecified == SortUnspecified::Bottom
-        || a.unspecified == SortUnspecified::BottomAlphabetical
-        || b.unspecified == SortUnspecified::BottomAlphabetical
+    if unspecified == SortUnspecified::Bottom || unspecified == SortUnspecified::BottomAlphabetical
     {
-        if a.order_data.is_some() && b.order_data.is_none() {
+        if a_has_order && !b_has_order {
             return Ordering::Less;
         }
-        if a.order_data.is_none() && b.order_data.is_some() {
+        if !a_has_order && b_has_order {
             return Ordering::Greater;
         }
     }
-    if a.unspecified == SortUnspecified::Top {
-        if a.order_data.is_some() && b.order_data.is_none() {
+    if unspecified == SortUnspecified::Top {
+        if a_has_order && !b_has_order {
             return Ordering::Greater;
         }
-        if a.order_data.is_none() && b.order_data.is_some() {
+        if !a_has_order && b_has_order {
             return Ordering::Less;
         }
     }
-    if a.unspecified == SortUnspecified::BottomAlphabetical
-        && a.order_data.is_none()
-        && b.order_data.is_none()
-    {
+    if unspecified == SortUnspecified::BottomAlphabetical && !a_has_order && !b_has_order {
         return compare_declarations_alphabetically(a, b);
     }
     a.initial_index
@@ -1170,7 +1174,8 @@ pub fn sort_properties<'a>(
         let is_shorthand = is_shorthand_key(normalized.as_ref());
         let order_data = expected_order
             .as_ref()
-            .and_then(|map| map.get(normalized.as_ref()).copied());
+            .and_then(|map| map.get(normalized.as_ref()).copied())
+            .unwrap_or(NO_ORDER);
         let base = SortDeclaration {
             child_index: index,
             unprefixed_name: normalized,
@@ -1178,7 +1183,6 @@ pub fn sort_properties<'a>(
             is_decl: true,
             has_vendor_prefix: !vendor_prefix(prop).is_empty(),
             order_data,
-            unspecified,
             initial_index: index as f64,
         };
 
@@ -1242,7 +1246,7 @@ pub fn sort_properties<'a>(
             declarations.sort_by(compare_declarations_alphabetically);
         }
         PropertySortMode::Ordered { .. } => {
-            declarations.sort_by(compare_ordered_declarations);
+            declarations.sort_by(|a, b| compare_ordered_declarations(a, b, unspecified));
         }
     }
 
