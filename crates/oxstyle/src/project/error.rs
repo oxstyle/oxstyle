@@ -58,6 +58,7 @@ pub enum UsageError {
     /// A malformed path or glob; the message comes from the walker/glob parser.
     InvalidGlob(String),
     SuppressionFileNotFound,
+    SuppressionFileNotFoundForPrune,
 }
 
 impl fmt::Display for UsageError {
@@ -76,6 +77,9 @@ impl fmt::Display for UsageError {
             Self::InvalidGlob(message) => f.write_str(message),
             Self::SuppressionFileNotFound => f.write_str(
                 "The suppressions file does not exist. Please run the command with \"--suppress\" or \"--suppress=<rule>\" to create it.",
+            ),
+            Self::SuppressionFileNotFoundForPrune => f.write_str(
+                "Cannot prune suppressions: the suppressions file does not exist. Run the command with \"--suppress\" or \"--suppress=<rule>\" to create it first.",
             ),
         }
     }
@@ -399,6 +403,14 @@ mod tests {
                 "Invalid fix mode: y",
             ),
             (UsageError::InvalidGlob("bad glob".into()), "bad glob"),
+            (
+                UsageError::SuppressionFileNotFound,
+                "The suppressions file does not exist. Please run the command with \"--suppress\" or \"--suppress=<rule>\" to create it.",
+            ),
+            (
+                UsageError::SuppressionFileNotFoundForPrune,
+                "Cannot prune suppressions: the suppressions file does not exist. Run the command with \"--suppress\" or \"--suppress=<rule>\" to create it first.",
+            ),
         ];
         for (error, expected) in cases {
             assert_eq!(error.to_string(), expected, "error: {error:?}");

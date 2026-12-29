@@ -35,6 +35,7 @@ const guideSidebar = [
       { text: 'Automatic fixes', link: '/guide/automatic-fixes' },
       { text: 'Ignore files', link: '/guide/ignore-files' },
       { text: 'Inline ignore comments', link: '/guide/ignore-comments' },
+      { text: 'Bulk suppressions', link: '/guide/suppressions' },
       { text: 'Output formats', link: '/guide/output-formats' },
       { text: 'Caching', link: '/guide/caching' },
       { text: 'Syntaxes & embedded styles', link: '/guide/syntaxes' },

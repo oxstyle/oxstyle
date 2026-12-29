@@ -62,10 +62,11 @@ npx oxstyle --stdin --stdin-filename styles.css --fix < styles.css > styles.fixe
 | `--quiet-deprecation-warnings` | Accepted for Stylelint CLI compatibility. |
 | `--suppress[=<rule>]` | Suppress all problems or only those for the named rule (repeatable), and record them in the suppressions file. Not allowed with stdin input. |
 | `--suppress-location <PATH>` | Suppressions file or directory (default `oxstyle-suppressions.json`). A missing explicit file exits `64`; a directory uses `oxstyle-suppressions.json` inside it. |
+| `--prune-suppressions` | Remove stale entries from the suppressions file without recording new problems. Removes empty rule maps and file entries, preserves active counts, and honors `--suppress-location`. |
 
 Reports are written to stderr. `--fix` does not suppress the report for remaining problems; if error-severity problems remain, the run still exits with code `2`. Warning-severity problems alone exit `0` unless `--max-warnings` is set. See [Automatic fixes](/guide/automatic-fixes) and [Output formats](/guide/output-formats).
 
-Suppressions are experimental: `--suppress` and `--suppress-location` print the experimental notice to stderr. `--suppress` and `--suppress=<rule>` cannot be combined or used with piped input; both exit `64`. When a suppressions file exists, its counts are applied on every run and unused entries are pruned when recording new suppressions.
+Suppressions are experimental: `--suppress`, `--suppress-location` and `--prune-suppressions` print the experimental notice to stderr. `--suppress` and `--suppress=<rule>` cannot be combined or used with piped input; both exit `64`. When a suppressions file exists, its counts are applied on every run and unused entries are pruned when recording new suppressions. `--prune-suppressions` removes stale entries explicitly without recording new problems and exits `64` when the suppressions file does not exist; it cannot be combined with `--suppress` or used with piped input. `--fix` never edits the suppressions file automatically. On a normal run with an active suppressions file, stale entries produce a `warning`-severity diagnostic with rule `suppressions` pointing to `oxstyle --prune-suppressions`; normal lint findings are still reported. See [Bulk suppressions](/guide/suppressions).
 
 `--fix=lax` recovers files with syntax errors and applies fixes, while strict mode does not fix files with any syntax error.
 

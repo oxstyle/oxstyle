@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -258,6 +258,113 @@ test('suppress options create and apply suppressions', async (t) => {
     () => lint({ cwd, files: ['a.css'], config, suppressLocation: location }),
     /Failed to parse suppressions file at/,
   )
+})
+
+test('pruneSuppressions removes stale entries and reports stale diagnostics', async (t) => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oxstyle-prune-')))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  writeFileSync(join(cwd, 'a.css'), 'a {}')
+  writeFileSync(join(cwd, 'clean.css'), 'a { color: red; }')
+  const location = join(cwd, 'suppressions.json')
+  const config = { rules: { 'block-no-empty': true, 'color-no-invalid-hex': true } }
+  const original = JSON.stringify(
+    {
+      'a.css': {
+        'block-no-empty': { count: 2 },
+        'color-no-invalid-hex': { count: 1 },
+      },
+    },
+    null,
+    2,
+  )
+  writeFileSync(location, original)
+
+  const stale = await lint({ cwd, files: ['a.css'], config, suppressLocation: location })
+  assert.equal(stale.errored, false)
+  assert.equal(stale.results[0].warnings.length, 1)
+  const diagnostic = stale.results[0].warnings[0]
+  assert.equal(diagnostic.rule, 'suppressions')
+  assert.equal(diagnostic.severity, 'warning')
+  assert.match(diagnostic.text, /Stale suppressions in 1 file/)
+  assert.match(diagnostic.text, /color-no-invalid-hex/)
+  assert.match(diagnostic.text, /--prune-suppressions/)
+  assert.match(stale.report, /--prune-suppressions/)
+  assert.equal(readFileSync(location, 'utf8'), original)
+
+  const pruned = await lint({
+    cwd,
+    files: ['a.css', 'clean.css'],
+    config,
+    suppressLocation: location,
+    pruneSuppressions: true,
+  })
+  assert.equal(pruned.errored, false)
+  assert.deepEqual(pruned.results.flatMap((result) => result.warnings), [])
+  assert.deepEqual(JSON.parse(readFileSync(location, 'utf8')), {
+    'a.css': { 'block-no-empty': { count: 2 } },
+  })
+  const afterPrune = readFileSync(location, 'utf8')
+  await lint({
+    cwd,
+    files: ['a.css', 'clean.css'],
+    config,
+    suppressLocation: location,
+    pruneSuppressions: true,
+  })
+  assert.equal(readFileSync(location, 'utf8'), afterPrune)
+
+  const missing = join(cwd, 'missing.json')
+  await assert.rejects(
+    () => lint({ cwd, files: ['a.css'], config, suppressLocation: missing, pruneSuppressions: true }),
+    /suppressions file does not exist/,
+  )
+  assert.equal(existsSync(missing), false)
+
+  writeFileSync(location, 'not json')
+  await assert.rejects(
+    () => lint({ cwd, files: ['a.css'], config, suppressLocation: location, pruneSuppressions: true }),
+    /Failed to parse suppressions file at/,
+  )
+  assert.equal(readFileSync(location, 'utf8'), 'not json')
+})
+
+test('CLI and Node pruneSuppressions produce the same suppressions file', async (t) => {
+  const project = cliProject(t, {
+    '.oxstylerc.json': JSON.stringify({
+      rules: { 'block-no-empty': true, 'color-no-invalid-hex': true },
+    }),
+    'a.css': 'a {}',
+    'clean.css': 'a { color: red; }',
+  })
+  const location = join(project.cwd, 'suppressions.json')
+  const initial = JSON.stringify({
+    'a.css': {
+      'block-no-empty': { count: 2 },
+      'color-no-invalid-hex': { count: 1 },
+    },
+    'clean.css': {},
+    'gone.css': { 'block-no-empty': { count: 1 } },
+  })
+
+  writeFileSync(location, initial)
+  await lint({
+    cwd: project.cwd,
+    files: ['a.css', 'clean.css'],
+    config: { rules: { 'block-no-empty': true, 'color-no-invalid-hex': true } },
+    suppressLocation: location,
+    pruneSuppressions: true,
+  })
+  const fromNode = readFileSync(location, 'utf8')
+
+  writeFileSync(location, initial)
+  const result = project.run([
+    '--prune-suppressions',
+    `--suppress-location=${location}`,
+    'a.css',
+    'clean.css',
+  ])
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(readFileSync(location, 'utf8'), fromNode)
 })
 
 test('languageOptions and referenceFiles reach rules through the Node API', async (t) => {

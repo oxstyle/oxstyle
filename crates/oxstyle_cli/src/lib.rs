@@ -357,6 +357,12 @@ struct Cli {
     suppress_location: Option<String>,
 
     #[arg(
+        long,
+        help = "Remove stale entries from the suppressions file without recording new problems"
+    )]
+    prune_suppressions: bool,
+
+    #[arg(
         short = 'o',
         long,
         help = "Also write the (uncolored) report to this file"
@@ -999,6 +1005,16 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
             "The --suppress and --suppress=<rule> options cannot be used with piped-in code.",
         ));
     }
+    if cli.prune_suppressions && (suppress_all || !suppress_rules.is_empty()) {
+        return Err(CliError::usage(
+            "The --prune-suppressions option cannot be combined with --suppress or --suppress=<rule>.",
+        ));
+    }
+    if cli.prune_suppressions && cli.paths.is_empty() {
+        return Err(CliError::usage(
+            "The --prune-suppressions option cannot be used with piped-in code.",
+        ));
+    }
     if let Some(name) = cli.custom_syntax.as_deref()
         && syntax_from_name(name).is_none()
     {
@@ -1084,6 +1100,7 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
             all: suppress_all,
             location: cli.suppress_location.take(),
             rules: suppress_rules,
+            prune: cli.prune_suppressions,
         },
         cache: RunCache {
             location: cli.cache_location.take(),

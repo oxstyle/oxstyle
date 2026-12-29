@@ -61,6 +61,7 @@ Next steps:
 - [Automatic fixes](/guide/automatic-fixes) with strict and lax modes, fix passes and rollback on broken syntax.
 - [Ignore files](/guide/ignore-files) for `.oxstyleignore`, `.stylelintignore`, `ignoreFiles` and command-line patterns.
 - [Inline ignore comments](/guide/ignore-comments) compatible with `oxstyle-disable*` and `stylelint-disable*`.
+- [Bulk suppressions](/guide/suppressions) for recording existing debt, diagnosing stale entries and pruning them explicitly.
 - [Output formats](/guide/output-formats) for terminal, JSON, TAP, Unix, agent, GitHub and GitLab reports.
 - [Caching](/guide/caching) for repeated runs over large trees.
 - [Syntaxes & embedded styles](/guide/syntaxes) for CSS, PostCSS, SCSS, Sass, Less, Vue, Svelte, Astro and HTML.

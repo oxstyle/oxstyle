@@ -214,6 +214,10 @@ const resolvedOptions: LinterOptions = {
   ignorePattern: ["**/*.min.css"],
   maxWarnings: 0,
   customSyntax: syntaxName,
+  suppressAll: false,
+  suppressLocation: "oxstyle-suppressions.json",
+  suppressRule: ["block-no-empty"],
+  pruneSuppressions: false,
 };
 const promisedOptions: LinterOptions = { code: "a {}", formatter: promisedFormatter };
 void resolvedOptions;

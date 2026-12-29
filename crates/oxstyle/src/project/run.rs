@@ -161,6 +161,8 @@ pub struct SuppressionOptions {
     pub all: bool,
     pub location: Option<String>,
     pub rules: Vec<String>,
+    /// Remove stale entries without recording new problems.
+    pub prune: bool,
 }
 
 /// One complete lint run request.
@@ -1044,6 +1046,7 @@ mod tests {
                 all: true,
                 location: Some(location.display().to_string()),
                 rules: Vec::new(),
+                prune: false,
             },
             vec![dir.path().join("a.css")],
         )
@@ -1058,6 +1061,7 @@ mod tests {
                 all: false,
                 location: Some(location.display().to_string()),
                 rules: vec!["color-no-invalid-hex".into()],
+                prune: false,
             },
             vec![dir.path().join("c.css")],
         )
@@ -1070,6 +1074,7 @@ mod tests {
                 all: false,
                 location: Some(location.display().to_string()),
                 rules: vec!["block-no-empty".into()],
+                prune: false,
             },
             vec![dir.path().join("b.css")],
         )
@@ -1092,6 +1097,7 @@ mod tests {
                 all: true,
                 location: None,
                 rules: Vec::new(),
+                prune: false,
             },
             vec![dir.path().join("a.css")],
         )
@@ -1114,6 +1120,7 @@ mod tests {
                 all: false,
                 location: Some(missing.display().to_string()),
                 rules: Vec::new(),
+                prune: false,
             },
             vec![dir.path().join("a.css")],
         )
@@ -1130,6 +1137,7 @@ mod tests {
                 all: false,
                 location: Some(location.display().to_string()),
                 rules: Vec::new(),
+                prune: false,
             },
             vec![dir.path().join("a.css")],
         )
@@ -1139,6 +1147,345 @@ mod tests {
                 .to_string()
                 .contains("Failed to parse suppressions file at")
         );
+    }
+
+    #[test]
+    fn suppressions_normal_run_reports_stale_entries_without_pruning() {
+        let dir = TempDir::new("suppressions-stale");
+        fs::write(dir.path().join("a.css"), "a {}").unwrap();
+        let location = dir.path().join("suppressions.json");
+        let original = r#"{
+  "a.css": {
+    "block-no-empty": { "count": 2 },
+    "color-no-invalid-hex": { "count": 1 }
+  }
+}
+"#;
+        fs::write(&location, original).unwrap();
+        let build_request = || {
+            let mut request = request(
+                dir.path(),
+                RunInput::Files(vec![dir.path().join("a.css")]),
+                RunConfig::Inline {
+                    value: json!({
+                        "rules": {
+                            "block-no-empty": true,
+                            "color-no-invalid-hex": true
+                        }
+                    }),
+                    basedir: Some(dir.path().to_path_buf()),
+                },
+            );
+            request.suppressions = SuppressionOptions {
+                all: false,
+                location: Some(location.display().to_string()),
+                rules: Vec::new(),
+                prune: false,
+            };
+            request
+        };
+
+        let output = run(build_request()).unwrap();
+        let warnings = &output.files[0].linted.as_ref().unwrap().warnings;
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let stale = &warnings[0];
+        assert_eq!(stale.rule, "suppressions");
+        assert_eq!(stale.severity, "warning");
+        assert!(
+            stale.text.contains("Stale suppressions in 1 file"),
+            "{}",
+            stale.text
+        );
+        assert!(
+            stale.text.contains("color-no-invalid-hex"),
+            "{}",
+            stale.text
+        );
+        assert!(
+            stale.text.contains("--prune-suppressions"),
+            "{}",
+            stale.text
+        );
+        assert_eq!(fs::read_to_string(&location).unwrap(), original);
+    }
+
+    #[test]
+    fn prune_suppressions_removes_stale_entries_and_preserves_active_counts() {
+        let dir = TempDir::new("suppressions-prune");
+        fs::write(dir.path().join("a.css"), "a {}").unwrap();
+        fs::write(dir.path().join("clean.css"), "a { color: red; }").unwrap();
+        let location = dir.path().join("oxstyle-suppressions.json");
+        fs::write(
+            &location,
+            r#"{
+  "a.css": {
+    "block-no-empty": { "count": 2 },
+    "color-no-invalid-hex": { "count": 1 }
+  },
+  "clean.css": {},
+  "gone.css": { "block-no-empty": { "count": 1 } }
+}"#,
+        )
+        .unwrap();
+        let build_request = || {
+            let mut request = request(
+                dir.path(),
+                RunInput::Files(vec![dir.path().join("a.css"), dir.path().join("clean.css")]),
+                RunConfig::Inline {
+                    value: json!({
+                        "rules": {
+                            "block-no-empty": true,
+                            "color-no-invalid-hex": true
+                        }
+                    }),
+                    basedir: Some(dir.path().to_path_buf()),
+                },
+            );
+            request.suppressions = SuppressionOptions {
+                all: false,
+                location: None,
+                rules: Vec::new(),
+                prune: true,
+            };
+            request
+        };
+
+        let output = run(build_request()).unwrap();
+        assert!(output.suppressions_active);
+        assert!(output.files[0].linted.as_ref().unwrap().warnings.is_empty());
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&location).unwrap()).unwrap();
+        assert_eq!(
+            saved,
+            json!({
+                "a.css": {
+                    "block-no-empty": { "count": 2 }
+                }
+            })
+        );
+        let after_first = fs::read_to_string(&location).unwrap();
+        let output = run(build_request()).unwrap();
+        assert!(output.files[0].linted.as_ref().unwrap().warnings.is_empty());
+        assert_eq!(fs::read_to_string(&location).unwrap(), after_first);
+    }
+
+    #[test]
+    fn prune_suppressions_cleans_empty_root_and_rejects_missing_or_malformed_files() {
+        let dir = TempDir::new("suppressions-prune-errors");
+        fs::write(dir.path().join("a.css"), "a { color: red; }").unwrap();
+        let default_location = dir.path().join("oxstyle-suppressions.json");
+        fs::write(
+            &default_location,
+            r#"{"a.css":{"block-no-empty":{"count":1}}}"#,
+        )
+        .unwrap();
+        let lint = |options: SuppressionOptions, files: Vec<PathBuf>| {
+            let mut request = request(
+                dir.path(),
+                RunInput::Files(files),
+                RunConfig::Inline {
+                    value: json!({"rules": {"block-no-empty": true}}),
+                    basedir: Some(dir.path().to_path_buf()),
+                },
+            );
+            request.suppressions = options;
+            run(request)
+        };
+        let prune_default = || {
+            lint(
+                SuppressionOptions {
+                    all: false,
+                    location: None,
+                    rules: Vec::new(),
+                    prune: true,
+                },
+                vec![dir.path().join("a.css")],
+            )
+        };
+        prune_default().unwrap();
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(&default_location).unwrap()).unwrap();
+        assert_eq!(saved, json!({}));
+
+        let missing = dir.path().join("missing.json");
+        let error = lint(
+            SuppressionOptions {
+                all: false,
+                location: Some(missing.display().to_string()),
+                rules: Vec::new(),
+                prune: true,
+            },
+            vec![dir.path().join("a.css")],
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), crate::ErrorKind::Usage);
+        assert!(
+            error
+                .to_string()
+                .contains("suppressions file does not exist")
+        );
+        assert!(!missing.exists());
+
+        fs::write(&default_location, "not json").unwrap();
+        let error = prune_default().unwrap_err();
+        assert_eq!(error.kind(), crate::ErrorKind::Lint);
+        assert!(
+            error
+                .to_string()
+                .contains("Failed to parse suppressions file at")
+        );
+        assert_eq!(fs::read_to_string(&default_location).unwrap(), "not json");
+    }
+
+    #[test]
+    fn suppressions_keep_reporting_new_and_increased_violations() {
+        let dir = TempDir::new("suppressions-increased");
+        fs::write(dir.path().join("a.css"), "a {}\nb {}\nc { color: #12; }").unwrap();
+        let location = dir.path().join("oxstyle-suppressions.json");
+        let original = r#"{"a.css":{"block-no-empty":{"count":1}}}"#;
+        fs::write(&location, original).unwrap();
+        let mut request = request(
+            dir.path(),
+            RunInput::Files(vec![dir.path().join("a.css")]),
+            RunConfig::Inline {
+                value: json!({
+                    "rules": {
+                        "block-no-empty": true,
+                        "color-no-invalid-hex": true
+                    }
+                }),
+                basedir: Some(dir.path().to_path_buf()),
+            },
+        );
+        request.suppressions = SuppressionOptions {
+            all: false,
+            location: None,
+            rules: Vec::new(),
+            prune: false,
+        };
+
+        let output = run(request).unwrap();
+        let rules: Vec<_> = output.files[0]
+            .linted
+            .as_ref()
+            .unwrap()
+            .warnings
+            .iter()
+            .map(|warning| warning.rule)
+            .collect();
+        assert_eq!(
+            rules,
+            ["block-no-empty", "block-no-empty", "color-no-invalid-hex"]
+        );
+        assert_eq!(fs::read_to_string(&location).unwrap(), original);
+    }
+
+    #[test]
+    fn fix_does_not_prune_suppressions_and_warnings_are_not_tracked() {
+        let dir = TempDir::new("suppressions-fix-warning");
+        fs::write(dir.path().join("a.css"), "a { color: #ffffff; }").unwrap();
+        let location = dir.path().join("oxstyle-suppressions.json");
+        let original = r#"{"a.css":{"color-hex-length":{"count":1}}}"#;
+        fs::write(&location, original).unwrap();
+        let mut fix_request = request(
+            dir.path(),
+            RunInput::Files(vec![dir.path().join("a.css")]),
+            RunConfig::Inline {
+                value: json!({"rules": {"color-hex-length": "short"}}),
+                basedir: Some(dir.path().to_path_buf()),
+            },
+        );
+        fix_request.settings.fix = Some(crate::project::runner::FixMode::Strict);
+        let output = run(fix_request).unwrap();
+        assert!(output.files[0].linted.as_ref().unwrap().autofixed);
+        assert_eq!(fs::read_to_string(&location).unwrap(), original);
+        assert!(
+            output.files[0]
+                .linted
+                .as_ref()
+                .unwrap()
+                .warnings
+                .iter()
+                .any(|warning| warning.rule == "suppressions"
+                    && warning.text.contains("--prune-suppressions"))
+        );
+
+        fs::write(dir.path().join("warning.css"), "a {}").unwrap();
+        fs::write(
+            &location,
+            r#"{"warning.css":{"block-no-empty":{"count":1}}}"#,
+        )
+        .unwrap();
+        let warning_request = |options: SuppressionOptions| {
+            let mut request = request(
+                dir.path(),
+                RunInput::Files(vec![dir.path().join("warning.css")]),
+                RunConfig::Inline {
+                    value: json!({
+                        "defaultSeverity": "warning",
+                        "rules": {"block-no-empty": true}
+                    }),
+                    basedir: Some(dir.path().to_path_buf()),
+                },
+            );
+            request.suppressions = options;
+            request
+        };
+        let output = run(warning_request(SuppressionOptions {
+            all: false,
+            location: None,
+            rules: Vec::new(),
+            prune: false,
+        }))
+        .unwrap();
+        let warnings = &output.files[0].linted.as_ref().unwrap().warnings;
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.rule == "block-no-empty" && warning.severity == "warning"),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.rule == "suppressions"),
+            "{warnings:?}"
+        );
+
+        let output = run(warning_request(SuppressionOptions {
+            all: false,
+            location: None,
+            rules: Vec::new(),
+            prune: true,
+        }))
+        .unwrap();
+        let warnings = &output.files[0].linted.as_ref().unwrap().warnings;
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.rule == "block-no-empty"),
+            "{warnings:?}"
+        );
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&location).unwrap()).unwrap();
+        assert_eq!(saved, json!({}));
+
+        let output = run(warning_request(SuppressionOptions {
+            all: true,
+            location: None,
+            rules: Vec::new(),
+            prune: false,
+        }))
+        .unwrap();
+        assert!(
+            output.files[0]
+                .linted
+                .as_ref()
+                .unwrap()
+                .warnings
+                .iter()
+                .any(|warning| warning.rule == "block-no-empty")
+        );
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&location).unwrap()).unwrap();
+        assert_eq!(saved, json!({}));
     }
 
     #[test]
