@@ -26,6 +26,9 @@ pub struct Options {
     pub config: Option<PathBuf>,
     /// Base directory for relative paths in the configuration.
     pub config_basedir: Option<PathBuf>,
+    /// Resolve every document to the workspace config (or the explicit config) instead of
+    /// nested per-directory configs.
+    pub disable_nested_config: bool,
     /// Command-line patches applied to resolved lint options.
     pub patch: LintPatch,
     /// Command-line custom syntax override.

@@ -19,7 +19,7 @@ For discovery rules and examples, see [Configuration](/guide/configuration) and 
 | TypeScript | `oxstyle.config.ts`, `oxstyle.config.mts` | Node.js with native type stripping |
 | JavaScript / TypeScript (`--config`) | `--config` accepts `.js`, `.cjs`, `.mjs`, `.ts`, `.cts`, `.mts` | Node.js |
 
-Discovered names are checked in that order within each directory, walking up from the linted file. Empty and `null` JSON files are skipped; an invalid non-empty file stops discovery so the error is reported.
+Discovered names are checked in that order within each directory, walking up from the linted file. Empty and `null` JSON files are skipped; an invalid non-empty file stops discovery so the error is reported. Pass `--no-nested-config` to skip per-file nested discovery and use the working-directory config (or `--config`) for every input.
 
 JavaScript and TypeScript configs must export the config object as their default export (ESM) or `module.exports` (CommonJS). They require a Node.js runtime and are evaluated by invoking `node` from `PATH`.
 

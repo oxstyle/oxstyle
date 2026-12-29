@@ -195,6 +195,7 @@ const resolveOptions: ResolveConfigOptions = {
   cwd: ".",
   configBasedir: ".",
   configFile: "oxstyle.config.ts",
+  disableNestedConfig: true,
   config: { rules: {} },
 };
 void resolveOptions;
@@ -205,6 +206,7 @@ const resolvedOptions: LinterOptions = {
   code: "a {}",
   codeFilename: "a.css",
   config: fullConfig,
+  disableNestedConfig: true,
   formatter: customFormatterOption,
   fix: fixOption,
   cacheStrategy,

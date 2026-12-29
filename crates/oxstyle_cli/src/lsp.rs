@@ -42,6 +42,7 @@ fn options(cli: &Cli, cwd: &Path) -> oxstyle_language_server::Options {
         cwd: cwd.to_path_buf(),
         config,
         config_basedir,
+        disable_nested_config: cli.no_nested_config,
         patch: super::cli_patch(cli),
         custom_syntax: cli.custom_syntax.as_deref().and_then(syntax_from_name),
         quiet: cli.quiet,
@@ -67,6 +68,7 @@ mod tests {
             "configs/style.json",
             "--config-basedir",
             "base",
+            "--disable-nested-config",
             "--ignore-path",
             ".customignore",
             "--ignore-pattern",
@@ -84,6 +86,7 @@ mod tests {
         assert_eq!(mapped.cwd, cwd);
         assert_eq!(mapped.config, Some(cwd.join("configs/style.json")));
         assert_eq!(mapped.config_basedir, Some(cwd.join("base")));
+        assert!(mapped.disable_nested_config);
         assert!(mapped.patch.report_needless_disables.is_some());
         assert!(mapped.custom_syntax.is_some());
         assert!(mapped.quiet);
@@ -110,5 +113,6 @@ mod tests {
         assert!(mapped.config_ignores);
         assert!(mapped.default_ignores);
         assert!(mapped.validate);
+        assert!(!mapped.disable_nested_config);
     }
 }

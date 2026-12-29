@@ -424,6 +424,349 @@ fn no_ignore_kinds_filter_the_right_sources() {
 }
 
 #[test]
+fn no_nested_config_uses_the_root_config_for_files_stdin_and_embedded_styles() {
+    let dir = TempDir::new("no-nested-config");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(
+        dir.path(),
+        "nested/.oxstylerc.json",
+        r#"{"rules":{"color-hex-length":"short"}}"#,
+    );
+    write(dir.path(), "nested/a.css", "a { color: #FFFFFF; } b {}");
+    write(
+        dir.path(),
+        "nested/page.vue",
+        "<template><p/></template>\n<style>\na { color: #FFFFFF; }\nb {}\n</style>\n",
+    );
+
+    let json_rules = |output: &Output| -> Vec<String> {
+        let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|file| file["warnings"].as_array().unwrap())
+            .map(|warning| warning["rule"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let output = run(dir.path(), &["--formatter", "json", "nested/a.css"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json_rules(&output), ["color-hex-length"]);
+
+    let output = run(
+        dir.path(),
+        &["--formatter", "json", "--no-nested-config", "nested/a.css"],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json_rules(&output), ["block-no-empty"]);
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--disable-nested-config",
+            "nested/a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json_rules(&output), ["block-no-empty"]);
+
+    let output = run(dir.path(), &["--formatter", "json", "nested/page.vue"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json_rules(&output), ["color-hex-length"]);
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--no-nested-config",
+            "nested/page.vue",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json_rules(&output), ["block-no-empty"]);
+
+    let stdin = b"a { color: #FFFFFF; } b {}";
+    let output = run_with_stdin(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--stdin-filename",
+            "nested/stdin.css",
+        ],
+        stdin,
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json_rules(&output), ["color-hex-length"]);
+
+    let output = run_with_stdin(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--no-nested-config",
+            "--stdin-filename",
+            "nested/stdin.css",
+        ],
+        stdin,
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json_rules(&output), ["block-no-empty"]);
+}
+
+#[test]
+fn no_nested_config_respects_explicit_config_and_reports_config_errors() {
+    let dir = TempDir::new("no-nested-config-explicit");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(
+        dir.path(),
+        "nested/.oxstylerc.json",
+        r#"{"rules":{"color-hex-length":"short"}}"#,
+    );
+    write(
+        dir.path(),
+        "custom.json",
+        r#"{"rules":{"length-zero-no-unit":true}}"#,
+    );
+    write(dir.path(), "nested/a.css", "a { top: 0px; } b {}");
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--config",
+            "custom.json",
+            "--no-nested-config",
+            "nested/a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    let rules: Vec<&str> = value[0]["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|warning| warning["rule"].as_str().unwrap())
+        .collect();
+    assert_eq!(rules, ["length-zero-no-unit"]);
+
+    let output = run(
+        dir.path(),
+        &[
+            "--config",
+            "custom.json",
+            "--no-nested-config",
+            "--print-config",
+            "nested/a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        value["rules"]["length-zero-no-unit"],
+        serde_json::json!([true])
+    );
+    assert!(value["rules"].get("block-no-empty").is_none());
+
+    let output = run(dir.path(), &["--print-config", "nested/a.css"]);
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        value["rules"]["color-hex-length"],
+        serde_json::json!(["short"])
+    );
+
+    let output = run(
+        dir.path(),
+        &["--no-nested-config", "--print-config", "nested/a.css"],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["rules"]["block-no-empty"], serde_json::json!([true]));
+    assert!(value["rules"].get("color-hex-length").is_none());
+
+    let broken_nested = TempDir::new("no-nested-config-broken-nested");
+    write(
+        broken_nested.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(
+        broken_nested.path(),
+        "nested/.oxstylerc.json",
+        r#"{"rules":"#,
+    );
+    write(broken_nested.path(), "nested/a.css", "a {}");
+
+    let output = run(broken_nested.path(), &["nested/a.css"]);
+    assert_eq!(output.status.code(), Some(78));
+    assert!(
+        stderr_text(&output).contains(".oxstylerc.json"),
+        "{}",
+        stderr_text(&output)
+    );
+
+    let output = run(
+        broken_nested.path(),
+        &["--no-nested-config", "nested/a.css"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", stderr_text(&output));
+    assert!(
+        stderr_text(&output).contains("block-no-empty"),
+        "{}",
+        stderr_text(&output)
+    );
+
+    let broken_root = TempDir::new("no-nested-config-broken-root");
+    write(broken_root.path(), ".oxstylerc.json", r#"{"rules":"#);
+    write(
+        broken_root.path(),
+        "nested/.oxstylerc.json",
+        r#"{"rules":{"color-hex-length":"short"}}"#,
+    );
+    write(broken_root.path(), "nested/a.css", "a { color: #fff; }");
+    let output = run(broken_root.path(), &["--no-nested-config", "nested/a.css"]);
+    assert_eq!(output.status.code(), Some(78));
+    assert!(stderr_text(&output).contains(".oxstylerc.json"));
+
+    let output = run(
+        dir.path(),
+        &[
+            "--no-nested-config",
+            "--config",
+            "missing.json",
+            "nested/a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(78));
+
+    let basedir = TempDir::new("no-nested-config-basedir");
+    write(
+        basedir.path(),
+        ".oxstylerc.json",
+        r#"{"extends":["./base.json"]}"#,
+    );
+    write(
+        basedir.path(),
+        "shared/base.json",
+        r#"{"rules":{"length-zero-no-unit":true}}"#,
+    );
+    write(
+        basedir.path(),
+        "nested/.oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(basedir.path(), "nested/a.css", "a { top: 0px; }");
+    let output = run(
+        basedir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--no-nested-config",
+            "--config-basedir",
+            "shared",
+            "nested/a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", stderr_text(&output));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(
+        value[0]["warnings"][0]["rule"],
+        serde_json::json!("length-zero-no-unit")
+    );
+}
+
+#[test]
+fn no_nested_config_cache_uses_the_selected_config_identity() {
+    let dir = TempDir::new("no-nested-config-cache");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"color-no-hex":true}}"#,
+    );
+    write(dir.path(), "nested/.oxstylerc.json", r#"{"rules":{}}"#);
+    write(dir.path(), "nested/a.css", "a { color: #fff; }");
+
+    let output = run(dir.path(), &["--cache", "nested/a.css"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+
+    let output = run(
+        dir.path(),
+        &["--cache", "--no-nested-config", "nested/a.css"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", stderr_text(&output));
+    assert!(
+        stderr_text(&output).contains("color-no-hex"),
+        "{}",
+        stderr_text(&output)
+    );
+
+    let reverse = TempDir::new("no-nested-config-cache-reverse");
+    write(reverse.path(), ".oxstylerc.json", r#"{"rules":{}}"#);
+    write(
+        reverse.path(),
+        "nested/.oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(reverse.path(), "nested/a.css", "a {}");
+
+    let output = run(
+        reverse.path(),
+        &["--cache", "--no-nested-config", "nested/a.css"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+
+    let output = run(reverse.path(), &["--cache", "nested/a.css"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr_text(&output));
+    assert!(
+        stderr_text(&output).contains("block-no-empty"),
+        "{}",
+        stderr_text(&output)
+    );
+}
+
+#[test]
+fn no_nested_config_applies_root_ignore_files_in_debug_files() {
+    let dir = TempDir::new("no-nested-config-debug-files");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"ignoreFiles":["nested/ignored.css"]}"#,
+    );
+    write(
+        dir.path(),
+        "nested/.oxstylerc.json",
+        r#"{"ignoreFiles":[]}"#,
+    );
+    write(dir.path(), "nested/a.css", "");
+    write(dir.path(), "nested/ignored.css", "");
+
+    let output = run(dir.path(), &["--debug=files", "."]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "nested/a.css\nnested/ignored.css\n"
+    );
+
+    let output = run(dir.path(), &["--debug=files", "--no-nested-config", "."]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "nested/a.css\n");
+}
+
+#[test]
 fn print_config_and_error_exit_codes_work_end_to_end() {
     let dir = TempDir::new("print-config");
     write(

@@ -164,7 +164,7 @@ The `report*Disables` options accept `true`, `false`, `{ except, severity }` or 
 
 ## Nested configs
 
-Each file resolves to the nearest config, so monorepos can keep different rules in different packages. See [Nested configs](/guide/nested-configs) for resolution order and examples.
+Each file resolves to the nearest config, so monorepos can keep different rules in different packages. Pass `--no-nested-config` (alias `--disable-nested-config`), or `disableNestedConfig: true` in the Node API and LSP settings, to use the working-directory config (or `--config`) for every input instead. See [Nested configs](/guide/nested-configs) for resolution order and examples.
 
 ## Migrating from Stylelint
 

@@ -21,6 +21,8 @@ The nested file replaces the parent config for files below its directory. Use `e
 
 Only discovered names are used. `.stylelintrc*`, `stylelint.config.*` and `package.json` fields are ignored. Passing an unsupported format such as YAML with `--config` fails with exit code `78`.
 
+Pass `--no-nested-config` (alias `--disable-nested-config`) to skip per-file discovery and use one config for the whole run. See [Disabling nested configs](#disabling-nested-configs).
+
 ## Example
 
 ```text
@@ -56,6 +58,58 @@ Root config:
 Files under `packages/ui/` use the nested config. Other files in the repository use the root config. Relative paths in `extends`, `ignoreFiles` and `referenceFiles` resolve against the config that declares them, or against `--config-basedir` when supplied; `overrides[].files` resolves against that config's directory. In a single config file that directory is the file's own directory.
 
 When configs are inherited with `extends`, relative `ignoreFiles` and `referenceFiles` paths are rebased so they still refer to the same files relative to the extending config. `overrides[].files` globs from an extended config are matched against the root config's directory, matching Stylelint.
+
+## Disabling nested configs
+
+Pass `--no-nested-config` (or its alias `--disable-nested-config`) to make a run use a single config:
+
+1. `--config` when supplied.
+2. Otherwise the config discovered by walking up from the working directory.
+3. Otherwise the built-in default preset.
+
+Nested configs inside subdirectories are ignored. This applies to file inputs, embedded `<style>` blocks in Vue, Svelte, Astro and HTML files, stdin with `--stdin-filename`, `--print-config`, and `--debug=files`. `extends`, `overrides`, `ignoreFiles` and extension-based syntax detection inside the chosen config still apply normally, including for files in nested directories. `--config-basedir` still changes the base directory used for relative paths inside the chosen config.
+
+Keep the example above, where the root config sets `color-hex-length` to `"short"` and `packages/ui/.oxstylerc.json` sets it to `"long"`, with `packages/ui/src/button.css` containing:
+
+```css
+a { color: #fff; }
+```
+
+By default the file uses the nested config and reports `color-hex-length`:
+
+```sh
+npx oxstyle packages/ui/src/button.css
+# packages/ui/src/button.css:1:12 error Expected "#fff" to be "#ffffff" (color-hex-length)
+# exit code 2
+```
+
+With the flag, the file uses the root config and reports nothing:
+
+```sh
+npx oxstyle --no-nested-config packages/ui/src/button.css
+# no problems, exit code 0
+```
+
+The same choice is visible in `--print-config`:
+
+```sh
+npx oxstyle --print-config packages/ui/src/button.css
+# rules.color-hex-length is ["long"]
+
+npx oxstyle --no-nested-config --print-config packages/ui/src/button.css
+# rules.color-hex-length is ["short"]
+```
+
+`--config` already takes precedence over discovery and applies to every input. Combining `--config` with `--no-nested-config` is accepted as a no-op: the explicit config is still used. If the working directory has no config, the default preset applies even when nested configs exist below the working directory.
+
+The Node API exposes the same behavior as `disableNestedConfig: true` on `lint` and `resolveConfig`:
+
+```js
+await lint({ files: "packages/ui/**/*.css", disableNestedConfig: true });
+await resolveConfig("packages/ui/src/button.css", { disableNestedConfig: true });
+```
+
+For the language server, set `oxstyle.disableNestedConfig` to `true` or start it with `oxstyle --lsp --no-nested-config`. The default remains per-file nested resolution in the CLI, Node API and language server.
 
 ## Paths inside nested configs
 

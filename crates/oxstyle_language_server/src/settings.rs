@@ -81,6 +81,7 @@ pub(crate) struct Settings {
     pub config: Option<Value>,
     pub config_file: Option<String>,
     pub config_basedir: Option<String>,
+    pub disable_nested_config: Option<bool>,
     pub custom_syntax: Option<String>,
     pub ignore_path: Option<String>,
     pub ignore_disables: Option<bool>,
@@ -243,11 +244,16 @@ mod tests {
     #[test]
     fn extracts_wrapped_and_bare_settings() {
         let wrapped = Settings::from_json(&json!({
-            "oxstyle": { "run": "onSave", "reportNeedlessDisables": true }
+            "oxstyle": {
+                "run": "onSave",
+                "reportNeedlessDisables": true,
+                "disableNestedConfig": true
+            }
         }))
         .unwrap();
         assert_eq!(wrapped.run, Some(RunMode::OnSave));
         assert_eq!(wrapped.report_needless_disables, Some(true));
+        assert_eq!(wrapped.disable_nested_config, Some(true));
 
         let bare = Settings::from_json(&json!({ "validate": ["less"] })).unwrap();
         assert!(bare.validates("less"));

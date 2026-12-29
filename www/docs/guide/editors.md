@@ -45,6 +45,7 @@ Common settings live under `oxstyle.*`:
 | `oxstyle.config` | `null` | Inline config object; skips config-file lookup when set. |
 | `oxstyle.configFile` | `""` | Explicit config file path. |
 | `oxstyle.configBasedir` | `""` | Base directory for relative config paths. |
+| `oxstyle.disableNestedConfig` | `false` | Use only the workspace-folder config (or `oxstyle.configFile`) instead of nested per-directory configs. |
 | `oxstyle.customSyntax` | `""` | Built-in syntax override. |
 | `oxstyle.ignorePath` | `""` | Explicit ignore file path. |
 | `oxstyle.ignoreDisables` | `false` | Ignore disable comments and report the problems they suppress. |

@@ -34,6 +34,7 @@ A bare settings object without an `oxstyle` key is also accepted. Malformed sett
       "config": null,
       "configFile": "",
       "configBasedir": "",
+      "disableNestedConfig": false,
       "customSyntax": "",
       "ignorePath": "",
       "ignoreDisables": false,
@@ -67,6 +68,7 @@ A bare settings object without an `oxstyle` key is also accepted. Malformed sett
 | `config` | `object \| null` | `null` | Inline config object. When set, config-file lookup is skipped. An empty object triggers a warning because it overrides discovery. |
 | `configFile` | `string` | `""` | Explicit configuration file path. Empty values are treated as unset. |
 | `configBasedir` | `string` | `""` | Base directory for relative `extends`, `plugins` and other paths in the configuration. |
+| `disableNestedConfig` | `boolean` | `false` | Use only `configFile` or the config discovered from the workspace folder for every document, ignoring nested per-directory configs. `--lsp --no-nested-config` sets the initial value. |
 | `customSyntax` | `string` | `""` | Built-in syntax name (`css`, `scss`, `sass`, `less` and their aliases) overriding extension-based syntax detection. |
 | `ignorePath` | `string` | `""` | Path to an ignore file replacing `.oxstyleignore` discovery (`.stylelintignore` is used as a fallback). |
 | `ignoreDisables` | `boolean` | `false` | Ignore disable comments and report the problems they suppress. |

@@ -221,6 +221,8 @@ fn config_ignore_matcher(config: &Config) -> Result<Gitignore, String> {
 struct ConfigLookup {
     explicit: Option<PathBuf>,
     fallback: Option<PathBuf>,
+    /// When false, every directory resolves to the explicit config or `fallback`.
+    nested: bool,
     /// Directory -> config path. Filled for a whole chain of directories at once.
     cache: FxHashMap<PathBuf, Option<PathBuf>>,
     #[cfg(test)]
@@ -238,6 +240,7 @@ impl ConfigLookup {
         Self {
             explicit,
             fallback,
+            nested: true,
             cache: FxHashMap::default(),
             #[cfg(test)]
             discover: true,
@@ -247,6 +250,9 @@ impl ConfigLookup {
     fn find(&mut self, directory: &Path) -> Option<PathBuf> {
         if let Some(path) = &self.explicit {
             return Some(path.clone());
+        }
+        if !self.nested {
+            return self.fallback.clone();
         }
         if let Some(hit) = self.cache.get(directory) {
             return hit.clone();
@@ -318,6 +324,14 @@ impl ConfigPool {
             index_of: FxHashMap::default(),
             default_indices: FxHashMap::default(),
         }
+    }
+
+    /// Resolves every input to the explicit config or the config discovered from `cwd`
+    /// instead of looking for a nested config above each file.
+    #[must_use]
+    pub fn without_nested_config(mut self) -> Self {
+        self.lookup.nested = false;
+        self
     }
 
     /// The index of the config that applies to files in `directory`, loading it on first use.
@@ -527,6 +541,106 @@ mod tests {
         )
         .expect("loads");
         assert!(loaded.config().rules.contains_key("block-no-empty"));
+    }
+
+    #[test]
+    fn nested_files_use_their_nearest_config_by_default() {
+        let dir = TempDir::new("nested-default");
+        let root = dir.write(
+            ".oxstylerc.json",
+            r#"{ "rules": { "block-no-empty": true } }"#,
+        );
+        let mut pool = ConfigPool::new(None, &dir.0, LintPatch::default());
+        let root_index = pool.config_index(&dir.0, &dir.0.join("a.css")).unwrap();
+        assert_eq!(pool.configs()[root_index].path(), Some(root.as_path()));
+
+        dir.write(
+            "nested/.oxstylerc.json",
+            r#"{ "rules": { "color-no-hex": true } }"#,
+        );
+        let nested = dir.write("nested/b.css", "");
+        let nested_dir = nested.parent().unwrap();
+        let nested_index = pool.config_index(nested_dir, &nested).unwrap();
+        assert_ne!(nested_index, root_index);
+        assert!(
+            pool.configs()[nested_index]
+                .config()
+                .rules()
+                .contains_key("color-no-hex")
+        );
+    }
+
+    #[test]
+    fn without_nested_config_uses_the_cwd_config_for_nested_files() {
+        let dir = TempDir::new("nested-disabled");
+        let root = dir.write(
+            ".oxstylerc.json",
+            r#"{ "rules": { "block-no-empty": true } }"#,
+        );
+        dir.write(
+            "nested/.oxstylerc.json",
+            r#"{ "rules": { "color-no-hex": true } }"#,
+        );
+        let root_file = dir.write("a.css", "");
+        let nested = dir.write("nested/b.css", "");
+        let nested_dir = nested.parent().unwrap();
+        let mut pool = ConfigPool::new(None, &dir.0, LintPatch::default()).without_nested_config();
+        let root_index = pool.config_index(&dir.0, &root_file).unwrap();
+        let nested_index = pool.config_index(nested_dir, &nested).unwrap();
+        assert_eq!(nested_index, root_index);
+        assert_eq!(pool.configs().len(), 1);
+        let config = pool.configs()[root_index].config();
+        assert_eq!(pool.configs()[root_index].path(), Some(root.as_path()));
+        assert!(config.rules().contains_key("block-no-empty"));
+        assert!(!config.rules().contains_key("color-no-hex"));
+    }
+
+    #[test]
+    fn without_nested_config_keeps_explicit_config_precedence() {
+        let dir = TempDir::new("nested-explicit");
+        dir.write(
+            ".oxstylerc.json",
+            r#"{ "rules": { "block-no-empty": true } }"#,
+        );
+        dir.write(
+            "nested/.oxstylerc.json",
+            r#"{ "rules": { "color-no-hex": true } }"#,
+        );
+        let custom = dir.write(
+            "custom.json",
+            r#"{ "rules": { "length-zero-no-unit": true } }"#,
+        );
+        let nested = dir.write("nested/b.css", "");
+        let mut pool =
+            ConfigPool::new(Some(Path::new("custom.json")), &dir.0, LintPatch::default())
+                .without_nested_config();
+        let index = pool
+            .config_index(nested.parent().unwrap(), &nested)
+            .unwrap();
+        assert_eq!(pool.configs()[index].path(), Some(custom.as_path()));
+        let config = pool.configs()[index].config();
+        assert!(config.rules().contains_key("length-zero-no-unit"));
+        assert!(!config.rules().contains_key("block-no-empty"));
+        assert!(!config.rules().contains_key("color-no-hex"));
+    }
+
+    #[test]
+    fn without_nested_config_ignores_nested_configs_without_a_cwd_config() {
+        let dir = TempDir::new("nested-no-root");
+        dir.write(
+            "nested/.oxstylerc.json",
+            r#"{ "rules": { "color-no-hex": true } }"#,
+        );
+        let nested = dir.write("nested/b.css", "");
+        let mut pool = ConfigPool::new(None, &dir.0, LintPatch::default()).without_nested_config();
+        let index = pool
+            .config_index(nested.parent().unwrap(), &nested)
+            .unwrap();
+        let loaded = &pool.configs()[index];
+        assert_eq!(loaded.path(), None);
+        let config = loaded.config();
+        assert!(config.rules().contains_key("block-no-empty"));
+        assert!(!config.rules().contains_key("color-no-hex"));
     }
 
     #[test]

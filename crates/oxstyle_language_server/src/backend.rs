@@ -1849,6 +1849,7 @@ mod tests {
             cwd,
             config: None,
             config_basedir: None,
+            disable_nested_config: false,
             patch: LintPatch::default(),
             custom_syntax: None,
             quiet: false,
@@ -2488,6 +2489,80 @@ mod tests {
             publish["params"]["diagnostics"][0]["code"],
             "block-no-empty"
         );
+    }
+
+    #[tokio::test]
+    async fn disable_nested_config_uses_the_workspace_config_for_nested_documents() {
+        let dir = TempDir::new("nested-config");
+        dir.write(".oxstylerc.json", r#"{"rules":{"block-no-empty":true}}"#);
+        dir.write(
+            "nested/.oxstylerc.json",
+            r#"{"rules":{"color-hex-length":"short"}}"#,
+        );
+        let uri = file_path_to_uri(&dir.0.join("nested/a.css")).unwrap();
+        let mut client = TestClient::spawn(options(dir.0.clone()));
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "processId": null,
+                    "rootUri": null,
+                    "capabilities": {},
+                    "workspaceFolders": [{"uri": file_path_to_uri(&dir.0).unwrap(), "name": "w"}]
+                }
+            }))
+            .await;
+        let _ = client.recv().await;
+        client
+            .send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
+            .await;
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": uri,
+                        "languageId": "css",
+                        "version": 1,
+                        "text": "a { color: #FFFFFF; } b {}"
+                    }
+                }
+            }))
+            .await;
+        let publish = client.recv_method("textDocument/publishDiagnostics").await;
+        let codes: Vec<&str> = publish["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|diagnostic| diagnostic["code"].as_str())
+            .collect();
+        assert_eq!(codes, ["color-hex-length"]);
+        let _ = client.recv_method("oxstyle/status").await;
+
+        client
+            .send(json!({
+                "jsonrpc": "2.0",
+                "method": "workspace/didChangeConfiguration",
+                "params": {
+                    "settings": {
+                        "oxstyle": {
+                            "disableNestedConfig": true
+                        }
+                    }
+                }
+            }))
+            .await;
+        let publish = client.recv_method("textDocument/publishDiagnostics").await;
+        let codes: Vec<&str> = publish["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|diagnostic| diagnostic["code"].as_str())
+            .collect();
+        assert_eq!(codes, ["block-no-empty"]);
     }
 
     #[tokio::test]
