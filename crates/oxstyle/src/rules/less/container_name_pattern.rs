@@ -6,7 +6,10 @@ use super::common::{NodeKind, tree};
 use crate::{
     context::LintContext,
     rules::CssRule,
-    utils::{compile_pattern, parse_value_nodes, scan::ValNode},
+    utils::{
+        compile_pattern,
+        scan::{TopLevelValueNode, for_each_top_level_value_node},
+    },
 };
 
 const KEYWORDS: &[&str] = &["and", "or", "none", "not"];
@@ -98,22 +101,21 @@ impl CssRule for LessContainerNamePattern {
                         continue;
                     }
                     let mut is_container_type = false;
-                    for node in parse_value_nodes(value, 0) {
+                    for_each_top_level_value_node(value, |node| {
                         if is_container_type {
-                            break;
+                            return;
                         }
                         match node {
-                            ValNode::Div { value: "/" } => is_container_type = true,
-                            ValNode::Word {
-                                value: word,
-                                offset,
-                            } if !word.starts_with('@') && !self.regex.is_match(word) => {
-                                let start = value_span.start + offset as u32;
+                            TopLevelValueNode::Div { value: "/" } => is_container_type = true,
+                            TopLevelValueNode::Word { value: word, start }
+                                if !word.starts_with('@') && !self.regex.is_match(word) =>
+                            {
+                                let start = value_span.start + start as u32;
                                 self.report(ctx, word, start);
                             }
                             _ => {}
                         }
-                    }
+                    });
                 }
                 NodeKind::AtRule {
                     name,
@@ -124,13 +126,9 @@ impl CssRule for LessContainerNamePattern {
                     if !name.eq_ignore_ascii_case("container") {
                         continue;
                     }
-                    for node in parse_value_nodes(params, 0) {
-                        let ValNode::Word {
-                            value: word,
-                            offset,
-                        } = node
-                        else {
-                            continue;
+                    for_each_top_level_value_node(params, |node| {
+                        let TopLevelValueNode::Word { value: word, start } = node else {
+                            return;
                         };
                         if KEYWORDS
                             .iter()
@@ -138,10 +136,10 @@ impl CssRule for LessContainerNamePattern {
                             || word.starts_with('@')
                             || self.regex.is_match(word)
                         {
-                            continue;
+                            return;
                         }
-                        self.report(ctx, word, params_span.start + offset as u32);
-                    }
+                        self.report(ctx, word, params_span.start + start as u32);
+                    });
                 }
                 _ => {}
             }

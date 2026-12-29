@@ -582,6 +582,94 @@ fn for_each_value_word_slice<'a>(
     }
 }
 
+/// A top-level node emitted by [`for_each_top_level_value_node`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopLevelValueNode<'a> {
+    /// A top-level word, including a quoted string, with its byte offset in the slice.
+    Word {
+        /// Word text.
+        value: &'a str,
+        /// Byte offset of `value` in the input slice.
+        start: usize,
+    },
+    /// A top-level `,`, `/`, or `:` separator.
+    Div {
+        /// Separator slice.
+        value: &'a str,
+    },
+}
+
+/// Calls `visit` for each top-level word or separator parsed like [`parse_value_nodes`],
+/// skipping function calls and parenthesized groups without allocating.
+pub fn for_each_top_level_value_node<'a>(
+    s: &'a str,
+    mut visit: impl FnMut(TopLevelValueNode<'a>),
+) {
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i = skip_comment(bytes, i);
+            continue;
+        }
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'\'' || bytes[i] == b'"' {
+            let start = i;
+            i = skip_quoted(bytes, i);
+            visit(TopLevelValueNode::Word {
+                value: &s[start..i],
+                start,
+            });
+            continue;
+        }
+        if matches!(bytes[i], b',' | b'/' | b':') {
+            visit(TopLevelValueNode::Div {
+                value: &s[i..i + 1],
+            });
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'(' {
+            i = skip_parens(s, i);
+            continue;
+        }
+
+        let word_start = i;
+        while i < len {
+            while i < len && !VALUE_WORD_SPECIAL[bytes[i] as usize] {
+                i += 1;
+            }
+            if i < len && bytes[i] == b'\\' {
+                i = skip_escape(s, i);
+                continue;
+            }
+            break;
+        }
+        if i < len && bytes[i] == b'(' {
+            i = skip_parens(s, i);
+        } else if i > word_start {
+            visit(TopLevelValueNode::Word {
+                value: &s[word_start..i],
+                start: word_start,
+            });
+        } else if i < len {
+            i += 1;
+        }
+    }
+}
+
 /// One node or function-boundary event emitted by [`walk_declaration_value_nodes`].
 #[derive(Debug)]
 pub enum ValueNodeEvent<'a> {
@@ -1611,6 +1699,29 @@ mod tests {
             [
                 (Dimension { num_len: 1 }, "1px"),
                 (Dimension { num_len: 1 }, "2px")
+            ]
+        );
+    }
+
+    #[test]
+    fn top_level_value_nodes_skip_functions_and_comments() {
+        let src = "Card /* x */ foo-bar / inline-size rgb(1, 2) \"quoted\" // tail\n next:1";
+        let mut got = Vec::new();
+        for_each_top_level_value_node(src, |node| match node {
+            TopLevelValueNode::Word { value, start } => got.push((value, start)),
+            TopLevelValueNode::Div { value } => got.push((value, usize::MAX)),
+        });
+        assert_eq!(
+            got,
+            vec![
+                ("Card", 0),
+                ("foo-bar", 13),
+                ("/", usize::MAX),
+                ("inline-size", 23),
+                ("\"quoted\"", 45),
+                ("next", 63),
+                (":", usize::MAX),
+                ("1", 68),
             ]
         );
     }

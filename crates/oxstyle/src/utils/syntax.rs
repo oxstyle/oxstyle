@@ -2083,6 +2083,7 @@ mod tests {
 
     fn exercise(s: &str) {
         crate::utils::scan::for_each_value_word(s, |_| {});
+        crate::utils::scan::for_each_top_level_value_node(s, |_| {});
         for predicate in PREDICATES {
             let _ = predicate(s);
         }
