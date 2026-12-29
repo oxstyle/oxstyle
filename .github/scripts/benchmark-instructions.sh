@@ -17,6 +17,9 @@ measure() {
     local output=${2:?missing output file}
     local manifest="$workspace/Cargo.toml"
     local benches
+    local input_dir=${OXSTYLE_BENCHMARK_INPUT_DIR:-${CARGO_TARGET_DIR:-$workspace/target}/benchmark-inputs}
+
+    export OXSTYLE_BENCHMARK_INPUT_DIR="$input_dir"
 
     benches=$(cargo build --locked --release --benches -p oxstyle-benchmark \
         --features criterion2/callgrind --manifest-path "$manifest" \

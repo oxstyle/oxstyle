@@ -17,6 +17,14 @@ real-world inputs cached in `target/benchmark-inputs`. Run them with
 instruction counts through `.github/workflows/benchmark.yml` and
 `.github/scripts/benchmark-instructions.sh`.
 
+Input URLs and SHA-256 digests are pinned in `tasks/benchmark/inputs.json`.
+Every cached or downloaded input is verified before it is measured; a corrupt or
+changed response fails the benchmark with an integrity error. Set
+`OXSTYLE_BENCHMARK_INPUT_DIR` to share one verified cache between checkouts, such
+as the base and head worktrees in CI. CI caches `target/benchmark-inputs` under a
+key derived from `inputs.json`, so clean runs and comparison worktrees reuse the
+same bytes.
+
 ## Run
 
 ```sh

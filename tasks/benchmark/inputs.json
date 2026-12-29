@@ -1,0 +1,50 @@
+[
+  {
+    "name": "normalize.css",
+    "url": "https://cdn.jsdelivr.net/npm/normalize.css@8.0.1/normalize.css",
+    "syntax": "css",
+    "sha256": "580818700724d42d7fcc4979b0197971fca1c6d2e0286769237a0ac897df5512"
+  },
+  {
+    "name": "bootstrap-reboot.css",
+    "url": "https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap-reboot.css",
+    "syntax": "css",
+    "sha256": "aab39007c15ae7165880653e69a970e48d561049f8633ac31bba21aea46c412e"
+  },
+  {
+    "name": "github-markdown.css",
+    "url": "https://cdn.jsdelivr.net/npm/github-markdown-css@5.8.1/github-markdown.css",
+    "syntax": "css",
+    "sha256": "30d6a2994f02051441ecfb05af650c7373fa5fd5b82611d88fa9beab4572030d"
+  },
+  {
+    "name": "bootstrap-grid.css",
+    "url": "https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap-grid.css",
+    "syntax": "css",
+    "sha256": "debef2607bc18da92921bd9559ec954a397ba5439d295e4face3e76f98dab9f3"
+  },
+  {
+    "name": "bootstrap-v5-variables.scss",
+    "url": "https://cdn.jsdelivr.net/gh/twbs/bootstrap@v5.3.8/scss/_variables.scss",
+    "syntax": "scss",
+    "sha256": "b747baa51f23e4ab92ae865084e52f0b88de6587aa30ffd7ec3564291dc9dcee"
+  },
+  {
+    "name": "bootstrap-v5-reboot.scss",
+    "url": "https://cdn.jsdelivr.net/gh/twbs/bootstrap@v5.3.8/scss/_reboot.scss",
+    "syntax": "scss",
+    "sha256": "4674951b6c17255435b3381cc17e3c0066271fc1b36e4f7e62f62c0c5ca48534"
+  },
+  {
+    "name": "bootstrap-v3-scaffolding.less",
+    "url": "https://cdn.jsdelivr.net/gh/twbs/bootstrap@v3.4.1/less/scaffolding.less",
+    "syntax": "less",
+    "sha256": "4d818d65d87f989cca1c621b8fbbc824901f54edb67b76827fe9b2962b0cd7aa"
+  },
+  {
+    "name": "bulma-card.sass",
+    "url": "https://cdn.jsdelivr.net/npm/bulma@0.9.4/sass/components/card.sass",
+    "syntax": "sass",
+    "sha256": "571dc4e4c16237aad9f2fa27c01173a726182ca564a47af88171e1021a0788cf"
+  }
+]

@@ -39,6 +39,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  OXSTYLE_BENCHMARK_INPUT_DIR: ${{ github.workspace }}/target/benchmark-inputs
 
 jobs:
   instructions:
@@ -77,6 +78,12 @@ jobs:
           restore-keys: |
             cargo-release-${{ runner.os }}-${{ github.workflow }}-
             cargo-release-${{ runner.os }}-
+      - name: Cache benchmark inputs
+        if: steps.release_push.outputs.release_push != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/target/benchmark-inputs
+          key: benchmark-inputs-${{ runner.os }}-${{ hashFiles('tasks/benchmark/inputs.json') }}
       - name: Install Valgrind
         if: steps.release_push.outputs.release_push != 'true'
         shell: bash

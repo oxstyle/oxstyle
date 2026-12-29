@@ -17,7 +17,6 @@ categories = ["development-tools::testing"]
 workspace = true
 
 [lib]
-test = false
 bench = false
 doctest = false
 
@@ -36,6 +35,7 @@ path = "examples/files_api_bench.rs"
 [dependencies]
 criterion2 = { workspace = true }
 oxstyle = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 ureq = { workspace = true, features = ["rustls"] }
 
