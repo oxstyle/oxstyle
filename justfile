@@ -104,6 +104,7 @@ napi-build:
 napi-test:
     pnpm --dir napi test
     pnpm --dir napi run verify
+    pnpm --dir napi run test:plugins
 
 # Node-API tests never build without the .node binary, so chain the install.
 napi: napi-install napi-build napi-test

@@ -127,6 +127,109 @@ The Rust host owns all policy:
 
 A fix is `{ kind: "safe" | "suggestion", edits: Edit[] }`. Edits within one fix must not overlap and are applied atomically; a multi-edit fix cannot interleave with another rule's edits. Fixes are mapped back to the original source with UTF-16 spans, including BOM-prefixed, CRLF and non-ASCII files; parser-only sanitized placeholders from the Rust fallback parser are never exposed as source text or rewritten. Invalid or reversed spans are dropped rather than corrupting output.
 
+## Testing plugins
+
+`oxstyle/plugin/testing` is the first-party test harness. It runs rules through the same Node API, Rust parser, Node plugin host and host policy as production. It does not mock PostCSS nodes, expose a Stylelint rule interface or require `stylelint-test-rule-node`, and it does not load a JavaScript parser or PostCSS.
+
+```sh
+npm install --save-dev oxstyle
+```
+
+```ts
+import { testRule } from "oxstyle/plugin/testing";
+import plugin from "../tools/acme-style.mjs";
+
+await testRule({
+  plugin,
+  rule: "acme-style/color-no-hex",
+  syntax: "css",
+  config: [true, { severity: "warning" }],
+  accept: [
+    "a { color: red; }",
+    "a { color: currentColor; }",
+  ],
+  reject: [
+    {
+      code: "a { color: #fff; }",
+      message: 'Unexpected hex color "#fff".',
+      line: 1,
+      column: 12,
+      endLine: 1,
+      endColumn: 16,
+      span: { start: 11, end: 15 },
+      severity: "warning",
+      fix: {
+        kind: "safe",
+        output: "a { color: currentColor; }",
+      },
+    },
+  ],
+});
+```
+
+`testRule` resolves the plugin object's defining module and loads it through the production `jsPlugins` configuration, so imports, closures and the real host/runtime path are preserved. A module path string is accepted directly, and an inline plugin object is serialized into a temporary module (keep inline functions self-contained).
+
+### Fixtures
+
+- `plugin`: a plugin object created with `definePlugin` or a module path.
+- `rule`: the plugin rule id to configure and assert.
+- `syntax`: `"css"`, `"scss"`, `"sass"` or `"less"`; the extension is also used as the fixture filename.
+- `config`: the rule setting value, such as `true`, `[true, { severity: "warning" }]` or `null`.
+- `accept`: strings or `{ code, filename?, syntax?, config?, quiet?, ignoreDisables?, ignored? }`.
+- `reject`: fixtures with `code` and either the expected warning fields at the top level or a `warnings` array in exact order.
+- `configErrors`: cases asserting configuration validation failures, with `{ config?, rule?, plugin?, message, path? }`.
+- `quiet`, `ignoreDisables` and `defaultSeverity`: host options applied to the run.
+
+A reject fixture can assert any combination of `rule`, `message` (without the trailing ` (rule-name)` suffix), `text` (full warning text), `line`, `column`, `endLine`, `endColumn`, a UTF-16 `span` (`{ start, end }` or `[start, end]`), `severity` and `url`. Warning arrays are compared in order, including count.
+
+Disable comments and disabled ranges are tested with normal fixtures:
+
+```ts
+await testRule({
+  plugin,
+  rule: "acme-style/color-no-hex",
+  accept: [
+    "/* oxstyle-disable-next-line acme-style/color-no-hex */\na { color: #fff; }",
+  ],
+  reject: [
+    {
+      code: "/* oxstyle-disable acme-style/color-no-hex */\na { color: #fff; }\n/* oxstyle-enable acme-style/color-no-hex */\nb { color: #000; }",
+      message: 'Unexpected hex color "#000".',
+      line: 4,
+      column: 12,
+      endColumn: 16,
+    },
+  ],
+});
+```
+
+### Fix fixtures
+
+Set `fix` on a reject fixture to run the production fix pipeline:
+
+- `{ kind: "safe", output }` asserts that `--fix` produces `output`, that the output reparses, that `autofixed` is reported and that fixing the output again reaches a stable fixed point.
+- `{ kind: "suggestion", output }` asserts that `--fix` leaves the source unchanged while the warning's edit info applies to `output`.
+- `{ kind: "safe", output: code, rollback: true }` asserts that a fix that would break the parse is rolled back and the warning remains.
+
+Safe fixes are also exercised for overlap resolution and repeated passes; suggestion fixes never enter the automatic fix result.
+
+### Assertion helpers
+
+`assertWarning(warning, expected, options?)` and `assertWarnings(warnings, expected, options?)` are exported for tests that already have `lint()` output. `options.code` is required when asserting a UTF-16 `span`; `options.rule` supplies the default rule id and `options.label` prefixes failures. `message` compares the warning text with the ` (rule-name)` suffix removed, and `assertWarnings` compares the entire sequence in order.
+
+```ts
+import { assertWarnings } from "oxstyle/plugin/testing";
+
+assertWarnings(linted.results[0].warnings, [
+  {
+    rule: "acme-style/color-no-hex",
+    message: 'Unexpected hex color "#fff".',
+    severity: "warning",
+    span: { start: 11, end: 15 },
+  },
+], { code: "a { color: #fff; }" });
+```
+
 ## Security and limits
 
 Plugins are ordinary Node modules with the same trust as a configuration file. Version 1 runs synchronous single-file rules only: no async visitors or validators, no shared multi-file state and no type-aware APIs. A plugin error is reported as an `oxstyle-plugin-error` problem for that file instead of crashing the linter.
