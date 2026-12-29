@@ -112,13 +112,42 @@ impl DeclarationPropertyValueNoUnknown {
     }
 
     fn rejected(&self, prop: &str, value: &str, var_fns: &[&str], syntax: Option<&str>) -> String {
-        let text = rejected_message(prop, value, var_fns, syntax);
-        if self.unexpected_prefix {
-            text.cow_replacen("Unknown value", "Unexpected unknown value", 1)
-                .into_owned()
+        let prefix = if self.unexpected_prefix {
+            "Unexpected unknown value"
         } else {
-            text
+            "Unknown value"
+        };
+        let suffix_len = syntax.map_or(0, |syntax| syntax.len() + 18)
+            + if var_fns.is_empty() {
+                0
+            } else {
+                8 + var_fns.iter().map(|name| name.len()).sum::<usize>() + 2 * (var_fns.len() - 1)
+            };
+        let mut message = String::with_capacity(
+            prefix.len() + value.len() + prop.len() + 19 + suffix_len,
+        );
+        message.push_str(prefix);
+        message.push_str(" \"");
+        message.push_str(value);
+        message.push_str("\" for property \"");
+        message.push_str(prop);
+        message.push('"');
+        if let Some(syntax) = syntax {
+            message.push_str(", registered as \"");
+            message.push_str(syntax);
+            message.push('"');
         }
+        if !var_fns.is_empty() {
+            message.push_str(", via \"");
+            for (index, name) in var_fns.iter().enumerate() {
+                if index > 0 {
+                    message.push_str(", ");
+                }
+                message.push_str(name);
+            }
+            message.push('"');
+        }
+        message
     }
 
     pub(crate) fn check_declaration_for<'a>(
@@ -152,6 +181,7 @@ impl DeclarationPropertyValueNoUnknown {
 }
 
 /// Formats the diagnostic message when an unknown declaration value is encountered.
+#[cfg(test)]
 #[must_use]
 pub fn rejected_message(
     property: &str,
