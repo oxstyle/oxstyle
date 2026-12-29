@@ -613,7 +613,7 @@ fn sort_node(container: &Container<'_>, rule: &Order) -> Option<String> {
 
         // beforeNode: comments on preceding lines move with the node.
         let mut initial_index = index as f64;
-        let mut before = Vec::new();
+        let before_start = entries.len();
         let mut i = index;
         while i > 0 {
             i -= 1;
@@ -626,14 +626,13 @@ fn sort_node(container: &Container<'_>, rule: &Order) -> Option<String> {
             }
             initial_index -= 0.0001;
             claimed[i] = true;
-            before.push(SortEntry {
+            entries.push(SortEntry {
                 child_index: i,
                 position,
                 initial_index,
             });
         }
-        before.reverse();
-        entries.extend(before);
+        entries[before_start..].reverse();
 
         // afterNode: shared-line comments after the node move with it.
         let mut initial_index = index as f64;

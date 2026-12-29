@@ -1182,7 +1182,7 @@ pub fn sort_properties<'a>(
             initial_index: index as f64,
         };
 
-        let mut comments_before = Vec::new();
+        let before_start = declarations.len();
         let mut before_index = index;
         let mut before_count = 0usize;
         while before_index > 0 {
@@ -1203,11 +1203,14 @@ pub fn sort_properties<'a>(
             comment.has_vendor_prefix = false;
             comment.initial_index = index as f64 - 0.0001 * before_count as f64;
             processed[before_index] = true;
-            comments_before.push(comment);
+            declarations.push(comment);
         }
-        comments_before.reverse();
+        declarations[before_start..].reverse();
 
-        let mut comments_after = Vec::new();
+        processed[index] = true;
+        let base_index = declarations.len();
+        declarations.push(base);
+
         let mut after_index = index;
         let mut after_count = 0usize;
         while after_index + 1 < container.children.len() {
@@ -1220,18 +1223,14 @@ pub fn sort_properties<'a>(
                 break;
             }
             after_count += 1;
-            let mut comment = base.clone();
+            let mut comment = declarations[base_index].clone();
             comment.child_index = after_index;
             comment.is_decl = false;
             comment.has_vendor_prefix = false;
             comment.initial_index = index as f64 + 0.0001 * after_count as f64;
             processed[after_index] = true;
-            comments_after.push(comment);
+            declarations.push(comment);
         }
-        processed[index] = true;
-        declarations.extend(comments_before);
-        declarations.push(base);
-        declarations.extend(comments_after);
     }
 
     if !found_any {
