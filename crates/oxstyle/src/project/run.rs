@@ -740,6 +740,77 @@ mod tests {
     }
 
     #[test]
+    fn indented_sass_at_rule_rules_work_across_file_kinds() {
+        let dir = TempDir::new("sass-at-rules");
+        let config = json!({
+            "rules": {
+                "at-rule-prelude-no-invalid": true,
+                "at-rule-no-unknown": true,
+                "at-rule-property-required-list": {
+                    "font-face": ["font-family", "src"]
+                },
+                "at-rule-descriptor-no-unknown": true,
+                "at-rule-descriptor-value-no-unknown": true
+            },
+            "languageOptions": {
+                "syntax": {
+                    "atRules": {
+                        "theme": {
+                            "prelude": "inline | static",
+                            "descriptors": { "--color-brand": "*" }
+                        },
+                        "utility": {
+                            "prelude": "<any-value>",
+                            "descriptors": { "tab-size": "*" }
+                        }
+                    }
+                }
+            }
+        });
+        let pass_fixture = "@theme\n  --color-brand: red\n\n@utility tab\n  tab-size: 4\n\n@media screen\n  a\n    color: red\n\n@font-face\n  font-family: Foo\n  src: url(x.woff)\n\n@counter-style cycle\n  system: cyclic\n";
+        let bad_fixture = "@theme bogus\n  --color-brand: red\n\n@utility tab\n  tab-size: 4";
+        for name in ["fixture.sass", "fixture.sss", "fixture.sugarss"] {
+            let lint = |text: &str| {
+                let output = run(request(
+                    dir.path(),
+                    RunInput::Code {
+                        text: text.into(),
+                        filename: Some(dir.path().join(name)),
+                    },
+                    RunConfig::Inline {
+                        value: config.clone(),
+                        basedir: Some(dir.path().to_path_buf()),
+                    },
+                ))
+                .unwrap();
+                output.files[0].linted.as_ref().unwrap().warnings.clone()
+            };
+            let warnings = lint(pass_fixture);
+            assert!(warnings.is_empty(), "{name}: {warnings:?}");
+
+            let warnings = lint(bad_fixture);
+            assert_eq!(warnings.len(), 1, "{name}: {warnings:?}");
+            let warning = &warnings[0];
+            assert_eq!(warning.rule, "at-rule-prelude-no-invalid", "{name}");
+            assert_eq!(
+                (
+                    warning.line,
+                    warning.column,
+                    warning.end_line,
+                    warning.end_column
+                ),
+                (1, 8, 1, 13),
+                "{name}"
+            );
+            assert!(
+                warning.text.contains("\"bogus\""),
+                "{name}: {}",
+                warning.text
+            );
+        }
+    }
+
+    #[test]
     fn reference_files_are_loaded_for_rules_and_follow_overrides() {
         let dir = TempDir::new("reference-files");
         fs::write(

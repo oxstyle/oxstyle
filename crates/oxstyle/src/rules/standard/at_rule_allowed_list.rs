@@ -17,8 +17,9 @@
 //!    - At-rules with SCSS, Less, or PostCSS interpolation in their name
 //!      (`@#{$var}`, `@{var}`, `@$(var)`).
 //!
-//! The rule works on the raw source and never looks at the AST, so it runs once
-//! per file and only when the source contains an `@` at all.
+//! Brace-based syntaxes are scanned from the raw source; indented Sass reads the
+//! parsed model. The rule runs once per file and only when the source contains an
+//! `@` at all.
 use serde_json::Value;
 
 use crate::{
@@ -26,7 +27,7 @@ use crate::{
     rules::CssRule,
     utils::{
         OptionMatcher, options_matches, parse_primary_option_matchers,
-        scan::for_each_standard_at_rule,
+        scan::for_each_standard_at_rule_in,
     },
 };
 
@@ -96,7 +97,9 @@ impl CssRule for AtRuleAllowedList {
 
     fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
         let source = ctx.source;
-        for_each_standard_at_rule(source, |at_rule| {
+        let syntax = ctx.syntax;
+        let stylesheet = ctx.stylesheet;
+        for_each_standard_at_rule_in(source, syntax, stylesheet, |at_rule| {
             if !options_matches(&self.allowed, at_rule.name) {
                 ctx.report(Self::NAME, at_rule.span, rejected_message(at_rule.name));
             }
@@ -352,6 +355,20 @@ mod tests {
             fail,
         )
         .test();
+    }
+
+    #[test]
+    fn indented_sass_at_rules_use_the_parsed_model() {
+        let pass = ["@keyframes fade\n  from\n    opacity: 0"];
+        let fail = [reject(
+            "@media screen\n  a\n    color: red\n\n@keyframes fade\n  from\n    opacity: 0",
+            None,
+            rejected_message("media"),
+            (1, 1, 1, 7),
+        )];
+        Tester::new(AtRuleAllowedList::NAME, json!(["keyframes"]), pass, &fail)
+            .with_custom_syntax("postcss-sass")
+            .test();
     }
 
     #[test]

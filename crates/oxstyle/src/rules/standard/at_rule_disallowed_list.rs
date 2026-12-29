@@ -12,8 +12,9 @@
 //!    (`@content;`), and at-rules with interpolated names (`@#{$var}`, `@prefix-#{$var}`))
 //!    are ignored via `isStandardSyntaxAtRule`.
 //!
-//! The rule works on the raw source and never looks at the AST, so it runs once per
-//! file, and only when the source contains an `@` and the list is not empty.
+//! Brace-based syntaxes are scanned from the raw source; indented Sass reads the
+//! parsed model. The rule runs once per file, and only when the source contains an
+//! `@` and the list is not empty.
 use serde_json::Value;
 
 use crate::{
@@ -21,7 +22,7 @@ use crate::{
     rules::CssRule,
     utils::{
         OptionMatcher, options_matches, parse_primary_option_matchers,
-        scan::for_each_standard_at_rule,
+        scan::for_each_standard_at_rule_in,
     },
 };
 
@@ -96,7 +97,9 @@ impl CssRule for AtRuleDisallowedList {
 
     fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
         let source = ctx.source;
-        for_each_standard_at_rule(source, |at_rule| {
+        let syntax = ctx.syntax;
+        let stylesheet = ctx.stylesheet;
+        for_each_standard_at_rule_in(source, syntax, stylesheet, |at_rule| {
             if options_matches(&self.disallowed, at_rule.name) {
                 ctx.report(Self::NAME, at_rule.span, rejected_message(at_rule.name));
             }
@@ -308,6 +311,22 @@ mod tests {
     fn an_empty_list_reports_nothing() {
         let pass = &["@media screen {}", "a { color: red; }"];
         Tester::new(NAME, json!([]), pass, &[]).test();
+    }
+
+    #[test]
+    fn indented_sass_at_rules_use_the_parsed_model() {
+        let pass = ["@keyframes fade\n  from\n    opacity: 0"];
+        let fail = [reject_warnings(
+            "@media screen\n  a\n    color: red\n\n@font-face\n  font-family: Foo",
+            None,
+            vec![
+                (rejected_message("media"), (1, 1, 1, 7)),
+                (rejected_message("font-face"), (5, 1, 5, 11)),
+            ],
+        )];
+        Tester::new(NAME, json!(["media", "font-face"]), pass, &fail)
+            .with_custom_syntax("sugarss")
+            .test();
     }
 
     #[test]

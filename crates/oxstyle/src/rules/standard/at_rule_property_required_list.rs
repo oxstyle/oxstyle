@@ -32,10 +32,12 @@ use crate::{
     context::LintContext,
     rules::CssRule,
     utils::{
-        find_matching_brace_bounded, scan::for_each_standard_at_rule,
+        find_matching_brace_bounded, for_each_sass_standard_at_rule, ident_name,
+        is_standard_syntax_declaration, scan::for_each_standard_at_rule,
         skip_comment_or_string_bounded, skip_ws_and_comments_bounded,
     },
 };
+use oxc_css_parser::{Syntax, ast::Statement};
 
 crate::define_oxstyle_rule! {
     /// Specify a list of required properties for an at-rule.
@@ -114,6 +116,48 @@ impl CssRule for AtRulePropertyRequiredList {
     fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
         let source = ctx.source;
         let bytes = source.as_bytes();
+        if ctx.syntax == Syntax::Sass {
+            let stylesheet = ctx.stylesheet;
+            for_each_sass_standard_at_rule(source, stylesheet, |at_rule, block| {
+                if !at_rule.has_block {
+                    return;
+                }
+                let Some(required) = self.required_props_for(at_rule.name) else {
+                    return;
+                };
+                if required.is_empty() {
+                    return;
+                }
+                let mut found = vec![false; required.len()];
+                for statement in block.unwrap_or(&[]) {
+                    let Statement::Declaration(decl) = statement else {
+                        continue;
+                    };
+                    if !is_standard_syntax_declaration(decl) {
+                        continue;
+                    }
+                    let Some(prop) = ident_name(&decl.name) else {
+                        continue;
+                    };
+                    if let Some(index) = required
+                        .iter()
+                        .position(|name| name.eq_ignore_ascii_case(prop))
+                    {
+                        found[index] = true;
+                    }
+                }
+                for (property, present) in required.iter().zip(&found) {
+                    if !*present {
+                        ctx.report(
+                            Self::NAME,
+                            at_rule.span,
+                            expected(at_rule.at_name, property),
+                        );
+                    }
+                }
+            });
+            return;
+        }
         for_each_standard_at_rule(source, |at_rule| {
             if !at_rule.has_block {
                 return;
@@ -494,6 +538,55 @@ mod tests {
             &pass,
             &[],
         )
+        .test();
+    }
+
+    #[test]
+    fn indented_sass_at_rules_use_the_parsed_model() {
+        let config = json!({
+            "font-face": ["font-family", "src"],
+            "page": "margin"
+        });
+        let pass = [
+            "@font-face\n  font-family: Foo\n  src: url(x.woff)",
+            "@page\n  margin: 1cm",
+        ];
+        let fail = [
+            reject(
+                "@font-face\n  font-family: Foo",
+                None,
+                expected("@font-face", "src"),
+                (1, 1, 1, 11),
+            ),
+            reject_warnings(
+                "@font-face\n  font-family: Foo\n\n@page\n  color: red",
+                None,
+                vec![
+                    (expected("@font-face", "src"), (1, 1, 1, 11)),
+                    (expected("@page", "margin"), (4, 1, 4, 6)),
+                ],
+            ),
+        ];
+        Tester::new(AtRulePropertyRequiredList::NAME, config, pass, &fail)
+            .with_custom_syntax("postcss-sass")
+            .test();
+    }
+
+    #[test]
+    fn indented_sass_nested_declarations_do_not_satisfy_the_parent() {
+        let fail = [reject(
+            "@page\n  @top-left\n    margin: 1cm",
+            None,
+            expected("@page", "margin"),
+            (1, 1, 1, 6),
+        )];
+        Tester::new(
+            AtRulePropertyRequiredList::NAME,
+            json!({ "page": "margin" }),
+            [],
+            &fail,
+        )
+        .with_custom_syntax("postcss-sass")
         .test();
     }
 

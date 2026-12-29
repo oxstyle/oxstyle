@@ -525,6 +525,70 @@ fn max_warnings_notice_and_output_file_work_end_to_end() {
 }
 
 #[test]
+fn custom_syntax_sass_aliases_lint_indented_at_rules() {
+    let dir = TempDir::new("sass-aliases");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{
+            "rules": {
+                "at-rule-prelude-no-invalid": true,
+                "at-rule-no-unknown": true
+            },
+            "languageOptions": {
+                "syntax": {
+                    "atRules": {
+                        "theme": { "prelude": "inline | static" },
+                        "utility": { "prelude": "<any-value>" }
+                    }
+                }
+            }
+        }"#,
+    );
+    write(
+        dir.path(),
+        "fixture.css",
+        "@theme\n  --color-brand: red\n\n@utility tab\n  tab-size: 4",
+    );
+
+    for alias in ["sass", "sugarss", "postcss-sass"] {
+        let output = run(dir.path(), &["--custom-syntax", alias, "fixture.css"]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{alias}: {}",
+            stderr_text(&output)
+        );
+        assert!(
+            output.stderr.is_empty(),
+            "{alias}: {}",
+            stderr_text(&output)
+        );
+    }
+
+    write(
+        dir.path(),
+        "fixture.css",
+        "@theme bogus\n  --color-brand: red\n\n@utility tab\n  tab-size: 4",
+    );
+    for alias in ["sass", "sugarss", "postcss-sass"] {
+        let output = run(dir.path(), &["--custom-syntax", alias, "fixture.css"]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{alias}: {}",
+            stderr_text(&output)
+        );
+        let stderr = stderr_text(&output);
+        assert!(
+            stderr.contains("Invalid prelude \"bogus\" for at-rule \"@theme\""),
+            "{alias}: {stderr}"
+        );
+        assert!(!stderr.contains("--color-brand"), "{alias}: {stderr}");
+    }
+}
+
+#[test]
 fn stdin_fix_restores_a_byte_order_mark() {
     let dir = TempDir::new("stdin-bom");
     write(

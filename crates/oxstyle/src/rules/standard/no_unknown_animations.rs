@@ -345,6 +345,20 @@ mod tests {
     }
 
     #[test]
+    fn indented_sass_animations_use_the_parsed_model() {
+        let pass = ["@keyframes fade\n  from\n    opacity: 0\na\n  animation: fade 1s"];
+        let fail = [reject(
+            "a\n  animation-name: ghost",
+            None,
+            rejected_message("ghost"),
+            (2, 19, 2, 24),
+        )];
+        Tester::new("no-unknown-animations", json!(true), &pass, &fail)
+            .with_custom_syntax("postcss-sass")
+            .test();
+    }
+
+    #[test]
     fn vendor_prefixes_and_nested_function_parens() {
         Tester::new(
             "no-unknown-animations",

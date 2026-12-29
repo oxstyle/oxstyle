@@ -162,6 +162,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn indented_sass_custom_media_uses_the_parsed_model() {
+        let pass =
+            ["@custom-media --narrow (max-width: 30em)\n@media (--narrow)\n  a\n    color: red"];
+        let fail = [reject(
+            "@media (--missing)\n  a\n    color: red",
+            None,
+            rejected_message("--missing"),
+            (1, 9, 1, 18),
+        )];
+        Tester::new("no-unknown-custom-media", json!(true), &pass, &fail)
+            .with_custom_syntax("sugarss")
+            .test();
+    }
+
+    #[test]
     fn stylelint_default_config() {
         let pass = [
             "@media all {};",
