@@ -501,11 +501,7 @@ pub fn for_each_value_word<'a>(s: &'a str, mut visit: impl FnMut(&'a str)) {
     for_each_value_word_slice(s, 0, &mut visit);
 }
 
-fn for_each_value_word_slice<'a>(
-    s: &'a str,
-    depth: usize,
-    visit: &mut impl FnMut(&'a str),
-) {
+fn for_each_value_word_slice<'a>(s: &'a str, depth: usize, visit: &mut impl FnMut(&'a str)) {
     if depth >= MAX_NESTING {
         return;
     }
@@ -601,10 +597,7 @@ pub enum TopLevelValueNode<'a> {
 
 /// Calls `visit` for each top-level word or separator parsed like [`parse_value_nodes`],
 /// skipping function calls and parenthesized groups without allocating.
-pub fn for_each_top_level_value_node<'a>(
-    s: &'a str,
-    mut visit: impl FnMut(TopLevelValueNode<'a>),
-) {
+pub fn for_each_top_level_value_node<'a>(s: &'a str, mut visit: impl FnMut(TopLevelValueNode<'a>)) {
     let bytes = s.as_bytes();
     let len = bytes.len();
     let mut i = 0;

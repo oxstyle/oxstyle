@@ -602,19 +602,19 @@ fn count_tree_nodes(statements: &[Statement<'_>]) -> usize {
         .iter()
         .map(|statement| match statement {
             Statement::SassIfAtRule(sass_if) => {
-                1 + count_tree_nodes(&sass_if.if_clause.block.statements)
+                1 + count_tree_nodes(sass_if.if_clause.block.statements)
                     + sass_if
                         .else_if_clauses
                         .iter()
-                        .map(|clause| 1 + count_tree_nodes(&clause.block.statements))
+                        .map(|clause| 1 + count_tree_nodes(clause.block.statements))
                         .sum::<usize>()
-                    + sass_if.else_clause.as_ref().map_or(0, |block| {
-                        1 + count_tree_nodes(&block.statements)
-                    })
+                    + sass_if
+                        .else_clause
+                        .as_ref()
+                        .map_or(0, |block| 1 + count_tree_nodes(block.statements))
             }
             _ => {
-                1 + statement_block(statement)
-                    .map_or(0, |block| count_tree_nodes(&block.statements))
+                1 + statement_block(statement).map_or(0, |block| count_tree_nodes(block.statements))
             }
         })
         .sum()
@@ -623,9 +623,8 @@ fn count_tree_nodes(statements: &[Statement<'_>]) -> usize {
 /// Builds the node tree for the current stylesheet.
 pub(super) fn build_tree_inner<'a>(ctx: &LintContext<'a>) -> Tree<'a> {
     let source = ctx.source;
-    let mut nodes = Vec::with_capacity(
-        1 + count_tree_nodes(ctx.stylesheet.statements) + ctx.comments.len(),
-    );
+    let mut nodes =
+        Vec::with_capacity(1 + count_tree_nodes(ctx.stylesheet.statements) + ctx.comments.len());
     nodes.push(Node {
         kind: NodeKind::Root,
         text: source,

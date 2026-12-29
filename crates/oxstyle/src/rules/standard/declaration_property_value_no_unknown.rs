@@ -123,9 +123,8 @@ impl DeclarationPropertyValueNoUnknown {
             } else {
                 8 + var_fns.iter().map(|name| name.len()).sum::<usize>() + 2 * (var_fns.len() - 1)
             };
-        let mut message = String::with_capacity(
-            prefix.len() + value.len() + prop.len() + 19 + suffix_len,
-        );
+        let mut message =
+            String::with_capacity(prefix.len() + value.len() + prop.len() + 19 + suffix_len);
         message.push_str(prefix);
         message.push_str(" \"");
         message.push_str(value);
