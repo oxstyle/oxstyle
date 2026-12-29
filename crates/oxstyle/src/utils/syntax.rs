@@ -37,6 +37,39 @@ const HEX_COLOR_MIN_DIGITS: usize = 3;
 /// letters, digits and whitespace.
 const URL_EXPRESSION_PUNCTUATION: &[u8] = b"$_+-,./*'\"@#?";
 
+/// Built-in syntax names accepted by `--custom-syntax`, `customSyntax` and the
+/// LSP setting.
+pub const BUILTIN_SYNTAX_NAMES: &[&str] = &[
+    "css",
+    "postcss",
+    "postcss-safe-parser",
+    "scss",
+    "postcss-scss",
+    "sass",
+    "sugarss",
+    "postcss-sass",
+    "less",
+    "postcss-less",
+];
+
+/// Comma-separated built-in syntax names for error messages.
+#[must_use]
+pub fn supported_syntax_names() -> String {
+    BUILTIN_SYNTAX_NAMES.join(", ")
+}
+
+/// Practical remediation for an unsupported `customSyntax` value.
+#[must_use]
+pub fn custom_syntax_remediation(name: &str) -> String {
+    if name == "postcss-html" || name.ends_with("/postcss-html") {
+        "Remove the postcss-html override and use oxstyle's native embedded-style support for HTML, Vue, Svelte and Astro files.".to_owned()
+    } else {
+        format!(
+            "Use one of the built-in syntax names instead of \"{name}\", or remove customSyntax to use extension detection. JavaScript custom syntax modules are not executed; HTML, Vue, Svelte and Astro embedded styles are supported natively."
+        )
+    }
+}
+
 /// Syntax name from `--custom-syntax` / `customSyntax` (built-ins only; JS modules are unsupported).
 #[must_use]
 pub fn syntax_from_name(name: &str) -> Option<crate::Syntax> {

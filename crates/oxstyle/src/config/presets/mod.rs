@@ -246,7 +246,7 @@ mod tests {
         for preset in ALL_PRESETS {
             let mut issues = Vec::new();
             for (name, setting) in &rules_of(preset) {
-                validate_setting(name, Some(setting), &mut issues);
+                validate_setting(name, Some(setting), &[], &mut issues);
             }
             let shown: Vec<String> = issues.iter().map(ToString::to_string).collect();
             assert!(shown.is_empty(), "{}: {shown:?}", preset.label());

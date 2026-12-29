@@ -9,7 +9,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::config::{ConfigError, ResolveError};
+use crate::{
+    config::{ConfigError, ResolveError},
+    diagnostic::{DiagnosticCode, NativeDiagnostic, Remediation},
+    utils::syntax::{custom_syntax_remediation, supported_syntax_names},
+};
 
 /// The message reported when `--formatter` names nothing known.
 pub(crate) const INVALID_FORMATTER_OPTION_MESSAGE: &str = "You must use a valid formatter option: \"agent\", \"checkstyle\", \"compact\", \"github\", \"gitlab\", \"json\", \"junit\", \"sarif\", \"string\", \"tap\", \"unix\", \"verbose\" or a function";
@@ -89,6 +93,28 @@ impl fmt::Display for UsageError {
     }
 }
 
+impl UsageError {
+    /// Structured native diagnostic for this usage failure.
+    #[must_use]
+    pub fn diagnostic(&self) -> NativeDiagnostic {
+        match self {
+            Self::UnsupportedCustomSyntax(name) => NativeDiagnostic::error(
+                DiagnosticCode::UsageUnsupportedCustomSyntax,
+                format!("Unsupported customSyntax: {name}"),
+            )
+            .with_detail(format!(
+                "Supported built-in syntaxes: {}.",
+                supported_syntax_names()
+            ))
+            .with_remediation(
+                Remediation::text(custom_syntax_remediation(name))
+                    .with_docs("https://oxstyle.vercel.app/guide/syntaxes"),
+            ),
+            _ => NativeDiagnostic::error(DiagnosticCode::UsageInvalid, self.to_string()),
+        }
+    }
+}
+
 /// Failures while discovering or loading configuration.
 #[derive(Debug)]
 pub enum ConfigFailure {
@@ -109,17 +135,44 @@ pub enum ConfigFailure {
     },
 }
 
+impl ConfigFailure {
+    /// Structured native diagnostic for this configuration failure.
+    #[must_use]
+    pub fn diagnostic(&self) -> NativeDiagnostic {
+        match self {
+            Self::Load { path, error } => {
+                let mut diagnostic = error.diagnostic();
+                let inner_path = diagnostic
+                    .location
+                    .as_ref()
+                    .and_then(|location| location.path.clone());
+                let mut location = diagnostic.location.take().unwrap_or_default();
+                location.path = Some(path.clone());
+                diagnostic.location = (!location.is_empty()).then_some(location);
+                if let Some(inner_path) = inner_path.filter(|inner| inner != path) {
+                    let note = format!("While loading {}", inner_path.display());
+                    diagnostic.detail = Some(match diagnostic.detail.take() {
+                        Some(existing) => format!("{note}. {existing}"),
+                        None => note,
+                    });
+                }
+                diagnostic
+            }
+            Self::Inline(error) => error.diagnostic(),
+            Self::IgnoreFiles(message) | Self::ReferenceFiles(message) => {
+                NativeDiagnostic::error(DiagnosticCode::ConfigFileError, message.clone())
+            }
+            Self::NoConfig { subject } => NativeDiagnostic::error(
+                DiagnosticCode::ConfigInvalid,
+                format!("No configuration provided for {}", subject.display()),
+            ),
+        }
+    }
+}
+
 impl fmt::Display for ConfigFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Load { path, error } => write!(f, "{}: {error}", path.display()),
-            Self::Inline(error) => error.fmt(f),
-            Self::IgnoreFiles(message) => f.write_str(message),
-            Self::ReferenceFiles(message) => f.write_str(message),
-            Self::NoConfig { subject } => {
-                write!(f, "No configuration provided for {}", subject.display())
-            }
-        }
+        f.write_str(&self.diagnostic().render())
     }
 }
 
@@ -268,6 +321,19 @@ impl ProjectError {
             Self::Config(_) => ErrorKind::Config,
             Self::Io(_) => ErrorKind::Io,
             Self::Lint(_) => ErrorKind::Lint,
+        }
+    }
+
+    /// Structured native diagnostic for this failure.
+    #[must_use]
+    pub fn diagnostic(&self) -> NativeDiagnostic {
+        match self {
+            Self::Usage(error) => error.diagnostic(),
+            Self::Config(error) => error.diagnostic(),
+            Self::Io(error) => NativeDiagnostic::error(DiagnosticCode::IoError, error.to_string()),
+            Self::Lint(error) => {
+                NativeDiagnostic::error(DiagnosticCode::LintError, error.to_string())
+            }
         }
     }
 

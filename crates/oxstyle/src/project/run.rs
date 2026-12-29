@@ -192,6 +192,20 @@ pub struct RunConfigIssue {
     pub issue: Issue,
 }
 
+impl RunConfigIssue {
+    /// Structured native diagnostic including the config file path.
+    #[must_use]
+    pub fn diagnostic(&self) -> crate::diagnostic::NativeDiagnostic {
+        self.issue.to_native(self.config_path.as_deref())
+    }
+
+    /// Rendered native diagnostic text including the config file path.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.diagnostic().render()
+    }
+}
+
 /// One file's lint result.
 #[derive(Debug)]
 pub struct RunFile {
@@ -200,7 +214,7 @@ pub struct RunFile {
     /// `None` when the config's `ignoreFiles` exclude the file.
     pub linted: Option<Linted>,
     /// Config issues reported as `invalidOptionWarnings` when validation is enabled.
-    pub invalid_option_warnings: Vec<String>,
+    pub invalid_option_warnings: Vec<RunConfigIssue>,
 }
 
 /// Summary of the effective `maxWarnings` check.
@@ -276,9 +290,18 @@ fn first_config_error(issues: &[RunConfigIssue], validate: bool, abort: bool) ->
     })
 }
 
-fn invalid_warnings(config: &LoadedConfig, validate: bool) -> Vec<String> {
+fn invalid_warnings(config: &LoadedConfig, validate: bool) -> Vec<RunConfigIssue> {
     if validate {
-        config.issues().iter().map(ToString::to_string).collect()
+        let config_path = config.path().map(Path::to_path_buf);
+        config
+            .issues()
+            .iter()
+            .cloned()
+            .map(|issue| RunConfigIssue {
+                config_path: config_path.clone(),
+                issue,
+            })
+            .collect()
     } else {
         Vec::new()
     }
@@ -458,7 +481,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
                         Some(config) => std::slice::from_ref(config),
                         None => pool.configs(),
                     };
-                    let statuses: Vec<Vec<String>> = if validate {
+                    let statuses: Vec<Vec<RunConfigIssue>> = if validate {
                         configs
                             .iter()
                             .map(|config| invalid_warnings(config, validate))
@@ -1824,7 +1847,7 @@ mod tests {
             output.files[0]
                 .invalid_option_warnings
                 .iter()
-                .any(|warning| warning.contains("Unknown rule"))
+                .any(|warning| warning.text().contains("Unknown rule"))
         );
     }
 }

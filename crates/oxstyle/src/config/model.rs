@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     Syntax,
-    diagnostic::Severity,
+    diagnostic::{DiagnosticCode, DiagnosticLocation, NativeDiagnostic, Remediation, Severity},
     lint::{LanguageOptions, LintOptions, LintPatch},
     rules::{RuleSetting, RuleSettings},
 };
@@ -630,51 +630,89 @@ pub enum ConfigError {
     CircularExtends {
         path: PathBuf,
     },
+    /// A JavaScript/TypeScript config could not invoke `node`.
+    NodeUnavailable {
+        path: PathBuf,
+        source: io::Error,
+    },
+}
+
+impl ConfigError {
+    /// Structured native diagnostic for frontends and human rendering.
+    #[must_use]
+    pub fn diagnostic(&self) -> NativeDiagnostic {
+        match self {
+            // The cause is available through `source()`; printing it here as well would
+            // duplicate it in error-chain reports.
+            Self::Io { path, .. } => NativeDiagnostic::error(
+                DiagnosticCode::ConfigFileError,
+                "Cannot read configuration",
+            )
+            .with_location(DiagnosticLocation::config(Some(path), None)),
+            Self::Parse { path, message } => NativeDiagnostic::error(
+                DiagnosticCode::ConfigFileError,
+                format!("Cannot parse configuration: {message}"),
+            )
+            .with_location(DiagnosticLocation::config(Some(path), None)),
+            Self::Unsupported { path } => NativeDiagnostic::error(
+                DiagnosticCode::ConfigFileError,
+                "Unsupported config format: use JSON, JSONC, JS or TS",
+            )
+            .with_location(DiagnosticLocation::config(Some(path), None))
+            .with_remediation(
+                Remediation::text(
+                    "Use a JSON/JSONC config (.oxstylerc.json or .oxstylerc.jsonc), a supported JavaScript/TypeScript module, or remove the unsupported file.",
+                )
+                .with_docs("https://oxstyle.vercel.app/guide/configuration#file-formats"),
+            ),
+            Self::NotAnObject { path } => NativeDiagnostic::error(
+                DiagnosticCode::ConfigFileError,
+                "the configuration must be a JSON object",
+            )
+            .with_location(DiagnosticLocation::config(Some(path), None)),
+            Self::InlineNotAnObject => NativeDiagnostic::error(
+                DiagnosticCode::ConfigFileError,
+                "The inline configuration must be a JSON object",
+            ),
+            Self::NotFound { lookup } => NativeDiagnostic::error(
+                DiagnosticCode::ConfigFileError,
+                format!(
+                    "Could not find \"{lookup}\". Do you need to install the package, use the \"configBasedir\" option or add the filename and extension to the path?"
+                ),
+            ),
+            Self::CircularExtends { path } => NativeDiagnostic::error(
+                DiagnosticCode::ConfigFileError,
+                "Circular extends detected",
+            )
+            .with_location(DiagnosticLocation::config(Some(path), None)),
+            Self::NodeUnavailable { path, source } => NativeDiagnostic::error(
+                DiagnosticCode::ConfigMissingNode,
+                format!("Cannot start Node.js to load the configuration: {source}"),
+            )
+            .with_location(DiagnosticLocation::config(Some(path), None))
+            .with_detail(
+                "This is a JavaScript or TypeScript configuration file. Loading it requires Node.js on PATH.",
+            )
+            .with_remediation(
+                Remediation::text(
+                    "Install Node.js and make \"node\" available on PATH, or use a JSON/JSONC configuration file (.oxstylerc.json or .oxstylerc.jsonc).",
+                )
+                .with_docs("https://oxstyle.vercel.app/guide/config-reference#config-file-formats"),
+            ),
+        }
+    }
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            // The cause is available through `source()`; printing it here as well would
-            // duplicate it in error-chain reports.
-            Self::Io { path, .. } => write!(f, "Cannot read {}", path.display()),
-            Self::Parse { path, message } => {
-                write!(f, "Cannot parse {}: {message}", path.display())
-            }
-            Self::Unsupported { path } => {
-                write!(
-                    f,
-                    "Unsupported config format in {}: use JSON, JSONC, JS or TS",
-                    path.display()
-                )
-            }
-            Self::NotAnObject { path } => {
-                write!(
-                    f,
-                    "{}: the configuration must be a JSON object",
-                    path.display()
-                )
-            }
-            Self::InlineNotAnObject => {
-                write!(f, "The inline configuration must be a JSON object")
-            }
-            Self::NotFound { lookup } => {
-                write!(
-                    f,
-                    "Could not find \"{lookup}\". Do you need to install the package, use the \"configBasedir\" option or add the filename and extension to the path?"
-                )
-            }
-            Self::CircularExtends { path } => {
-                write!(f, "Circular extends detected in {}", path.display())
-            }
-        }
+        f.write_str(&self.diagnostic().render())
     }
 }
 
 impl Error for ConfigError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Io { source, .. } => Some(source),
+            Self::Io { source, .. } | Self::NodeUnavailable { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -729,6 +767,47 @@ mod tests {
         assert!(!error.to_string().contains("gone"));
         let source = error.source().expect("io errors expose their cause");
         assert_eq!(source.to_string(), "gone");
+    }
+
+    #[test]
+    fn node_unavailable_is_a_structured_config_diagnostic() {
+        let error = ConfigError::NodeUnavailable {
+            path: PathBuf::from("oxstyle.config.ts"),
+            source: io::Error::new(io::ErrorKind::NotFound, "program not found"),
+        };
+        let diagnostic = error.diagnostic();
+        assert_eq!(diagnostic.code, DiagnosticCode::ConfigMissingNode);
+        assert_eq!(diagnostic.severity, crate::diagnostic::Level::Error);
+        let location = diagnostic.location.as_ref().expect("config path");
+        assert_eq!(
+            location.path.as_deref(),
+            Some(Path::new("oxstyle.config.ts"))
+        );
+        assert_eq!(location.json_path, None);
+        assert_eq!(location.range, None);
+        assert!(
+            diagnostic.summary.contains("Cannot start Node.js"),
+            "{diagnostic:?}"
+        );
+        assert!(
+            diagnostic
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("requires Node.js")),
+            "{diagnostic:?}"
+        );
+        let remediation = diagnostic.remediation.as_ref().expect("remediation");
+        assert!(
+            remediation
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("JSON/JSONC") && text.contains(".oxstylerc.json")),
+            "{remediation:?}"
+        );
+        let rendered = error.to_string();
+        assert!(rendered.contains("oxstyle.config.ts"), "{rendered}");
+        assert!(rendered.contains("JSON/JSONC"), "{rendered}");
+        assert!(error.source().is_some());
     }
 
     #[test]

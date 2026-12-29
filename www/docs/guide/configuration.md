@@ -29,7 +29,7 @@ When no config is found, Oxstyle applies a built-in recommended preset (`styleli
 - JavaScript and TypeScript configs are evaluated through Node and export the config object as their default export (ESM) or `module.exports` (CommonJS). Explicit `--config` also accepts `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` and `.mts`.
 - TypeScript configs use Node.js native type stripping. The npm package supports the same Node.js ranges as Stylelint 18: `^22.22.2 || ^24.15.0 || >=26.0.0`.
 - `defineConfig` from `oxstyle` preserves inferred rule names and option types.
-- Standalone binaries still need Node when a JavaScript or TypeScript config is loaded. JSON and JSONC configs need no Node.
+- Standalone binaries still need Node when a JavaScript or TypeScript config is loaded. JSON and JSONC configs need no Node. If `node` cannot be started, the error explains that JS/TS configs require Node.js and suggests installing Node.js or converting the config to `.oxstylerc.json`/`.oxstylerc.jsonc`.
 
 ```ts
 // oxstyle.config.ts
@@ -114,9 +114,9 @@ The npm package ships `configuration_schema.json` with rule option types and met
 
 ### Plugins and custom syntax
 
-The `plugins` field accepts the built-in `stylelint-order`, `stylelint-scss`, `stylelint-less` and `@stylistic/stylelint-plugin` entries (including path and `index.js` forms). Other plugin entries produce a warning and are ignored because JavaScript plugins are not executed.
+The `plugins` field accepts the built-in `stylelint-order`, `stylelint-scss`, `stylelint-less` and `@stylistic/stylelint-plugin` entries (including path and `index.js` forms). Other plugin entries produce a non-fatal warning naming the ignored entry and explaining that its rules are unavailable because JavaScript plugins are not executed; rules from such plugins are then reported as unknown rules.
 
-For custom syntaxes, set `customSyntax` in the config file, pass `--custom-syntax` on the CLI, use the `customSyntax` Node API option or set the editor `customSyntax` setting with a built-in syntax name (`css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less`, `postcss-less`). The CLI and Node API option take precedence over the config value. JavaScript custom syntax modules are not supported. See [Config file reference](/guide/config-reference#customsyntax).
+For custom syntaxes, set `customSyntax` in the config file, pass `--custom-syntax` on the CLI, use the `customSyntax` Node API option or set the editor `customSyntax` setting with a built-in syntax name (`css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less`, `postcss-less`). The CLI and Node API option take precedence over the config value. JavaScript custom syntax modules are not supported; unsupported names list the built-in syntax names and suggest a remediation, and `postcss-html` overrides point to native embedded-style support for HTML, Vue, Svelte and Astro files. See [Config file reference](/guide/config-reference#customsyntax).
 
 ## Rules
 

@@ -2,9 +2,25 @@
 
 use std::{fs, io, io::Write as _, path::Path};
 
-use oxstyle::strip_terminal_sequences;
+use oxstyle::{Formatter, strip_terminal_sequences};
 
 use super::error::{CliError, CliResult};
+
+/// Formatters whose output is parsed as a document rather than printed as
+/// human-readable lines.
+pub(super) fn is_machine_formatter(formatter: Formatter) -> bool {
+    matches!(
+        formatter,
+        Formatter::Agent
+            | Formatter::Checkstyle
+            | Formatter::Github
+            | Formatter::Gitlab
+            | Formatter::Json
+            | Formatter::Junit
+            | Formatter::Sarif
+            | Formatter::Tap
+    )
+}
 
 /// Line ending used by the max-warnings notice.
 pub(super) const LINE_ENDING: &str = if cfg!(windows) { "\r\n" } else { "\n" };

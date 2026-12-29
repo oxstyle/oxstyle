@@ -21,14 +21,17 @@ use super::{
     overrides::{MAX_OVERRIDES, compile},
 };
 use crate::{
-    diagnostic::{Issue, Severity},
+    diagnostic::{DiagnosticCode, Issue, Remediation, Severity},
     lint::{DisableReportSetting, LanguageOptions, LintOptions, LintPatch},
     rules::{RuleSetting, RuleSettings, parse_rule_setting, parse_severity, validate_setting},
     utils::{
         rule_options::{Matcher, Matchers},
-        syntax::syntax_from_name,
+        syntax::{custom_syntax_remediation, supported_syntax_names, syntax_from_name},
     },
 };
+
+const SYNTAX_DOCS_URL: &str = "https://oxstyle.vercel.app/guide/syntaxes";
+const PLUGINS_DOCS_URL: &str = "https://oxstyle.vercel.app/guide/plugins";
 
 type Table = Map<String, Value>;
 
@@ -370,6 +373,198 @@ fn directionality_error(options: &LanguageOptions) -> Option<String> {
     None
 }
 
+fn expect_object<'a>(
+    value: &'a Value,
+    path: &str,
+    report: &mut impl FnMut(String, String),
+) -> Option<&'a Map<String, Value>> {
+    match value {
+        Value::Object(map) => Some(map),
+        _ => {
+            report(path.to_owned(), "must be an object".to_owned());
+            None
+        }
+    }
+}
+
+fn validate_string_array(
+    value: &Value,
+    path: &str,
+    report: &mut impl FnMut(String, String),
+) -> bool {
+    let Some(items) = value.as_array() else {
+        report(path.to_owned(), "must be an array of strings".to_owned());
+        return false;
+    };
+    let mut ok = true;
+    for (index, item) in items.iter().enumerate() {
+        if !item.is_string() {
+            report(format!("{path}[{index}]"), "must be a string".to_owned());
+            ok = false;
+        }
+    }
+    ok
+}
+
+fn validate_string_or_array(
+    value: &Value,
+    path: &str,
+    report: &mut impl FnMut(String, String),
+) -> bool {
+    match value {
+        Value::String(_) => true,
+        Value::Array(_) => validate_string_array(value, path, report),
+        _ => {
+            report(
+                path.to_owned(),
+                "must be a string or array of strings".to_owned(),
+            );
+            false
+        }
+    }
+}
+
+fn validate_string_map(value: &Value, path: &str, report: &mut impl FnMut(String, String)) -> bool {
+    let Some(map) = expect_object(value, path, report) else {
+        return false;
+    };
+    let mut ok = true;
+    for (key, item) in map {
+        if !item.is_string() {
+            report(format!("{path}.{key}"), "must be a string".to_owned());
+            ok = false;
+        }
+    }
+    ok
+}
+
+fn validate_at_rules_shape(
+    value: &Value,
+    path: &str,
+    report: &mut impl FnMut(String, String),
+) -> bool {
+    let Some(map) = expect_object(value, path, report) else {
+        return false;
+    };
+    let mut ok = true;
+    for (name, descriptor) in map {
+        let descriptor_path = format!("{path}.{name}");
+        let Some(fields) = expect_object(descriptor, &descriptor_path, report) else {
+            ok = false;
+            continue;
+        };
+        for (field, field_value) in fields {
+            let field_path = format!("{descriptor_path}.{field}");
+            match field.as_str() {
+                "comment" | "prelude" => {
+                    if !field_value.is_string() && !field_value.is_null() {
+                        report(field_path, "must be a string".to_owned());
+                        ok = false;
+                    }
+                }
+                "descriptors" => {
+                    if !validate_string_map(field_value, &field_path, report) {
+                        ok = false;
+                    }
+                }
+                _ => {
+                    report(field_path, "Unknown option".to_owned());
+                    ok = false;
+                }
+            }
+        }
+    }
+    ok
+}
+
+fn validate_syntax_options_shape(
+    value: &Value,
+    path: &str,
+    report: &mut impl FnMut(String, String),
+) -> bool {
+    let Some(map) = expect_object(value, path, report) else {
+        return false;
+    };
+    let mut ok = true;
+    for (key, item) in map {
+        let child_path = format!("{path}.{key}");
+        let valid = match key.as_str() {
+            "atRules" => validate_at_rules_shape(item, &child_path, report),
+            "cssWideKeywords" => validate_string_array(item, &child_path, report),
+            "properties" | "types" => validate_string_map(item, &child_path, report),
+            "units" => match expect_object(item, &child_path, report) {
+                Some(units) => {
+                    let mut units_ok = true;
+                    for (category, value) in units {
+                        if !validate_string_or_array(
+                            value,
+                            &format!("{child_path}.{category}"),
+                            report,
+                        ) {
+                            units_ok = false;
+                        }
+                    }
+                    units_ok
+                }
+                None => false,
+            },
+            _ => {
+                report(child_path, "Unknown option".to_owned());
+                false
+            }
+        };
+        ok &= valid;
+    }
+    ok
+}
+
+fn validate_directionality_shape(
+    value: &Value,
+    path: &str,
+    report: &mut impl FnMut(String, String),
+) -> bool {
+    let Some(map) = expect_object(value, path, report) else {
+        return false;
+    };
+    let mut ok = true;
+    for (key, item) in map {
+        let child_path = format!("{path}.{key}");
+        match key.as_str() {
+            "block" | "inline" => {
+                if !item.is_string() && !item.is_null() {
+                    report(child_path, "must be a string".to_owned());
+                    ok = false;
+                }
+            }
+            _ => {
+                report(child_path, "Unknown option".to_owned());
+                ok = false;
+            }
+        }
+    }
+    ok
+}
+
+fn validate_language_options_shape(value: &Value, report: &mut impl FnMut(String, String)) -> bool {
+    let Some(map) = expect_object(value, "languageOptions", report) else {
+        return false;
+    };
+    let mut ok = true;
+    for (key, item) in map {
+        let child_path = format!("languageOptions.{key}");
+        let valid = match key.as_str() {
+            "syntax" => validate_syntax_options_shape(item, &child_path, report),
+            "directionality" => validate_directionality_shape(item, &child_path, report),
+            _ => {
+                report(child_path, "Unknown option".to_owned());
+                false
+            }
+        };
+        ok &= valid;
+    }
+    ok
+}
+
 /// Collects issues and tracks the current path prefix (`overrides[1]`).
 #[derive(Default)]
 struct Scope {
@@ -377,13 +572,17 @@ struct Scope {
     issues: Vec<Issue>,
 }
 
+fn join_path(prefix: &str, key: &str) -> String {
+    match (prefix.is_empty(), key.is_empty()) {
+        (true, _) => key.to_owned(),
+        (false, true) => prefix.to_owned(),
+        (false, false) => format!("{prefix}.{key}"),
+    }
+}
+
 impl Scope {
     fn path(&self, key: &str) -> String {
-        match (self.prefix.is_empty(), key.is_empty()) {
-            (true, _) => key.to_owned(),
-            (false, true) => self.prefix.clone(),
-            (false, false) => format!("{}.{key}", self.prefix),
-        }
+        join_path(&self.prefix, key)
     }
 
     fn error(&mut self, key: &str, message: impl Into<String>) {
@@ -394,6 +593,11 @@ impl Scope {
     fn warning(&mut self, key: &str, message: impl Into<String>) {
         let path = self.path(key);
         self.issues.push(Issue::warning(path, message));
+    }
+
+    fn push_at(&mut self, key: &str, issue: Issue) {
+        let path = self.path(key);
+        self.issues.push(issue.at_path(path));
     }
 
     /// Issues from the `rules` layer arrive with paths like `rules.<name>...`; add the prefix.
@@ -488,7 +692,12 @@ impl Scope {
 
     // ---- compound keys ----------------------------------------------------------------
 
-    fn rules(&mut self, value: Value, validate: bool) -> IndexMap<String, Option<RuleSetting>> {
+    fn rules(
+        &mut self,
+        value: Value,
+        validate: bool,
+        ignored_plugins: &[String],
+    ) -> IndexMap<String, Option<RuleSetting>> {
         let Value::Object(map) = value else {
             self.error("rules", "must be an object");
             return IndexMap::new();
@@ -498,7 +707,7 @@ impl Scope {
         for (name, value) in map {
             let setting = parse_rule_setting(&name, value, &mut found);
             if validate {
-                validate_setting(&name, setting.as_ref(), &mut found);
+                validate_setting(&name, setting.as_ref(), ignored_plugins, &mut found);
             }
             parsed.insert(name, setting);
         }
@@ -508,18 +717,37 @@ impl Scope {
 
     fn language_options(&mut self, table: &mut Table) -> Option<LanguageOptions> {
         let value = table.remove("languageOptions")?;
-        match serde_json::from_value(value) {
-            Ok(options) => {
-                if let Some(message) = directionality_error(&options) {
-                    self.error("languageOptions", message);
-                }
-                Some(options)
-            }
-            Err(error) => {
-                self.error("languageOptions", error.to_string());
-                None
-            }
+        let mut reported = Vec::new();
+        let shape_ok = validate_language_options_shape(&value, &mut |key, message| {
+            reported.push((key, message));
+        });
+        for (key, message) in reported {
+            self.push_at(
+                &key,
+                Issue::error("", message).with_code(DiagnosticCode::ConfigLanguageOptions),
+            );
         }
+        if !shape_ok {
+            return None;
+        }
+        let options: LanguageOptions = match serde_json::from_value(value) {
+            Ok(options) => options,
+            Err(_) => {
+                self.push_at(
+                    "languageOptions",
+                    Issue::error("", "must be an object")
+                        .with_code(DiagnosticCode::ConfigLanguageOptions),
+                );
+                return None;
+            }
+        };
+        if let Some(message) = directionality_error(&options) {
+            self.push_at(
+                "languageOptions.directionality",
+                Issue::error("", message).with_code(DiagnosticCode::ConfigLanguageOptions),
+            );
+        }
+        Some(options)
     }
 
     /// A string, an array of strings, or entries with `files`, `customSyntax` and `loader`.
@@ -656,8 +884,12 @@ impl Scope {
     fn node_fields(&mut self, mut table: Table, base_dir: &Path, validate: bool) -> ConfigNode {
         let default_severity = self.severity(&mut table, "defaultSeverity");
         let validate_value = self.bool(&mut table, "validate");
+        let ignored_plugins = table
+            .get("plugins")
+            .map(ignored_plugin_entries)
+            .unwrap_or_default();
         let rules = match table.remove("rules") {
-            Some(value) => self.rules(value, validate),
+            Some(value) => self.rules(value, validate, &ignored_plugins),
             None => IndexMap::new(),
         };
         let ignore_files = self.string_list(&mut table, "ignoreFiles");
@@ -739,8 +971,12 @@ impl Scope {
             self.error("name", "must be a string");
         }
         let own_severity = self.severity(&mut table, "defaultSeverity");
+        let ignored_plugins = table
+            .get("plugins")
+            .map(ignored_plugin_entries)
+            .unwrap_or_default();
         let rules = match table.remove("rules") {
-            Some(value) => self.rules(value, validate),
+            Some(value) => self.rules(value, validate, &ignored_plugins),
             None => IndexMap::new(),
         };
         let language_options = self.language_options(&mut table);
@@ -799,7 +1035,17 @@ impl Scope {
             Some(Value::String(name)) => match syntax_from_name(&name) {
                 Some(syntax) => Some(syntax),
                 None => {
-                    self.error("customSyntax", format!("Unsupported customSyntax: {name}"));
+                    let issue = Issue::error("", format!("Unsupported customSyntax: {name}"))
+                        .with_code(DiagnosticCode::ConfigUnsupportedCustomSyntax)
+                        .with_detail(format!(
+                            "Supported built-in syntaxes: {}.",
+                            supported_syntax_names()
+                        ))
+                        .with_remediation(
+                            Remediation::text(custom_syntax_remediation(&name))
+                                .with_docs(SYNTAX_DOCS_URL),
+                        );
+                    self.push_at("customSyntax", issue);
                     None
                 }
             },
@@ -812,18 +1058,31 @@ impl Scope {
 
     fn plugins(&mut self, value: Option<Value>) {
         let Some(value) = value else { return };
-        let supported = match value {
-            Value::Array(items) => items
-                .iter()
-                .all(|item| item.as_str().is_some_and(is_builtin_plugin)),
-            other => other.as_str().is_some_and(is_builtin_plugin),
-        };
-        if !supported {
-            self.warning(
-                "plugins",
-                "is a Stylelint option that oxstyle does not support; it is ignored",
-            );
+        let ignored = ignored_plugin_entries(&value);
+        if ignored.is_empty() {
+            return;
         }
+        let entries = ignored.join(", ");
+        let summary = if ignored.len() == 1 {
+            format!(
+                "Plugin {entries} is ignored: JavaScript plugins are not executed, so its rules are unavailable."
+            )
+        } else {
+            format!(
+                "Plugins {entries} are ignored: JavaScript plugins are not executed, so their rules are unavailable."
+            )
+        };
+        let remediation = Remediation::text(format!(
+            "Remove {entries} from plugins and its rules from rules, or keep that check in Stylelint. Built-in plugin entries stylelint-order, stylelint-scss, stylelint-less and @stylistic/stylelint-plugin are accepted."
+        ))
+        .with_docs(PLUGINS_DOCS_URL);
+        let issue = Issue::warning("", summary)
+            .with_code(DiagnosticCode::ConfigIgnoredPlugin)
+            .with_detail(format!(
+                "Ignored entries: {entries}. Rules provided by JavaScript plugins are not available and are reported as unknown rules."
+            ))
+            .with_remediation(remediation);
+        self.push_at("plugins", issue);
     }
 
     fn unknown_root_keys(&mut self, table: Table) {
@@ -840,6 +1099,25 @@ impl Scope {
                 self.error(&key, "Unknown config property");
             }
         }
+    }
+}
+
+fn plugin_label(value: &Value) -> String {
+    match value {
+        Value::String(name) => format!("{name:?}"),
+        other => other.to_string(),
+    }
+}
+
+fn ignored_plugin_entries(value: &Value) -> Vec<String> {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .filter(|item| !item.as_str().is_some_and(is_builtin_plugin))
+            .map(plugin_label)
+            .collect(),
+        Value::String(name) if is_builtin_plugin(name) => Vec::new(),
+        other => vec![plugin_label(other)],
     }
 }
 
@@ -891,6 +1169,7 @@ mod tests {
 
     use super::*;
     use crate::config::load::current_dir;
+    use crate::diagnostic::Level;
 
     // ---- helpers ----------------------------------------------------------------------
 
@@ -1514,8 +1793,147 @@ mod tests {
             &errors(&issues),
             "customSyntax: Unsupported customSyntax: unknown-syntax"
         ));
+        assert!(has(&errors(&issues), "Supported built-in syntaxes: css"));
+        assert!(has(&errors(&issues), "postcss-less"));
         let (_, issues) = parse(json!({ "customSyntax": 1 }));
         assert!(has(&errors(&issues), "customSyntax: must be a string"));
+    }
+
+    #[test]
+    fn postcss_html_custom_syntax_explains_native_embedded_support_and_keeps_override_path() {
+        let (_, issues) = parse(json!({
+            "overrides": [
+                { "files": ["*.html"], "customSyntax": "postcss-html" },
+                { "files": ["*.vue"], "customSyntax": "postcss-html" }
+            ]
+        }));
+        let errors = errors(&issues);
+        assert!(
+            errors.iter().any(|error| {
+                error.starts_with(
+                    "overrides[0].customSyntax: Unsupported customSyntax: postcss-html",
+                ) && error.contains("Remove the postcss-html override")
+                    && error.contains("embedded-style support")
+            }),
+            "{errors:?}"
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.starts_with("overrides[1].customSyntax:")),
+            "{errors:?}"
+        );
+        assert!(
+            errors
+                .iter()
+                .all(|error| error.contains("postcss-safe-parser")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn ignored_plugins_name_the_entry_explain_consequences_and_keep_override_paths() {
+        let (_, issues) = parse(json!({
+            "plugins": ["stylelint-order", "stylelint-prettier", "stylelint-foo"],
+            "rules": { "prettier/prettier": true }
+        }));
+        assert!(
+            errors(&issues)
+                .iter()
+                .any(|error| error.contains("Unknown rule prettier/prettier")),
+            "{:?}",
+            errors(&issues)
+        );
+        let warnings: Vec<_> = issues
+            .iter()
+            .filter(|issue| issue.level == Level::Warning)
+            .collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(warnings[0].path, "plugins");
+        assert_eq!(warnings[0].code(), DiagnosticCode::ConfigIgnoredPlugin);
+        assert!(
+            warnings[0].message.contains("\"stylelint-prettier\""),
+            "{:?}",
+            warnings[0]
+        );
+        assert!(
+            warnings[0].message.contains("\"stylelint-foo\""),
+            "{:?}",
+            warnings[0]
+        );
+        assert!(
+            !warnings[0].message.contains("\"stylelint-order\""),
+            "{:?}",
+            warnings[0]
+        );
+        assert!(
+            warnings[0].message.contains("its rules are unavailable")
+                || warnings[0].message.contains("their rules are unavailable")
+        );
+        let rendered = warnings[0].to_string();
+        assert!(rendered.contains("help: Remove"), "{rendered}");
+        assert!(
+            rendered.contains("docs: https://oxstyle.vercel.app/guide/plugins"),
+            "{rendered}"
+        );
+
+        let unknown = errors(&issues)
+            .into_iter()
+            .find(|error| error.contains("Unknown rule prettier/prettier"))
+            .expect("unknown rule error");
+        assert!(
+            unknown.starts_with("rules.prettier/prettier: Unknown rule"),
+            "{unknown}"
+        );
+        assert!(
+            unknown.contains("JavaScript plugins are not executed"),
+            "{unknown}"
+        );
+        assert!(unknown.contains("stylelint-prettier"), "{unknown}");
+        assert!(
+            unknown.contains("keep that check in Stylelint"),
+            "{unknown}"
+        );
+
+        let (_, overridden) = parse(json!({
+            "overrides": [{ "files": "*.css", "plugins": ["stylelint-prettier"] }]
+        }));
+        let warnings: Vec<_> = overridden
+            .iter()
+            .filter(|issue| issue.level == Level::Warning)
+            .collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(warnings[0].path, "overrides[0].plugins");
+        assert!(warnings[0].message.contains("\"stylelint-prettier\""));
+    }
+
+    #[test]
+    fn ignored_plugin_shape_and_builtin_only_shapes_are_handled_without_spurious_warnings() {
+        for plugins in [
+            json!([]),
+            json!(["stylelint-order", "stylelint-scss"]),
+            json!("@stylistic/stylelint-plugin"),
+        ] {
+            let (_, issues) = parse(json!({ "plugins": plugins }));
+            assert!(warnings(&issues).is_empty(), "{plugins}: {issues:?}");
+        }
+        let (_, issues) = parse(json!({ "plugins": ["stylelint-prettier"] }));
+        let plugin_warnings = warnings(&issues);
+        assert_eq!(plugin_warnings.len(), 1);
+        assert!(
+            plugin_warnings[0].contains("Plugin \"stylelint-prettier\" is ignored"),
+            "{}",
+            plugin_warnings[0]
+        );
+
+        let (_, issues) = parse(json!({ "plugins": 123 }));
+        let non_plugins_warnings = warnings(&issues);
+        assert_eq!(non_plugins_warnings.len(), 1);
+        assert!(
+            non_plugins_warnings[0].contains("Plugin 123 is ignored"),
+            "{}",
+            non_plugins_warnings[0]
+        );
     }
 
     #[test]
@@ -1648,6 +2066,8 @@ mod tests {
         for language in [
             json!({}),
             json!({ "directionality": {} }),
+            json!({ "directionality": { "block": null, "inline": null } }),
+            json!({ "syntax": { "atRules": { "x": { "comment": null, "prelude": null } } } }),
             json!({ "directionality": { "block": "top-to-bottom", "inline": "left-to-right" } }),
             json!({ "directionality": { "block": "right-to-left", "inline": "top-to-bottom" } }),
         ] {
@@ -1659,7 +2079,122 @@ mod tests {
     #[test]
     fn unknown_language_option_is_an_error() {
         let (_, issues) = parse(json!({ "languageOptions": { "bogus": 1 } }));
-        assert!(has(&errors(&issues), "languageOptions:"));
+        assert!(has(
+            &errors(&issues),
+            "languageOptions.bogus: Unknown option"
+        ));
+    }
+
+    #[test]
+    fn language_options_report_exact_nested_paths_without_serde_wording() {
+        let (config, issues) = parse(json!({
+            "languageOptions": {
+                "syntax": {
+                    "atRules": {
+                        "theme": { "prelude": 1, "unknown": "x" }
+                    },
+                    "cssWideKeywords": ["ok", 2],
+                    "properties": { "color": 3 },
+                    "types": "bad",
+                    "units": { "length": ["px", 4], "angle": 5 },
+                    "bogus": true
+                },
+                "directionality": { "block": "top-to-bottom", "inline": "right-to-left" },
+                "unknown": true
+            }
+        }));
+        assert!(config.language_options.directionality.block.is_none());
+        let error_texts = errors(&issues);
+        let assert_path = |path: &str, message: &str| {
+            let found = issues.iter().find(|issue| issue.path == path);
+            assert!(found.is_some(), "missing {path}: {error_texts:?}");
+            let issue = found.expect("checked");
+            assert_eq!(issue.message, message, "{path}");
+            assert!(
+                !issue.message.contains("invalid type"),
+                "{path}: {}",
+                issue.message
+            );
+            assert!(
+                !issue.message.contains("unknown field"),
+                "{path}: {}",
+                issue.message
+            );
+        };
+        assert_path(
+            "languageOptions.syntax.atRules.theme.prelude",
+            "must be a string",
+        );
+        assert_path(
+            "languageOptions.syntax.atRules.theme.unknown",
+            "Unknown option",
+        );
+        assert_path(
+            "languageOptions.syntax.cssWideKeywords[1]",
+            "must be a string",
+        );
+        assert_path(
+            "languageOptions.syntax.properties.color",
+            "must be a string",
+        );
+        assert_path("languageOptions.syntax.types", "must be an object");
+        assert_path("languageOptions.syntax.units.length[1]", "must be a string");
+        assert_path(
+            "languageOptions.syntax.units.angle",
+            "must be a string or array of strings",
+        );
+        assert_path("languageOptions.syntax.bogus", "Unknown option");
+        assert_path("languageOptions.unknown", "Unknown option");
+        assert!(
+            error_texts
+                .iter()
+                .all(|error| error.contains("languageOptions.")),
+            "{error_texts:?}"
+        );
+
+        let (_, issues) = parse(json!({
+            "languageOptions": {
+                "directionality": { "block": "top-to-bottom", "inline": "bottom-to-top" }
+            }
+        }));
+        let directionality_errors = errors(&issues);
+        assert!(
+            directionality_errors
+                .iter()
+                .any(|error| error.starts_with("languageOptions.directionality:")),
+            "{directionality_errors:?}"
+        );
+        assert!(
+            directionality_errors
+                .iter()
+                .any(|error| error.contains("must be on perpendicular axes")),
+            "{directionality_errors:?}"
+        );
+
+        let (_, issues) = parse(json!({
+            "languageOptions": {
+                "directionality": { "block": "invalid", "inline": "left-to-right" }
+            }
+        }));
+        let block_errors = errors(&issues);
+        assert!(
+            block_errors
+                .iter()
+                .any(|error| error.starts_with("languageOptions.directionality:")),
+            "{block_errors:?}"
+        );
+
+        let (_, issues) = parse(json!({
+            "overrides": [{
+                "files": "*.css",
+                "languageOptions": { "syntax": { "atRules": { "theme": { "prelude": 1 } } } }
+            }]
+        }));
+        assert!(
+            errors(&issues).iter().any(|error| error
+                .starts_with("overrides[0].languageOptions.syntax.atRules.theme.prelude:")),
+            "{issues:?}"
+        );
     }
 
     #[test]

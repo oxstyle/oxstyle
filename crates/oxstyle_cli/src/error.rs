@@ -56,7 +56,7 @@ impl From<ProjectError> for CliError {
     fn from(error: ProjectError) -> Self {
         Self {
             kind: error.kind(),
-            message: error.to_string(),
+            message: error.diagnostic().render(),
         }
     }
 }

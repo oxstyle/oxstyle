@@ -10,7 +10,7 @@ use std::{
 use oxstyle::{
     ConfigPool, ErrorKind, Ignores, LintFlags, LintSettings, Linted, LoadedConfig, ProjectError,
     SourceText, Syntax, UsageError,
-    diagnostic::{Issue, LineIndex},
+    diagnostic::{Issue, Level, LineIndex, NativeDiagnostic, is_synthetic_rule_id},
     file_kind::{FileKind, syntax_from_name},
     lint_source,
     runner::FixMode,
@@ -31,13 +31,14 @@ use crate::{
 enum NoticeLevel {
     Error,
     Warning,
+    Note,
 }
 
 /// A config or runtime problem surfaced while preparing a lint.
 ///
 /// Errors fail validation and become client error messages; warnings are
 /// informational and leave diagnostics intact.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct Notice {
     kind: ErrorKind,
     level: NoticeLevel,
@@ -45,28 +46,30 @@ pub(crate) struct Notice {
 }
 
 impl Notice {
-    fn error(kind: ErrorKind, message: impl Into<String>) -> Self {
+    fn from_diagnostic(kind: ErrorKind, diagnostic: &NativeDiagnostic) -> Self {
+        let level = match diagnostic.severity {
+            Level::Error => NoticeLevel::Error,
+            Level::Warning => NoticeLevel::Warning,
+            Level::Note => NoticeLevel::Note,
+        };
         Self {
             kind,
-            level: NoticeLevel::Error,
-            message: message.into(),
+            level,
+            message: diagnostic.render(),
         }
     }
 
     fn from_error(error: &ProjectError) -> Self {
-        Self::error(error.kind(), error.to_string())
+        Self::from_diagnostic(error.kind(), &error.diagnostic())
     }
 
+    #[cfg(test)]
     fn from_issue(issue: &Issue) -> Self {
-        Self {
-            kind: ErrorKind::Config,
-            level: if issue.is_error() {
-                NoticeLevel::Error
-            } else {
-                NoticeLevel::Warning
-            },
-            message: issue.to_string(),
-        }
+        Self::from_config_issue(None, issue)
+    }
+
+    fn from_config_issue(path: Option<&Path>, issue: &Issue) -> Self {
+        Self::from_diagnostic(ErrorKind::Config, &issue.to_native(path))
     }
 
     pub(crate) fn is_error(&self) -> bool {
@@ -75,6 +78,10 @@ impl Notice {
                 self.level == NoticeLevel::Error
             }
         }
+    }
+
+    pub(crate) fn is_note(&self) -> bool {
+        self.level == NoticeLevel::Note
     }
 }
 
@@ -420,7 +427,9 @@ pub(crate) fn lint_text(
         if issue.is_error() {
             has_error_issue = true;
         }
-        output.notices.push(Notice::from_issue(issue));
+        output
+            .notices
+            .push(Notice::from_config_issue(config.path(), issue));
     }
     if has_error_issue && validate {
         output.fatal = true;
@@ -514,19 +523,24 @@ pub(crate) fn lint_text(
             bom_units,
         );
         // Resolve the documentation URL once per rule; a configured rule URL
-        // overrides the default Stylelint documentation URL.
+        // overrides the default Stylelint documentation URL. Synthetic IDs
+        // never get a fabricated documentation URL.
         let uri = if let Some(uri) = url_cache.get(rule) {
             uri.clone()
         } else {
-            let computed = match rules.iter().find(|run| run.name == rule) {
-                None => None,
-                Some(run) => match run.url.as_deref() {
-                    Some(custom) => custom.parse::<Uri>().ok(),
-                    None => RuleMetadata::new(rule, Fixable::No)
-                        .url
-                        .as_deref()
-                        .and_then(|url| url.parse::<Uri>().ok()),
-                },
+            let computed = if is_synthetic_rule_id(rule) {
+                None
+            } else {
+                match rules.iter().find(|run| run.name == rule) {
+                    None => None,
+                    Some(run) => match run.url.as_deref() {
+                        Some(custom) => custom.parse::<Uri>().ok(),
+                        None => RuleMetadata::new(rule, Fixable::No)
+                            .url
+                            .as_deref()
+                            .and_then(|url| url.parse::<Uri>().ok()),
+                    },
+                }
             };
             url_cache.insert(rule, computed.clone());
             computed
@@ -647,5 +661,50 @@ mod tests {
         assert_eq!(warning.kind, ErrorKind::Config);
         assert!(!warning.is_error());
         assert_eq!(warning.message, "rules.x: deprecated");
+
+        let with_path = Notice::from_config_issue(
+            Some(Path::new(".oxstylerc.json")),
+            &Issue::warning("plugins", "Plugin is ignored"),
+        );
+        assert!(!with_path.is_error());
+        assert_eq!(
+            with_path.message,
+            ".oxstylerc.json: plugins: Plugin is ignored"
+        );
+
+        let note = Notice::from_config_issue(None, &Issue::note("", "notice"));
+        assert!(note.is_note());
+        assert!(!note.is_error());
+        assert_eq!(note.message, "notice");
+
+        let missing_node =
+            Notice::from_error(&ProjectError::Config(oxstyle::ConfigFailure::Load {
+                path: PathBuf::from("oxstyle.config.ts"),
+                error: oxstyle::ConfigError::NodeUnavailable {
+                    path: PathBuf::from("oxstyle.config.ts"),
+                    source: std::io::Error::new(std::io::ErrorKind::NotFound, "missing node"),
+                },
+            }));
+        assert!(missing_node.is_error());
+        assert!(
+            missing_node.message.contains("requires Node.js"),
+            "{missing_node:?}"
+        );
+        assert!(
+            missing_node.message.contains("JSON/JSONC"),
+            "{missing_node:?}"
+        );
+    }
+
+    #[test]
+    fn synthetic_rule_ids_never_get_web_documentation_metadata() {
+        for rule in ["configuration", "suppressions"] {
+            assert!(is_synthetic_rule_id(rule));
+            assert_eq!(
+                RuleMetadata::new(rule, Fixable::No).url.as_deref(),
+                None,
+                "{rule}"
+            );
+        }
     }
 }

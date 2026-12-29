@@ -982,6 +982,71 @@ fn no_ignore_kinds_filter_the_right_sources() {
 }
 
 #[test]
+fn config_capability_warnings_keep_json_clean_and_respect_silent() {
+    let dir = TempDir::new("config-warning");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"plugins":["stylelint-prettier"],"rules":{}}"#,
+    );
+    write(dir.path(), "a.css", "a {}");
+
+    let output = run(dir.path(), &["--formatter", "json", "a.css"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap_or_else(|error| {
+        panic!(
+            "stderr must be valid JSON ({error}): {}",
+            stderr_text(&output)
+        )
+    });
+    let result = &value[0];
+    assert_eq!(result["errored"], false);
+    let warnings = result["invalidOptionWarnings"]
+        .as_array()
+        .expect("warnings");
+    assert_eq!(warnings.len(), 1, "{value}");
+    let text = warnings[0]["text"].as_str().unwrap();
+    assert!(text.contains(".oxstylerc.json"), "{text}");
+    assert!(text.contains("stylelint-prettier"), "{text}");
+    assert!(
+        text.contains("JavaScript plugins are not executed"),
+        "{text}"
+    );
+
+    let output = run(dir.path(), &["--formatter", "json", "--silent", "a.css"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty(), "{}", stderr_text(&output));
+
+    let output = run(dir.path(), &["a.css"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stderr = stderr_text(&output);
+    assert!(stderr.contains("config warning"), "{stderr}");
+    assert!(stderr.contains("stylelint-prettier"), "{stderr}");
+    assert!(stderr.contains("help: Remove"), "{stderr}");
+
+    let output = run(dir.path(), &["--silent", "a.css"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty(), "{}", stderr_text(&output));
+
+    let output = run(dir.path(), &["--custom-syntax", "postcss-html", "a.css"]);
+    assert_eq!(output.status.code(), Some(64));
+    let stderr = stderr_text(&output);
+    assert!(
+        stderr.contains("Unsupported customSyntax: postcss-html"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Supported built-in syntaxes: css"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Remove the postcss-html override"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("embedded-style support"), "{stderr}");
+}
+
+#[test]
 fn print_config_and_error_exit_codes_work_end_to_end() {
     let dir = TempDir::new("print-config");
     write(

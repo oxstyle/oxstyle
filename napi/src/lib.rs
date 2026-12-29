@@ -297,11 +297,13 @@ pub struct DeprecationWarning {
     pub reference: Option<String>,
 }
 
-/// An invalid rule-option warning produced while validating configuration.
+/// A configuration validation issue produced while loading configuration.
+///
+/// Warning-level capability notices are included without setting `errored`.
 #[derive(Clone)]
 #[napi(object, object_from_js = false)]
 pub struct InvalidOptionWarning {
-    /// Invalid-option warning text.
+    /// Invalid-option warning text, including the config path and nested JSON path when known.
     pub text: String,
 }
 
@@ -352,7 +354,7 @@ pub struct LintResult {
     pub source: Option<String>,
     /// Deprecation warnings reported for this file.
     pub deprecations: Vec<DeprecationWarning>,
-    /// Invalid rule-option warnings reported for this file.
+    /// Configuration validation issues reported for this file.
     pub invalid_option_warnings: Vec<InvalidOptionWarning>,
     /// Parse errors reported for this file.
     ///
@@ -360,7 +362,7 @@ pub struct LintResult {
     /// (D10), so this array is always empty.
     #[napi(ts_type = "[]")]
     pub parse_errors: Vec<CssSyntaxError>,
-    /// Whether this result has an error-severity problem, parse error or invalid option.
+    /// Whether this result has an error-severity problem, parse error or error-level config issue.
     pub errored: bool,
     /// Warnings and diagnostics produced for this file.
     pub warnings: Vec<Warning>,
@@ -536,7 +538,7 @@ fn napi_error(error: ProjectError) -> Error {
         ErrorKind::Usage | ErrorKind::Config => Status::InvalidArg,
         ErrorKind::Io | ErrorKind::Lint => Status::GenericFailure,
     };
-    Error::new(status, error.to_string())
+    Error::new(status, error.diagnostic().render())
 }
 
 fn usage_error(error: UsageError) -> Error {

@@ -21,7 +21,7 @@ For discovery rules and examples, see [Configuration](/guide/configuration) and 
 
 Discovered names are checked in that order within each directory, walking up from the linted file. Empty and `null` JSON files are skipped; an invalid non-empty file stops discovery so the error is reported.
 
-JavaScript and TypeScript configs must export the config object as their default export (ESM) or `module.exports` (CommonJS). They require a Node.js runtime and are evaluated by invoking `node` from `PATH`.
+JavaScript and TypeScript configs must export the config object as their default export (ESM) or `module.exports` (CommonJS). They require a Node.js runtime and are evaluated by invoking `node` from `PATH`. If Node.js cannot be started, the configuration error says the file requires Node.js and suggests installing Node.js or using a `.oxstylerc.json`/`.oxstylerc.jsonc` config.
 
 ## Top-level keys
 
@@ -172,7 +172,7 @@ A string or array of gitignore-style patterns. Relative patterns resolve against
 
 ## `customSyntax`
 
-A built-in syntax name used instead of extension detection for every linted file: `css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less` or `postcss-less`. It can be set at the root, inside an override, or through the `customSyntax` linter option; the linter option wins over the config. JavaScript custom syntax modules are not supported (D2).
+A built-in syntax name used instead of extension detection for every linted file: `css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less` or `postcss-less`. It can be set at the root, inside an override, or through the `customSyntax` linter option; the linter option wins over the config. JavaScript custom syntax modules are not supported (D2). An unsupported name reports the supported built-in names and a remediation; for `postcss-html`, remove the override and rely on native embedded-style support for HTML, Vue, Svelte and Astro files.
 
 ## `languageOptions`
 
@@ -216,7 +216,7 @@ A built-in syntax name used instead of extension detection for every linted file
 - `directionality.block` accepts `"top-to-bottom"`, `"bottom-to-top"`, `"left-to-right"` or `"right-to-left"`.
 - `directionality.inline` accepts `"left-to-right"` or `"right-to-left"`.
 
-Keys of `atRules`, `cssWideKeywords`, `properties` and `units` are lower-cased on load; `types` are kept as written. Unknown keys are errors. In an override, `languageOptions` replaces the base value entirely.
+Keys of `atRules`, `cssWideKeywords`, `properties` and `units` are lower-cased on load; `types` are kept as written. Unknown keys and wrong value types are errors reported at their exact nested path (for example `languageOptions.syntax.atRules.theme.prelude` or `languageOptions.directionality`) with project-style messages instead of raw deserializer wording. In an override, `languageOptions` replaces the base value entirely.
 
 Built-in rules consume custom at-rule names, CSS-wide keywords, custom property grammars, custom units, types, at-rule preludes, descriptors and directionality through `languageOptions`.
 
@@ -277,7 +277,7 @@ Paths resolve relative to the containing config file. Imported objects merge dee
 
 Names with `node_modules/` path prefixes, Windows separators or an `index.js` suffix are also accepted. The plugin rules are already built into Oxstyle, so these entries only validate compatibility.
 
-Any other entry in `plugins` produces a warning and is ignored because JavaScript plugins are not executed. See [Built-in plugins](/guide/plugins).
+Any other entry in `plugins` produces a warning naming the ignored plugin entry and explaining that its rules are unavailable because JavaScript plugins are not executed. Rules from an ignored plugin are then reported as unknown rules, with a hint that JavaScript plugin rules are not executed. The warning is non-fatal. See [Built-in plugins](/guide/plugins).
 
 ## Stylelint keys
 
@@ -291,13 +291,15 @@ Some Stylelint configuration properties are accepted for compatibility but do no
 
 ## Error reporting
 
-Configuration files produce issues with a path such as `rules.color-hex-length` or `overrides[0].files`. With validation enabled, an error issue aborts the CLI run with exit code `78` and prints a message like:
+Configuration files produce structured native diagnostics with a stable code, severity (`error`, `warning` or `note`), optional location (config file path and JSON path, without invented source positions), summary, optional detail and optional remediation (help text, runnable command or documentation link). Issues carry a path such as `rules.color-hex-length`, `languageOptions.syntax.atRules.theme.prelude` or `overrides[0].files`. With validation enabled, an error issue aborts the CLI run with exit code `78` and prints a message like:
 
 ```text
 oxstyle: .oxstylerc.json: config error: rules.color-hex-length: ...
+  help: ...
+  docs: ...
 ```
 
-Warnings do not stop the run. Pass `--no-validate` to print config issues to stderr and continue linting instead of aborting; configuration loading and parse failures still exit with code `78`. Setting `validate: false` in the config file skips rule-name and rule-option validation only; other config errors still abort with validation enabled.
+Warnings do not stop the run. Pass `--no-validate` to print config issues to stderr and continue linting instead of aborting; configuration loading and parse failures still exit with code `78`. Setting `validate: false` in the config file skips rule-name and rule-option validation only; other config errors still abort with validation enabled. With `--formatter json`, warning-level config issues are carried in each result's `invalidOptionWarnings` instead of being printed as extra lines that would corrupt stderr JSON; `--silent` suppresses config warning and notice output while preserving exit codes. The Node API uses the same warning/error semantics: warning-only config issues populate `invalidOptionWarnings` (including the config file path when known) without setting `errored: true`.
 
 ## Schema
 

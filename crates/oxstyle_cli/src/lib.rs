@@ -33,7 +33,8 @@ use self::{
     error::{CliError, CliResult},
     lsp::run_lsp,
     output::{
-        LINE_ENDING, has_output, max_warnings_exceeded_text, write_output_file, write_stdout,
+        LINE_ENDING, has_output, is_machine_formatter, max_warnings_exceeded_text,
+        write_output_file, write_stdout,
     },
 };
 
@@ -52,10 +53,7 @@ const SUPPRESSION_DIAGNOSTIC_RULE: &str = "suppressions";
 
 /// Whether a formatter's output is prose that can be preceded or followed by human notices.
 fn formats_prose(formatter: Formatter) -> bool {
-    matches!(
-        formatter,
-        Formatter::String | Formatter::Verbose | Formatter::Compact | Formatter::Unix
-    )
+    !is_machine_formatter(formatter)
 }
 
 /// Successful run outcome: clean or lint problems found.
@@ -575,26 +573,32 @@ fn lint_settings(cli: &Cli) -> LintSettings {
 }
 
 /// Prints config issues to stderr. Fails if any of them is an error and validation is on.
+///
+/// Machine formatters must keep stderr parseable, so their warning/note lines
+/// are omitted unless a fatal config error is about to end the run. JSON
+/// results carry warning-level issues in `invalidOptionWarnings` instead.
 fn report_config_issues(
     issues: &[RunConfigIssue],
     config_error_path: Option<&Path>,
+    silent: bool,
+    formatter: Formatter,
 ) -> CliResult<()> {
-    let mut stderr = io::stderr().lock();
-    for entry in issues {
-        let Some(path) = &entry.config_path else {
-            continue;
-        };
-        let label = if entry.issue.is_error() {
-            "error"
-        } else {
-            "warning"
-        };
-        let _ = writeln!(
-            stderr,
-            "oxstyle: {}: config {label}: {}",
-            path.display(),
-            entry.issue
-        );
+    let print_entries =
+        !silent && (config_error_path.is_some() || !is_machine_formatter(formatter));
+    if print_entries {
+        let mut stderr = io::stderr().lock();
+        for entry in issues {
+            let Some(path) = &entry.config_path else {
+                continue;
+            };
+            let _ = writeln!(
+                stderr,
+                "oxstyle: {}: config {}: {}",
+                path.display(),
+                entry.issue.level.as_str(),
+                entry.issue
+            );
+        }
     }
     match config_error_path {
         Some(path) => Err(CliError::config(format!(
@@ -1151,21 +1155,18 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
         config_error_path,
         ..
     } = run_with_threads(&cli, request)?;
-    let prose_output = !cli.silent && formats_prose(formatter);
-    if prose_output {
-        report_config_issues(&config_issues, config_error_path.as_deref())?;
-        if suppressions_active {
-            writeln!(
-                io::stderr(),
-                "The suppressions feature is experimental.\nSee https://oxstyle.vercel.app/guide/cli for more information."
-            )
-            .map_err(CliError::io)?;
-        }
-    } else if let Some(path) = config_error_path.as_deref() {
-        return Err(CliError::config(format!(
-            "{}: invalid configuration",
-            path.display()
-        )));
+    report_config_issues(
+        &config_issues,
+        config_error_path.as_deref(),
+        cli.silent,
+        formatter,
+    )?;
+    if suppressions_active && !cli.silent && formats_prose(formatter) {
+        writeln!(
+            io::stderr(),
+            "The suppressions feature is experimental.\nSee https://oxstyle.vercel.app/guide/cli for more information."
+        )
+        .map_err(CliError::io)?;
     }
     let mut code_printed = false;
     if let Some(fixed) = fixed_code {
@@ -1184,7 +1185,11 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
     } else {
         Vec::new()
     };
-    let report = Report::from_run_files_without_config_issues(files);
+    let report = if formatter == Formatter::Json {
+        Report::from_run_files(files)
+    } else {
+        Report::from_run_files_without_config_issues(files)
+    };
     // Stylelint's CLI only prints the notice and exits 2 when `--max-warnings` was
     // passed; a `maxWarnings` in the config still fills `maxWarningsExceeded` in the
     // Node API result, but the CLI ignores it.

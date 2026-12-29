@@ -500,26 +500,18 @@ struct ValidationResult {
 
 // Errors get an `oxstyle:` prefix in client popups; config warnings keep their
 // plain message.
+fn notice_message(notice: Notice) -> (MessageType, String) {
+    if notice.is_error() {
+        (MessageType::Error, format!("oxstyle: {}", notice.message))
+    } else if notice.is_note() {
+        (MessageType::Info, notice.message)
+    } else {
+        (MessageType::Warning, notice.message)
+    }
+}
+
 fn notice_messages(notices: Vec<Notice>) -> Vec<(MessageType, String)> {
-    notices
-        .into_iter()
-        .map(|notice| {
-            let is_error = notice.is_error();
-            let text = if is_error {
-                format!("oxstyle: {}", notice.message)
-            } else {
-                notice.message
-            };
-            (
-                if is_error {
-                    MessageType::Error
-                } else {
-                    MessageType::Warning
-                },
-                text,
-            )
-        })
-        .collect()
+    notices.into_iter().map(notice_message).collect()
 }
 
 /// Prepares a validation without holding the state lock during linting.
@@ -1247,7 +1239,7 @@ impl LanguageServer for Backend {
         let mut next_line = BTreeSet::new();
         for entry in document.entries.iter() {
             let code = entry.rule;
-            if code == "CssSyntaxError" || is_disable_report_rule(code) {
+            if oxstyle::diagnostic::is_synthetic_rule_id(code) || is_disable_report_rule(code) {
                 continue;
             }
             if needless
@@ -1612,22 +1604,8 @@ impl LanguageServer for Backend {
                     .await
                     .map_err(|_| Error::internal_error())?;
                     for notice in notices {
-                        let is_error = notice.is_error();
-                        let text = if is_error {
-                            format!("oxstyle: {}", notice.message)
-                        } else {
-                            notice.message
-                        };
-                        self.client
-                            .show_message(
-                                if is_error {
-                                    MessageType::Error
-                                } else {
-                                    MessageType::Warning
-                                },
-                                text,
-                            )
-                            .await;
+                        let (kind, text) = notice_message(notice);
+                        self.client.show_message(kind, text).await;
                     }
                     for result in results {
                         if result.fatal {

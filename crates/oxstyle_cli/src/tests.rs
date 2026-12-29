@@ -964,9 +964,13 @@ fn report_config_issues_returns_the_config_error() {
             issue: Issue::error("rules.bad", "broken"),
         },
     ];
-    super::report_config_issues(&issues, None).unwrap();
-    super::report_config_issues(&[], None).unwrap();
-    let error = super::report_config_issues(&issues, Some(Path::new("b.json"))).unwrap_err();
+    super::report_config_issues(&issues, None, false, Formatter::String).unwrap();
+    super::report_config_issues(&[], None, false, Formatter::String).unwrap();
+    super::report_config_issues(&issues, None, true, Formatter::String).unwrap();
+    super::report_config_issues(&issues, None, false, Formatter::Json).unwrap();
+    let error =
+        super::report_config_issues(&issues, Some(Path::new("b.json")), false, Formatter::String)
+            .unwrap_err();
     assert_eq!(error.exit_code(), 78);
     assert_eq!(error.to_string(), "b.json: invalid configuration");
 }
