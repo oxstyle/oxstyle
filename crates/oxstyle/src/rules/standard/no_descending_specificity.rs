@@ -245,10 +245,7 @@ impl<'a> Entries<'a> {
                 else {
                     return;
                 };
-                let mut entries = Vec::with_capacity(2);
-                entries.push(first);
-                entries.push(entry);
-                *self = Self::Many(entries);
+                *self = Self::Many(vec![first, entry]);
             }
         }
     }
