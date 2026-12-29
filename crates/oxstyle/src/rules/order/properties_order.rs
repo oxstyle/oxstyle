@@ -446,6 +446,7 @@ impl PropertiesOrder {
             .filter(|child| child.kind.is_property())
             .count();
         let all_nodes = container.children.len();
+        let mut previous_data: Option<PropData<'_>> = None;
 
         for index in 1..all_nodes {
             let previous = match previous_for_empty_line(container, index) {
@@ -457,9 +458,13 @@ impl PropertiesOrder {
             {
                 continue;
             }
-            let first_data = self.get_prop_data(container, previous);
+            let first_data = match previous_data.take() {
+                Some(data) if data.child_index == previous => data,
+                _ => self.get_prop_data(container, previous),
+            };
             let second_data = self.get_prop_data(container, index);
             self.check_empty_line_before(container, &first_data, &second_data, props_count, ctx);
+            previous_data = Some(second_data);
         }
 
         if let Some(first) = container.children.first()
