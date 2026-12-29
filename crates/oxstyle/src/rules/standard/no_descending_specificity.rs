@@ -127,39 +127,65 @@ fn has_declarations(statements: &[Statement<'_>]) -> bool {
     })
 }
 
+/// Flushes the current compound-selector group into `out` in sorted order.
+fn flush_comparison_group<'a>(
+    out: &mut String,
+    inline: &mut [(&'a str, u8); 8],
+    len: &mut usize,
+    spill: &mut Vec<(&'a str, u8)>,
+) {
+    let group = if spill.is_empty() {
+        &mut inline[..*len]
+    } else {
+        spill.as_mut_slice()
+    };
+    group.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+    for (raw, _) in group.iter() {
+        out.push_str(raw);
+    }
+    *len = 0;
+    spill.clear();
+}
+
 /// Computes the normalized comparison key for the final compound selector after stripping
 /// pseudo-classes (while retaining Level 1/2/3/vendor pseudo-elements).
 fn comparison_key(selector: &ComplexSelector<'_>, source: &str) -> Option<String> {
     let ComplexSelectorChild::CompoundSelector(compound) = selector.children.last()? else {
         return None;
     };
-    let mut groups: Vec<Vec<(u8, &str)>> = Vec::new();
-    let mut current: Vec<(u8, &str)> = Vec::new();
+    let mut out = String::with_capacity((compound.span.end - compound.span.start) as usize);
+    let mut inline = [("", 0u8); 8];
+    let mut len = 0usize;
+    let mut spill: Vec<(&str, u8)> = Vec::new();
+    let mut has_node = false;
     for node in compound.children.iter() {
         let span = node.span();
         let raw = &source[span.start as usize..span.end as usize];
         let Some(priority) = simple_priority(node) else {
             continue;
         };
+        has_node = true;
         if matches!(node, SimpleSelector::PseudoElement(_)) {
-            if !current.is_empty() {
-                groups.push(std::mem::take(&mut current));
-            }
-            groups.push(vec![(priority, raw)]);
+            flush_comparison_group(&mut out, &mut inline, &mut len, &mut spill);
+            out.push_str(raw);
             continue;
         }
-        current.push((priority, raw));
+        if spill.is_empty() && len < inline.len() {
+            inline[len] = (raw, priority);
+            len += 1;
+        } else {
+            if spill.is_empty() {
+                spill.extend_from_slice(&inline[..len]);
+                len = 0;
+            }
+            spill.push((raw, priority));
+        }
     }
-    if !current.is_empty() {
-        groups.push(current);
-    }
-    if groups.is_empty() {
+    if !has_node {
         return None;
     }
-    for group in &mut groups {
-        group.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-    }
-    Some(groups.into_iter().flatten().map(|(_, raw)| raw).collect())
+    flush_comparison_group(&mut out, &mut inline, &mut len, &mut spill);
+    Some(out)
 }
 
 /// Priority from Stylelint's `normalizeSelector`; `None` skips ordinary
