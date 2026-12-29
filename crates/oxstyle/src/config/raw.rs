@@ -600,6 +600,7 @@ impl Scope {
             quiet: self.bool(table, "quiet"),
             fix: self.bool(table, "fix"),
             compute_edit_info: self.bool(table, "computeEditInfo"),
+            project_analysis: self.bool(table, "projectAnalysis"),
             configuration_comment: self.string(table, "configurationComment"),
             report_needless_disables: self.disable_report(table, "reportNeedlessDisables"),
             report_invalid_scope_disables: self.disable_report(table, "reportInvalidScopeDisables"),
@@ -1230,6 +1231,26 @@ mod tests {
     }
 
     #[test]
+    fn project_analysis_is_a_boolean_linter_option() {
+        let (config, issues) = parse(json!({ "projectAnalysis": true }));
+        assert_clean(&issues);
+        assert!(config.lint.project_analysis);
+
+        let (config, issues) = parse(json!({ "projectAnalysis": false }));
+        assert_clean(&issues);
+        assert!(!config.lint.project_analysis);
+
+        let (config, issues) = parse(json!({
+            "overrides": [{ "files": "*.scss", "projectAnalysis": true }]
+        }));
+        assert_clean(&issues);
+        assert_eq!(config.overrides[0].lint.project_analysis, Some(true));
+
+        let (_, issues) = parse(json!({ "projectAnalysis": "yes" }));
+        assert!(has(&errors(&issues), "projectAnalysis: must be a boolean"));
+    }
+
+    #[test]
     fn global_options_report_bad_shapes() {
         let (_, issues) = parse(json!({
             "formatter": 1,
@@ -1237,7 +1258,8 @@ mod tests {
             "allowEmptyInput": "yes",
             "cache": "yes",
             "quiet": "yes",
-            "fix": "yes"
+            "fix": "yes",
+            "projectAnalysis": "yes"
         }));
         let errors = errors(&issues);
         for key in [
@@ -1247,6 +1269,7 @@ mod tests {
             "cache: must be a boolean",
             "quiet: must be a boolean",
             "fix: must be a boolean",
+            "projectAnalysis: must be a boolean",
         ] {
             assert!(has(&errors, key), "{key}: {errors:?}");
         }
@@ -1847,6 +1870,7 @@ mod tests {
             "ignoreFiles",
             "languageOptions",
             "referenceFiles",
+            "projectAnalysis",
             "ignoreDisables",
             "computeEditInfo",
             "configurationComment",

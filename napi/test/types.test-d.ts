@@ -180,6 +180,7 @@ const fullConfig: StylelintConfig = {
   customSyntax: "scss",
   processors: [],
   referenceFiles,
+  projectAnalysis: true,
   languageOptions,
   allowEmptyInput: true,
   cache: false,

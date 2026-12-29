@@ -264,7 +264,7 @@ impl ConfigStore {
         // Include the override mask and post-merge options so files with the same
         // effective settings share one cache key.
         let cache_key = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             config.cache_key(),
             config.base_dir().display(),
             mask,
@@ -272,6 +272,7 @@ impl ConfigStore {
             options.quiet,
             options.fix,
             options.compute_edit_info,
+            options.project_analysis,
             options.configuration_comment,
             options.report_needless_disables,
             options.report_invalid_scope_disables,
@@ -753,6 +754,38 @@ mod tests {
                 .as_ref()
                 .is_some_and(|s| !s.enabled)
         );
+    }
+
+    #[test]
+    fn project_analysis_follows_overrides_and_cli() {
+        let scoped = store(
+            json!({
+                "projectAnalysis": false,
+                "overrides": [{ "files": "*.scss", "projectAnalysis": true }]
+            }),
+            LintPatch::default(),
+        );
+        assert!(
+            scoped
+                .resolve(Some(&file("a.scss")))
+                .options
+                .project_analysis
+        );
+        assert!(
+            !scoped
+                .resolve(Some(&file("a.css")))
+                .options
+                .project_analysis
+        );
+
+        let cli = store(
+            json!({ "projectAnalysis": true }),
+            LintPatch {
+                project_analysis: Some(false),
+                ..LintPatch::default()
+            },
+        );
+        assert!(!cli.resolve(None).options.project_analysis);
     }
 
     // Delete together with `reference_files` if the field is removed.

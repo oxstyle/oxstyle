@@ -37,6 +37,7 @@ const guideSidebar = [
       { text: 'Inline ignore comments', link: '/guide/ignore-comments' },
       { text: 'Output formats', link: '/guide/output-formats' },
       { text: 'Caching', link: '/guide/caching' },
+      { text: 'Project analysis', link: '/guide/project-analysis' },
       { text: 'Syntaxes & embedded styles', link: '/guide/syntaxes' },
     ],
   },

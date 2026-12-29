@@ -152,6 +152,7 @@ These options can be set in a config file. Many also have CLI flags, Node API op
 | `quiet` | `false` | Suppress warning-severity reports. |
 | `fix` | `false` | Apply safe fixes in strict mode. |
 | `computeEditInfo` | `false` | Include fix edit info in JSON warnings. |
+| `projectAnalysis` | `false` | Opt-in Oxstyle extension: follow local stylesheet imports as reference sources. |
 | `validate` | `true` | Validate rule names and rule options. |
 | `allowEmptyInput` | `false` | Succeed when no files match. |
 | `formatter` | CLI: `"string"`; Node API: `"json"` | Built-in report formatter. |

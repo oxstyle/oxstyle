@@ -22,6 +22,10 @@ impl ReferenceRoots {
         &self.sources
     }
 
+    pub(crate) fn file_paths(&self) -> &[PathBuf] {
+        &self.files
+    }
+
     pub(crate) fn contains_file(&self, path: &Path) -> bool {
         let normalized = normalize(path);
         self.files.contains(&normalized)

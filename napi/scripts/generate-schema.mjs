@@ -601,6 +601,7 @@ function configPropertySchemas() {
     customSyntax: { type: "string", enum: SYNTAX_NAMES },
     processors: { type: "array", items: { type: "string" } },
     referenceFiles: { $ref: "#/definitions/ReferenceFiles" },
+    projectAnalysis: { type: "boolean" },
     languageOptions: { $ref: "#/definitions/LanguageOptions" },
     allowEmptyInput: { type: "boolean" },
     cache: { type: "boolean" },

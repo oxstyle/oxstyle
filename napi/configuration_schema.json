@@ -189,6 +189,11 @@
       "markdownDescription": "Files to read reference information from for rules that resolve symbols across files.\n\nSee [referenceFiles](https://stylelint.io/user-guide/configure/#referencefiles)",
       "$ref": "#/definitions/ReferenceFiles"
     },
+    "projectAnalysis": {
+      "description": "Follow local stylesheet dependencies (`@use`, `@forward`, `@import`) as reference\nsources for rules that resolve custom properties, animations, custom media and\ndeclared values across files. Opt-in Oxstyle extension; off by default.\n\nOnly relative and absolute local stylesheet paths are followed. URL, package and\nbuilt-in module imports are ignored and no network access is performed.\n\nDefault: false",
+      "markdownDescription": "Follow local stylesheet dependencies (`@use`, `@forward`, `@import`) as reference\nsources for rules that resolve custom properties, animations, custom media and\ndeclared values across files. Opt-in Oxstyle extension; off by default.\n\nOnly relative and absolute local stylesheet paths are followed. URL, package and\nbuilt-in module imports are ignored and no network access is performed.\n\nDefault: false",
+      "type": "boolean"
+    },
     "languageOptions": {
       "description": "Language extensions for custom syntax definitions and directionality.\n\nSee [languageOptions](https://stylelint.io/user-guide/configure/#languageoptions)",
       "markdownDescription": "Language extensions for custom syntax definitions and directionality.\n\nSee [languageOptions](https://stylelint.io/user-guide/configure/#languageoptions)",
@@ -718,6 +723,11 @@
           "description": "Files to read reference information from for rules that resolve symbols across files.\n\nSee [referenceFiles](https://stylelint.io/user-guide/configure/#referencefiles)",
           "markdownDescription": "Files to read reference information from for rules that resolve symbols across files.\n\nSee [referenceFiles](https://stylelint.io/user-guide/configure/#referencefiles)",
           "$ref": "#/definitions/ReferenceFiles"
+        },
+        "projectAnalysis": {
+          "description": "Follow local stylesheet dependencies (`@use`, `@forward`, `@import`) as reference\nsources for rules that resolve custom properties, animations, custom media and\ndeclared values across files. Opt-in Oxstyle extension; off by default.\n\nOnly relative and absolute local stylesheet paths are followed. URL, package and\nbuilt-in module imports are ignored and no network access is performed.\n\nDefault: false",
+          "markdownDescription": "Follow local stylesheet dependencies (`@use`, `@forward`, `@import`) as reference\nsources for rules that resolve custom properties, animations, custom media and\ndeclared values across files. Opt-in Oxstyle extension; off by default.\n\nOnly relative and absolute local stylesheet paths are followed. URL, package and\nbuilt-in module imports are ignored and no network access is performed.\n\nDefault: false",
+          "type": "boolean"
         },
         "languageOptions": {
           "description": "Language extensions for custom syntax definitions and directionality.\n\nSee [languageOptions](https://stylelint.io/user-guide/configure/#languageoptions)",

@@ -293,6 +293,48 @@ test('languageOptions and referenceFiles reach rules through the Node API', asyn
   assert.equal(result.errored, false)
 })
 
+test('projectAnalysis follows local imports through config and CLI opt-in', async (t) => {
+  const project = cliProject(t, {
+    '.oxstylerc.json': JSON.stringify({
+      projectAnalysis: true,
+      rules: { 'no-unknown-custom-properties': true },
+    }),
+    'tokens.css': ':root { --brand: red; }',
+    'entry.css': '@import "./tokens.css";\na { color: var(--brand); }',
+  })
+  const viaConfig = await lint({ cwd: project.cwd, files: 'entry.css', formatter: 'json' })
+  assert.equal(viaConfig.errored, false)
+  const viaCli = project.run(['entry.css', '-f', 'json'])
+  assert.equal(viaCli.status, 0, viaCli.stderr)
+  assert.deepEqual(JSON.parse(viaCli.stderr)[0].warnings, [])
+
+  const off = await lint({
+    cwd: project.cwd,
+    files: 'entry.css',
+    config: { rules: { 'no-unknown-custom-properties': true } },
+    formatter: 'json',
+  })
+  assert.equal(off.errored, true)
+
+  writeFileSync(
+    join(project.cwd, '.oxstylerc.json'),
+    JSON.stringify({ rules: { 'no-unknown-custom-properties': true } }),
+  )
+  const flagOff = project.run(['entry.css', '-f', 'json'])
+  assert.equal(flagOff.status, 2, flagOff.stderr)
+  const flagOn = project.run(['entry.css', '--project-analysis', '-f', 'json'])
+  assert.equal(flagOn.status, 0, flagOn.stderr)
+  assert.deepEqual(JSON.parse(flagOn.stderr)[0].warnings, [])
+
+  const inline = await lint({
+    cwd: project.cwd,
+    files: 'entry.css',
+    config: { projectAnalysis: true, rules: { 'no-unknown-custom-properties': true } },
+    formatter: 'json',
+  })
+  assert.equal(inline.errored, false)
+})
+
 test('CLI expands quoted globs, subtracts exclusions, and finds the nearest JSON config', (t) => {
   const project = cliProject(t, {
     '.oxstylerc.json': JSON.stringify(config),

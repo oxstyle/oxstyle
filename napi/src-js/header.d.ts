@@ -279,6 +279,18 @@ export interface StylelintConfig {
   referenceFiles?: ReferenceFiles;
 
   /**
+   * Follow local stylesheet dependencies (`@use`, `@forward`, `@import`) as reference
+   * sources for rules that resolve custom properties, animations, custom media and
+   * declared values across files. Opt-in Oxstyle extension; off by default.
+   *
+   * Only relative and absolute local stylesheet paths are followed. URL, package and
+   * built-in module imports are ignored and no network access is performed.
+   *
+   * @default false
+   */
+  projectAnalysis?: boolean;
+
+  /**
    * Language extensions for custom syntax definitions and directionality.
    *
    * @see [languageOptions](https://stylelint.io/user-guide/configure/#languageoptions)

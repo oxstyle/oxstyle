@@ -648,4 +648,57 @@ mod tests {
         assert!(!warning.is_error());
         assert_eq!(warning.message, "rules.x: deprecated");
     }
+
+    #[test]
+    fn project_analysis_follows_imports_for_open_documents() {
+        let dir = std::env::temp_dir().join(format!(
+            "oxstyle-lsp-project-analysis-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(".oxstylerc.json"),
+            r#"{"projectAnalysis":true,"rules":{"no-unknown-custom-properties":true}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("tokens.css"), ":root { --brand: red; }").unwrap();
+        let entry = dir.join("entry.css");
+        let source = "@import \"./tokens.css\";\na { color: var(--brand); }";
+        std::fs::write(&entry, source).unwrap();
+
+        let options = Options {
+            cwd: dir.clone(),
+            config: None,
+            config_basedir: None,
+            patch: oxstyle::LintPatch::default(),
+            custom_syntax: None,
+            quiet: false,
+            validate: true,
+            ignore_path: Vec::new(),
+            ignore_pattern: Vec::new(),
+            default_ignores: true,
+            ignore_files: true,
+            config_ignores: true,
+        };
+        let settings = Settings::default();
+        let (mut workspace, notices) = CachedWorkspace::build(&options, &settings, &dir);
+        assert!(
+            notices.is_empty(),
+            "{:?}",
+            notices.iter().map(|n| &n.message).collect::<Vec<_>>()
+        );
+        let output = lint_text(&mut workspace, &settings, Some(&entry), "css", source, None);
+        assert!(!output.fatal);
+        assert!(
+            output.diagnostics.is_empty(),
+            "{:?}",
+            output
+                .diagnostics
+                .iter()
+                .map(|diagnostic| &diagnostic.message)
+                .collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

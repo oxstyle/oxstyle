@@ -71,6 +71,8 @@ pub struct LintOptions {
     pub report_descriptionless_disables: Option<DisableReportSetting>,
     pub report_unscoped_disables: Option<DisableReportSetting>,
     pub compute_edit_info: bool,
+    /// Follow local stylesheet imports as reference sources for project-aware rules.
+    pub project_analysis: bool,
     pub configuration_comment: Option<String>,
     /// Collect per-rule execution timings for `--debug=timings`.
     pub collect_timings: bool,
@@ -305,6 +307,7 @@ pub struct LintPatch {
     pub report_descriptionless_disables: Option<DisableReportSetting>,
     pub report_unscoped_disables: Option<DisableReportSetting>,
     pub compute_edit_info: Option<bool>,
+    pub project_analysis: Option<bool>,
     pub configuration_comment: Option<String>,
     pub rule_overrides: Vec<RuleOverride>,
 }
@@ -321,6 +324,7 @@ impl LintPatch {
             report_descriptionless_disables,
             report_unscoped_disables,
             compute_edit_info,
+            project_analysis,
             configuration_comment,
             rule_overrides: _,
         } = self;
@@ -335,6 +339,9 @@ impl LintPatch {
         }
         if let Some(value) = compute_edit_info {
             options.compute_edit_info = *value;
+        }
+        if let Some(value) = project_analysis {
+            options.project_analysis = *value;
         }
         if let Some(comment) = configuration_comment {
             options.configuration_comment = Some(comment.clone());
@@ -405,6 +412,7 @@ mod tests {
     fn default_lint_options_are_inert() {
         let options = LintOptions::default();
         assert!(!options.ignore_disables && !options.compute_edit_info);
+        assert!(!options.project_analysis);
         assert!(options.configuration_comment.is_none());
         assert!(options.report_needless_disables.is_none());
         assert!(options.report_invalid_scope_disables.is_none());

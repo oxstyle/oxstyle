@@ -2090,6 +2090,16 @@ mod tests {
         let _ = get_dimension(s);
         let _ = media_feature_names(s);
         let _ = media_feature_groups(s);
+        for syntax in [
+            crate::Syntax::Css,
+            crate::Syntax::Scss,
+            crate::Syntax::Sass,
+            crate::Syntax::Less,
+        ] {
+            crate::utils::scan::for_each_import_specifier(s, syntax, |_, specifier| {
+                assert!(s.contains(specifier));
+            });
+        }
         assert_ranges(s, "url_arguments", url_arguments(s));
         assert_ranges(
             s,

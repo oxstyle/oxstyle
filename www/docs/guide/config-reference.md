@@ -36,6 +36,7 @@ JavaScript and TypeScript configs must export the config object as their default
 | `customSyntax` | built-in syntax name | extension detection | Syntax used to parse every file: `css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less` or `postcss-less`. CLI/API `customSyntax` takes precedence. |
 | `languageOptions` | object | none | Custom syntax definitions and directionality. |
 | `referenceFiles` | string, string[], object, or array of those | none | Files whose declarations and values rules read as reference information, resolved relative to the config directory. |
+| `projectAnalysis` | boolean | `false` | Opt-in Oxstyle extension: follow local `@use`, `@forward` and `@import` dependencies as reference information. |
 | `$import` | string or string[] | none | Additional config files to merge before this config. |
 | `$schema` | string | none | Editor schema URL; ignored at runtime. |
 | `validate` | boolean | `true` | Validate rule names and rule options while resolving config. |
@@ -53,6 +54,7 @@ JavaScript and TypeScript configs must export the config object as their default
 | `quiet` | boolean | `false` | Report only problems with `error` severity. |
 | `fix` | boolean | `false` | Apply safe fixes in strict mode. |
 | `computeEditInfo` | boolean | `false` | Attach edit info to fixable warnings when not fixing. |
+| `projectAnalysis` | boolean | `false` | Follow local stylesheet imports as reference sources for cross-file rules. Opt-in Oxstyle extension. |
 | `formatter` | string | CLI: `"string"`; Node API: `"json"` | Built-in formatter name. |
 | `maxWarnings` | non-negative integer | none | Warning limit recorded by the Node API and run result. The CLI's exit gate is controlled by `--max-warnings`. |
 | `allowEmptyInput` | boolean | `false` | Succeed when the input matches no files. |
@@ -250,6 +252,21 @@ Reference files whose declarations and values rules read as reference informatio
 ```
 
 Relative paths resolve against the config directory (or `--config-basedir`). The rules `no-unknown-animations`, `no-unknown-custom-media`, `no-unknown-custom-properties`, `custom-property-no-missing-var-function`, `declaration-property-value-no-unknown` and `value-type-custom-property-required-list` read declarations from these files.
+
+## `projectAnalysis`
+
+An opt-in Oxstyle extension (not a Stylelint option). When `true`, local stylesheet dependencies reached through `@use`, `@forward` and `@import` are added to the same reference model as `referenceFiles` for each linted file. Off by default so default behaviour stays Stylelint-compatible.
+
+```json
+{
+  "projectAnalysis": true,
+  "rules": {
+    "no-unknown-custom-properties": true
+  }
+}
+```
+
+Dependencies resolve relative to the importing file, with partial (`_partial.scss`) and directory index (`index.scss`) resolution. URL, package and built-in module imports are ignored; no network access is performed. Cycles, missing imports, recursion and total graph size are bounded and do not fail a run. See [Project analysis](/guide/project-analysis) for resolution rules, cache invalidation, supported rules and limitations.
 
 ## `$import`
 

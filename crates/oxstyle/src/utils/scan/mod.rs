@@ -11,6 +11,7 @@
 //! - `gap`: whitespace and context before a node.
 //! - `at_rule`: at-rule preludes, standard at-rules, descriptor blocks.
 //! - `declaration`: declarations, custom properties, hex colors.
+//! - `import`: `@import`, `@use` and `@forward` specifier scans.
 //! - `value`: value tokens, value trees, `url()` and function scans.
 //! - `selector`: selector slicing, splitting, and pseudo-class scans.
 //! - `media`: media feature scans.
@@ -19,6 +20,7 @@
 mod at_rule;
 mod declaration;
 mod gap;
+mod import;
 mod media;
 mod nesting;
 mod selector;
@@ -27,6 +29,7 @@ mod value;
 
 pub use at_rule::*;
 pub use declaration::*;
+pub use import::*;
 pub use media::*;
 pub use nesting::*;
 pub use selector::*;

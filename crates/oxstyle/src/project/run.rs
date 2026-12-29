@@ -971,6 +971,323 @@ mod tests {
         assert_eq!(error.kind(), crate::ErrorKind::Config);
     }
 
+    fn write_project_file(dir: &TempDir, name: &str, text: &str) {
+        let path = dir.path().join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, text).unwrap();
+    }
+
+    fn lint_project(
+        dir: &TempDir,
+        file: &str,
+        config: serde_json::Value,
+        patch: LintPatch,
+    ) -> Vec<crate::diagnostic::StylelintWarning> {
+        let mut request = request(
+            dir.path(),
+            RunInput::Files(vec![PathBuf::from(file)]),
+            RunConfig::Inline {
+                value: config,
+                basedir: Some(dir.path().to_path_buf()),
+            },
+        );
+        request.patch = patch;
+        let output = run(request).unwrap();
+        output.files[0]
+            .linted
+            .as_ref()
+            .expect("file is linted")
+            .warnings
+            .clone()
+    }
+
+    #[test]
+    fn project_analysis_is_opt_in_for_cross_file_definitions() {
+        let dir = TempDir::new("project-opt-in");
+        write_project_file(
+            &dir,
+            "tokens.css",
+            ":root { --brand: red; }\n@keyframes fade {}\n@custom-media --narrow (max-width: 30em);\n",
+        );
+        write_project_file(
+            &dir,
+            "entry.css",
+            "@import \"./tokens.css\";\n.a { color: var(--brand); animation: fade 1s; }\n@media (--narrow) { .b {} }\n",
+        );
+        let rules = json!({
+            "no-unknown-custom-properties": true,
+            "no-unknown-animations": true,
+            "no-unknown-custom-media": true,
+        });
+
+        let default_warnings = lint_project(
+            &dir,
+            "entry.css",
+            json!({ "rules": rules }),
+            LintPatch::default(),
+        );
+        let mut default_rules: Vec<_> = default_warnings
+            .iter()
+            .map(|warning| warning.rule)
+            .collect();
+        default_rules.sort_unstable();
+        assert_eq!(
+            default_rules,
+            [
+                "no-unknown-animations",
+                "no-unknown-custom-media",
+                "no-unknown-custom-properties",
+            ]
+        );
+
+        let config_warnings = lint_project(
+            &dir,
+            "entry.css",
+            json!({ "projectAnalysis": true, "rules": rules }),
+            LintPatch::default(),
+        );
+        assert!(config_warnings.is_empty(), "{config_warnings:?}");
+
+        let flag_warnings = lint_project(
+            &dir,
+            "entry.css",
+            json!({ "projectAnalysis": false, "rules": rules }),
+            LintPatch {
+                project_analysis: Some(true),
+                ..LintPatch::default()
+            },
+        );
+        assert!(flag_warnings.is_empty(), "{flag_warnings:?}");
+    }
+
+    #[test]
+    fn project_analysis_resolves_use_forward_partials_and_index_files() {
+        let dir = TempDir::new("project-resolution");
+        write_project_file(
+            &dir,
+            "entry.scss",
+            "@use \"./theme\";\n.a { color: var(--brand); animation: fade 1s; }\n@media (--narrow) { .b {} }\n",
+        );
+        write_project_file(
+            &dir,
+            "_theme.scss",
+            "@forward \"tokens\";\n@use \"./anim\";\n",
+        );
+        write_project_file(&dir, "tokens/_index.scss", "@forward \"./colors\";\n");
+        write_project_file(&dir, "tokens/_colors.scss", ":root { --brand: red; }\n");
+        write_project_file(
+            &dir,
+            "anim.scss",
+            "@keyframes fade {}\n@custom-media --narrow (max-width: 30em);\n",
+        );
+        let warnings = lint_project(
+            &dir,
+            "entry.scss",
+            json!({
+                "projectAnalysis": true,
+                "rules": {
+                    "no-unknown-custom-properties": true,
+                    "no-unknown-animations": true,
+                    "no-unknown-custom-media": true,
+                }
+            }),
+            LintPatch::default(),
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn project_analysis_supports_sass_less_and_css_partial_imports() {
+        let sass = TempDir::new("project-sass");
+        write_project_file(&sass, "_tokens.sass", ":root\n  --brand: red\n");
+        write_project_file(
+            &sass,
+            "entry.sass",
+            "@use \"tokens\"\n.a\n  color: var(--brand)\n",
+        );
+        let warnings = lint_project(
+            &sass,
+            "entry.sass",
+            json!({
+                "projectAnalysis": true,
+                "rules": { "no-unknown-custom-properties": true }
+            }),
+            LintPatch::default(),
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let less = TempDir::new("project-less");
+        write_project_file(&less, "_tokens.less", ":root { --brand: red; }\n");
+        write_project_file(
+            &less,
+            "entry.less",
+            "@import (reference) \"tokens\";\n.a { color: var(--brand); }\n",
+        );
+        let warnings = lint_project(
+            &less,
+            "entry.less",
+            json!({
+                "projectAnalysis": true,
+                "rules": { "no-unknown-custom-properties": true }
+            }),
+            LintPatch::default(),
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let css = TempDir::new("project-css");
+        write_project_file(&css, "_tokens.css", ":root { --brand: red; }\n");
+        write_project_file(
+            &css,
+            "entry.css",
+            "@import url(\"./tokens\");\n.a { color: var(--brand); }\n",
+        );
+        let warnings = lint_project(
+            &css,
+            "entry.css",
+            json!({
+                "projectAnalysis": true,
+                "rules": { "no-unknown-custom-properties": true }
+            }),
+            LintPatch::default(),
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn project_analysis_ignores_cycles_missing_and_nonlocal_imports() {
+        let dir = TempDir::new("project-cycles");
+        write_project_file(
+            &dir,
+            "a.css",
+            "@import \"./b.css\";\n@import \"./missing.css\";\n@import \"https://example.com/x.css\";\n@import \"~pkg/x.css\";\n.a { color: var(--brand); animation: fade 1s; }\n",
+        );
+        write_project_file(
+            &dir,
+            "b.css",
+            "@import \"./a.css\";\n:root { --brand: red; }\n@keyframes fade {}\n",
+        );
+        let warnings = lint_project(
+            &dir,
+            "a.css",
+            json!({
+                "projectAnalysis": true,
+                "rules": {
+                    "no-unknown-custom-properties": true,
+                    "no-unknown-animations": true
+                }
+            }),
+            LintPatch::default(),
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn project_analysis_combines_reference_files_and_keeps_roots_per_file() {
+        let dir = TempDir::new("project-reference-files");
+        write_project_file(&dir, "base.css", ":root { --base: blue; }\n");
+        write_project_file(&dir, "tokens.css", ":root { --brand: red; }\n");
+        write_project_file(
+            &dir,
+            "a.css",
+            "@import \"./tokens.css\";\n.a { --own: green; color: var(--base); background: var(--brand); border-color: var(--own); }\n",
+        );
+        write_project_file(
+            &dir,
+            "b.css",
+            ".b { color: var(--base); background: var(--brand); }\n",
+        );
+        let config = json!({
+            "projectAnalysis": true,
+            "referenceFiles": ["base.css"],
+            "rules": { "no-unknown-custom-properties": true }
+        });
+        let a = lint_project(&dir, "a.css", config.clone(), LintPatch::default());
+        assert!(a.is_empty(), "{a:?}");
+        let b = lint_project(&dir, "b.css", config, LintPatch::default());
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].rule, "no-unknown-custom-properties");
+        assert!(b[0].text.contains("--brand"), "{:?}", b[0]);
+    }
+
+    #[test]
+    fn project_analysis_scans_embedded_style_sections() {
+        let dir = TempDir::new("project-embedded");
+        write_project_file(
+            &dir,
+            "tokens.scss",
+            ":root { --brand: red; }\n@keyframes fade {}\n",
+        );
+        write_project_file(
+            &dir,
+            "component.vue",
+            "<template><p/></template>\n<style lang=\"scss\">\n@use \"./tokens\";\n.a { color: var(--brand); animation: fade 1s; }\n</style>\n",
+        );
+        write_project_file(
+            &dir,
+            "page.html",
+            "<style>@import \"./tokens.scss\"; a { animation: fade 1s; }</style>\n",
+        );
+        let config = json!({
+            "projectAnalysis": true,
+            "rules": {
+                "no-unknown-custom-properties": true,
+                "no-unknown-animations": true
+            }
+        });
+        let vue = lint_project(&dir, "component.vue", config.clone(), LintPatch::default());
+        assert!(vue.is_empty(), "{vue:?}");
+        let html = lint_project(&dir, "page.html", config, LintPatch::default());
+        assert!(html.is_empty(), "{html:?}");
+    }
+
+    #[test]
+    fn project_analysis_cache_invalidates_when_an_imported_file_changes() {
+        let dir = TempDir::new("project-cache");
+        write_project_file(&dir, "tokens.css", ":root { --brand: red; }\n");
+        write_project_file(
+            &dir,
+            "entry.css",
+            "@import \"./tokens.css\";\n.a { color: var(--brand); }\n",
+        );
+        let config = json!({
+            "projectAnalysis": true,
+            "cache": true,
+            "rules": { "no-unknown-custom-properties": true }
+        });
+        let lint_once = |strategy: &str| {
+            let mut request = request(
+                dir.path(),
+                RunInput::Files(vec![PathBuf::from("entry.css")]),
+                RunConfig::Inline {
+                    value: config.clone(),
+                    basedir: Some(dir.path().to_path_buf()),
+                },
+            );
+            request.cache.strategy = Some(strategy.to_owned());
+            let output = run(request).unwrap();
+            let linted = output.files[0].linted.as_ref().unwrap();
+            (linted.cached, linted.warnings.len())
+        };
+        assert_eq!(lint_once("content"), (false, 0));
+        assert_eq!(lint_once("content"), (true, 0));
+        write_project_file(&dir, "tokens.css", ":root { --other: blue; }\n");
+        assert_eq!(lint_once("content"), (false, 1));
+
+        // Metadata strategy also invalidates when the imported file changes.
+        assert_eq!(lint_once("metadata"), (false, 1));
+        write_project_file(&dir, "tokens.css", ":root { --brand: red; }\n");
+        assert_eq!(lint_once("metadata"), (false, 0));
+        assert_eq!(lint_once("metadata"), (true, 0));
+        write_project_file(
+            &dir,
+            "tokens.css",
+            ":root { --brand: red; --extra: blue; }\n",
+        );
+        assert_eq!(lint_once("metadata"), (false, 0));
+    }
+
     #[test]
     fn override_ignore_files_and_stylelint_only_keys_are_accepted() {
         let dir = TempDir::new("override-ignore-files");
