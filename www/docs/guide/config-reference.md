@@ -212,6 +212,7 @@ A built-in syntax name used instead of extension detection for every linted file
 - `syntax.cssWideKeywords` adds CSS-wide keywords.
 - `syntax.properties` defines property names and grammars. A grammar starting with `|` extends the default grammar.
 - `syntax.types` accepts custom value type definitions.
+- Value, property, prelude and descriptor grammars use CSS Value Definition Syntax; malformed definitions are configuration errors.
 - `syntax.units` maps unit categories to one or more custom units.
 - `directionality.block` accepts `"top-to-bottom"`, `"bottom-to-top"`, `"left-to-right"` or `"right-to-left"`.
 - `directionality.inline` accepts `"left-to-right"` or `"right-to-left"`.

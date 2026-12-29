@@ -740,6 +740,164 @@ mod tests {
     }
 
     #[test]
+    fn custom_grammar_fixture_works_across_syntaxes_and_embedded_styles() {
+        let dir = TempDir::new("custom-grammar");
+        let base_config = json!({
+            "rules": {
+                "at-rule-prelude-no-invalid": true,
+                "declaration-property-value-no-unknown": true
+            },
+            "languageOptions": {
+                "syntax": {
+                    "types": {
+                        "--alpha()": "--alpha( <color> / <percentage> )",
+                        "tailwindcss-color": "<color> | <--alpha()>"
+                    },
+                    "properties": { "color": "<tailwindcss-color>" },
+                    "atRules": {
+                        "source": { "prelude": "not? [ <string> | inline( <string> ) ]" },
+                        "apply": { "prelude": "<any-value>+" }
+                    }
+                }
+            }
+        });
+        let css = r#":root {
+  --color-brand: red;
+}
+
+@source "../src";
+
+.button {
+  @apply px-4;
+  color: var(--color-brand);
+}
+"#;
+        let indented_sass = r#":root
+  --color-brand: red
+
+@source "../src"
+
+.button
+  @apply px-4
+  color: var(--color-brand)
+"#;
+        let embedded = |tag: &str| {
+            format!("<template><div class=\"button\"></div></template>\n<{tag}>\n{css}</{tag}>\n")
+        };
+        let bad_css = r#":root {
+  --color-brand: 10px;
+}
+
+@source inline();
+
+.button {
+  @apply px-4;
+  color: var(--color-brand);
+}
+"#;
+        let bad_indented_sass = r#":root
+  --color-brand: 10px
+
+@source inline()
+
+.button
+  @apply px-4
+  color: var(--color-brand)
+"#;
+        let lint = |name: &str, text: &str, custom_syntax: Option<&str>| {
+            let mut config = base_config.clone();
+            if let Some(syntax) = custom_syntax {
+                config["customSyntax"] = json!(syntax);
+            }
+            let output = run(request(
+                dir.path(),
+                RunInput::Code {
+                    text: text.into(),
+                    filename: Some(dir.path().join(name)),
+                },
+                RunConfig::Inline {
+                    value: config,
+                    basedir: Some(dir.path().to_path_buf()),
+                },
+            ))
+            .unwrap();
+            output.files[0].linted.as_ref().unwrap().warnings.clone()
+        };
+
+        for name in ["fixture.css", "fixture.scss", "fixture.less"] {
+            let warnings = lint(name, css, None);
+            assert!(warnings.is_empty(), "{name}: {warnings:?}");
+        }
+        for alias in [
+            "css",
+            "postcss",
+            "postcss-safe-parser",
+            "scss",
+            "postcss-scss",
+            "less",
+            "postcss-less",
+        ] {
+            let warnings = lint("fixture.css", css, Some(alias));
+            assert!(warnings.is_empty(), "{alias}: {warnings:?}");
+        }
+        for alias in ["sass", "sugarss", "postcss-sass"] {
+            let warnings = lint("fixture.css", indented_sass, Some(alias));
+            assert!(warnings.is_empty(), "{alias}: {warnings:?}");
+        }
+        for name in ["fixture.sass", "fixture.sss", "fixture.sugarss"] {
+            let warnings = lint(name, indented_sass, None);
+            assert!(warnings.is_empty(), "{name}: {warnings:?}");
+        }
+        for (name, tag) in [
+            ("fixture.vue", "style"),
+            ("fixture.svelte", "style"),
+            ("fixture.astro", "style"),
+            ("fixture.html", "style"),
+        ] {
+            let warnings = lint(name, &embedded(tag), None);
+            assert!(warnings.is_empty(), "{name}: {warnings:?}");
+        }
+
+        let assert_bad = |label: &str, warnings: &[crate::diagnostic::StylelintWarning]| {
+            let rules: Vec<&str> = warnings.iter().map(|warning| warning.rule).collect();
+            assert!(
+                rules.contains(&"at-rule-prelude-no-invalid"),
+                "{label}: {warnings:?}"
+            );
+            assert!(
+                rules.contains(&"declaration-property-value-no-unknown"),
+                "{label}: {warnings:?}"
+            );
+        };
+        for name in ["bad.css", "bad.scss", "bad.less"] {
+            assert_bad(name, &lint(name, bad_css, None));
+        }
+        for alias in [
+            "css",
+            "postcss",
+            "postcss-safe-parser",
+            "scss",
+            "postcss-scss",
+            "less",
+            "postcss-less",
+        ] {
+            assert_bad(alias, &lint("bad.css", bad_css, Some(alias)));
+        }
+        for alias in ["sass", "sugarss", "postcss-sass"] {
+            assert_bad(alias, &lint("bad.css", bad_indented_sass, Some(alias)));
+        }
+        for name in ["bad.sass", "bad.sss", "bad.sugarss"] {
+            assert_bad(name, &lint(name, bad_indented_sass, None));
+        }
+        for name in ["bad.vue", "bad.svelte", "bad.astro", "bad.html"] {
+            assert_bad(
+                name,
+                &lint(name, &embedded("style").replace(css, bad_css), None),
+            );
+        }
+    }
+
+    #[test]
     fn indented_sass_at_rule_rules_work_across_file_kinds() {
         let dir = TempDir::new("sass-at-rules");
         let config = json!({

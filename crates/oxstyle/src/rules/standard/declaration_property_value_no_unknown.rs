@@ -16,7 +16,9 @@ use crate::{
         COLOR_PROPERTIES, FONT_FAMILY_KEYWORDS, FONT_SHORTHAND_KEYWORDS, NAMED_COLORS_KEYWORDS,
         OptionMatcher, SYSTEM_COLORS_KEYWORDS, UNITS, ValueToken, ValueTokenBuffer, ValueTokenKind,
         contains_ascii_case_insensitive, decl_value_span, find_matching_paren_escaped,
-        function_ident, ident_name, in_set_ignore_case, is_custom_property, is_math_function,
+        function_ident,
+        grammar::{Grammar, GrammarResolver},
+        ident_name, in_set_ignore_case, is_custom_property, is_math_function,
         is_standard_syntax_value, options_matches, parse_property_matcher_entries, skip_comment,
         skip_escape, skip_quoted, tokenize_value, value_tokens,
     },
@@ -63,8 +65,9 @@ crate::define_oxstyle_rule! {
     pub struct DeclarationPropertyValueNoUnknown {
         /// Property matchers paired with value matchers to ignore.
         ignore_properties: Vec<(OptionMatcher, Vec<OptionMatcher>)>,
-        properties_syntax: FxHashMap<String, String>,
-        types_syntax: FxHashMap<String, String>,
+        properties_syntax: FxHashMap<String, Grammar>,
+        extending_properties_syntax: FxHashSet<String>,
+        types_syntax: FxHashMap<String, Grammar>,
         pub(crate) rule_name: &'static str,
         pub(crate) unexpected_prefix: bool,
     }
@@ -87,25 +90,42 @@ impl DeclarationPropertyValueNoUnknown {
             .and_then(|s| s.get("ignoreProperties"))
             .and_then(parse_property_matcher_entries)
             .unwrap_or_default();
-        let parse_syntax_map = |key: &str| -> FxHashMap<String, String> {
+        let secondary_map = |key: &str| {
             secondary
                 .and_then(|s| s.get(key))
                 .and_then(Value::as_object)
-                .map(|map| {
-                    map.iter()
-                        .filter_map(|(name, value)| {
-                            value
-                                .as_str()
-                                .map(|grammar| (name.clone(), grammar.to_string()))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
         };
+        let mut properties_syntax = FxHashMap::default();
+        let mut extending_properties_syntax = FxHashSet::default();
+        if let Some(map) = secondary_map("propertiesSyntax") {
+            for (name, value) in map {
+                let Some(source) = value.as_str() else {
+                    continue;
+                };
+                if let Ok((grammar, extends)) = Grammar::parse_property(source) {
+                    if extends {
+                        extending_properties_syntax.insert(name.clone());
+                    }
+                    properties_syntax.insert(name.clone(), grammar);
+                }
+            }
+        }
+        let mut types_syntax = FxHashMap::default();
+        if let Some(map) = secondary_map("typesSyntax") {
+            for (name, value) in map {
+                let Some(source) = value.as_str() else {
+                    continue;
+                };
+                if let Ok(grammar) = Grammar::parse(source) {
+                    types_syntax.insert(name.clone(), grammar);
+                }
+            }
+        }
         Self {
             ignore_properties,
-            properties_syntax: parse_syntax_map("propertiesSyntax"),
-            types_syntax: parse_syntax_map("typesSyntax"),
+            properties_syntax,
+            extending_properties_syntax,
+            types_syntax,
             rule_name,
             unexpected_prefix,
         }
@@ -934,152 +954,81 @@ fn parse_registered_syntax(syntax: &str) -> Option<Vec<SyntaxTerm>> {
     Some(alternatives)
 }
 
-fn custom_function_argument(
-    raw: &str,
-    secondary_types: &FxHashMap<String, String>,
-    language_types: &FxHashMap<String, String>,
-) -> Option<String> {
-    for key in secondary_types.keys().chain(language_types.keys()) {
-        if !key.ends_with("()") {
-            continue;
-        }
-        let Some(definition) = secondary_types
-            .get(key.as_str())
-            .or_else(|| language_types.get(key.as_str()))
-        else {
-            continue;
-        };
-        let Some(open) = definition.find('(') else {
-            continue;
-        };
-        let function_name = definition[..open].trim();
-        let prefix = format!("{function_name}(");
-        if let Some(rest) = raw.strip_prefix(&prefix)
-            && let Some(inner) = rest.strip_suffix(')')
-        {
-            return Some(inner.trim().to_string());
-        }
-    }
-    None
-}
-
-fn split_grammar_alternatives(grammar: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    for (index, ch) in grammar.char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            '|' if depth == 0 => {
-                out.push(&grammar[start..index]);
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(&grammar[start..]);
-    out
-}
-
+#[allow(dead_code)]
 pub(crate) fn matches_custom_grammar(
     grammar: &str,
     raw: &str,
     language_types: &FxHashMap<String, String>,
 ) -> bool {
-    matches_custom_grammar_inner(grammar, raw, &FxHashMap::default(), language_types, 0)
+    let Ok(grammar) = Grammar::parse(grammar) else {
+        return false;
+    };
+    let mut types = FxHashMap::default();
+    for (name, source) in language_types {
+        if let Ok(parsed) = Grammar::parse(source) {
+            types.insert(name.clone(), parsed);
+        }
+    }
+    let resolver = GrammarResolver::with_types(&types);
+    grammar.matches(raw, &resolver)
 }
 
-fn matches_custom_grammar_inner(
-    grammar: &str,
-    raw: &str,
-    secondary_types: &FxHashMap<String, String>,
-    language_types: &FxHashMap<String, String>,
-    depth: usize,
-) -> bool {
-    if depth > 16 {
-        return false;
-    }
-    let trimmed = raw.trim();
-    let tokens = tokenize_value(
-        trimmed,
-        Span {
-            start: 0,
-            end: trimmed.len() as u32,
-        },
-    );
-    for alternative in split_grammar_alternatives(grammar) {
-        let alternative = alternative.trim();
-        if alternative.is_empty() {
-            continue;
-        }
-        if alternative == "*" {
-            return true;
-        }
-        if alternative.starts_with('<')
-            && alternative.ends_with('>')
-            && !alternative[1..alternative.len() - 1].contains(['<', '>'])
-        {
-            let inner = alternative[1..alternative.len() - 1].trim();
-            if inner.ends_with("()") {
-                let Some(definition) = secondary_types
-                    .get(inner)
-                    .or_else(|| language_types.get(inner))
-                else {
-                    continue;
-                };
-                let Some(open) = definition.find('(') else {
-                    continue;
-                };
-                let Some(close) = definition.rfind(')') else {
-                    continue;
-                };
-                let function_name = definition[..open].trim();
-                let argument_grammar = &definition[open + 1..close];
-                let prefix = format!("{function_name}(");
-                if trimmed.starts_with(&prefix)
-                    && trimmed.ends_with(')')
-                    && trimmed.len() > prefix.len()
-                {
-                    let argument = &trimmed[prefix.len()..trimmed.len() - 1];
-                    if matches_custom_grammar_inner(
-                        argument_grammar,
-                        argument,
-                        secondary_types,
-                        language_types,
-                        depth + 1,
-                    ) {
-                        return true;
-                    }
-                }
-            } else if let Some(definition) = secondary_types
-                .get(inner)
-                .or_else(|| language_types.get(inner))
-            {
-                if matches_custom_grammar_inner(
-                    definition,
-                    trimmed,
-                    secondary_types,
-                    language_types,
-                    depth + 1,
-                ) {
-                    return true;
-                }
-            } else if matches_syntax_term_kind(
-                &SyntaxTermKind::DataType(inner.to_string()),
-                trimmed,
-                &tokens,
-                None,
-            ) {
-                return true;
+#[derive(Debug)]
+enum PropertyGrammarAction<'a> {
+    Accept,
+    Reject(Span, String),
+    Var(Option<((usize, usize), Vec<&'a str>, String)>),
+}
+
+fn custom_grammar_mismatch(
+    value: &str,
+    decl_span: Span,
+    mismatch: Option<Span>,
+    less_style: bool,
+) -> (Span, String) {
+    let trimmed = value.trim();
+    let lead = value.len() - value.trim_start().len();
+    if let Some(mismatch) = mismatch
+        && mismatch.start < mismatch.end
+    {
+        let start = mismatch.start as usize;
+        let end = (mismatch.end as usize).min(trimmed.len());
+        if start < end {
+            if less_style {
+                let absolute_start = decl_span.start + (lead + start) as u32;
+                return (
+                    Span {
+                        start: absolute_start,
+                        end: absolute_start + (end - start) as u32,
+                    },
+                    trimmed[start..end].to_string(),
+                );
             }
-        } else if (tokens.len() == 1 && tokens[0].raw.eq_ignore_ascii_case(alternative))
-            || trimmed.eq_ignore_ascii_case(alternative)
-        {
-            return true;
+            let absolute_start = lead + start;
+            let absolute_end = lead + end;
+            let (range_start, range_end) =
+                find_enclosing_function_range(value, absolute_start, absolute_end)
+                    .unwrap_or((absolute_start, absolute_end));
+            return (
+                Span {
+                    start: decl_span.start + range_start as u32,
+                    end: decl_span.start + range_end as u32,
+                },
+                value[range_start..range_end].to_string(),
+            );
         }
     }
-    false
+    if mismatch.is_some_and(|span| span.start == span.end) && !trimmed.is_empty() {
+        let end = decl_span.start + lead as u32 + trimmed.len() as u32;
+        return (
+            Span {
+                start: end,
+                end: end + 1,
+            },
+            String::new(),
+        );
+    }
+    (decl_span, trimmed.to_string())
 }
 
 /// Representative values for `@property` syntax components, matching Stylelint's
@@ -1489,6 +1438,12 @@ fn resolve_custom_property_values(
         return None;
     }
     let raw_values = substitutable.get(name)?;
+    if raw_values
+        .iter()
+        .any(|value| is_global_keyword(value.trim()))
+    {
+        return None;
+    }
     let mut resolved = Vec::new();
     for raw in raw_values {
         let calls = find_var_calls(raw);
@@ -1581,8 +1536,24 @@ fn find_string_mismatch(
     prop_lower: &str,
     value: &str,
     reg_prop: Option<&RegisteredProperty>,
+    property_grammar: Option<(&Grammar, bool)>,
+    resolver: &GrammarResolver<'_>,
     custom_units: Option<&FxHashSet<String>>,
 ) -> Option<(usize, usize)> {
+    if let Some((grammar, extends)) = property_grammar {
+        if is_global_keyword(value.trim()) {
+            return None;
+        }
+        let evaluation = grammar.evaluate(value, resolver);
+        if evaluation.matched {
+            return None;
+        }
+        if !extends {
+            return Some(evaluation.mismatch.map_or((0, value.len()), |span| {
+                (span.start as usize, span.end as usize)
+            }));
+        }
+    }
     if let Some(reg) = reg_prop {
         if matches_registered_syntax(reg, value, custom_units) {
             return None;
@@ -1670,6 +1641,8 @@ fn check_var_substitutions<'a>(
     value: &'a str,
     custom_props: &StylesheetCustomProperties,
     custom_units: Option<&FxHashSet<String>>,
+    property_grammar: Option<(&Grammar, bool)>,
+    resolver: &GrammarResolver<'_>,
 ) -> Option<((usize, usize), Vec<&'a str>, String)> {
     let raw_calls = find_var_calls(value);
     if raw_calls.is_empty() {
@@ -1745,9 +1718,14 @@ fn check_var_substitutions<'a>(
                 false,
             ));
         }
-        let Some((m_start, m_end)) =
-            find_string_mismatch(prop_lower, &token_separated, reg_prop, custom_units)
-        else {
+        let Some((m_start, m_end)) = find_string_mismatch(
+            prop_lower,
+            &token_separated,
+            reg_prop,
+            property_grammar,
+            resolver,
+            custom_units,
+        ) else {
             // At least one combination is valid!
             return None;
         };
@@ -1792,6 +1770,7 @@ pub(crate) struct FileState<'r> {
     skip_own: bool,
     references: &'r [String],
     custom_props: Option<StylesheetCustomProperties>,
+    extra_source: Option<String>,
 }
 
 impl<'r> FileState<'r> {
@@ -1810,6 +1789,7 @@ impl<'r> FileState<'r> {
             skip_own,
             references: references.source_slices(),
             custom_props: None,
+            extra_source: None,
         }
     }
 
@@ -1820,6 +1800,9 @@ impl<'r> FileState<'r> {
             let mut sources: Vec<&str> = references.iter().map(String::as_str).collect();
             if !skip_own {
                 sources.push(source);
+            }
+            if let Some(extra) = &self.extra_source {
+                sources.push(extra);
             }
             collect_custom_properties_from_sources(sources)
         })
@@ -1873,6 +1856,28 @@ impl crate::rules::CssRule for DeclarationPropertyValueNoUnknown {
         let source = ctx.source;
         self.check_stylesheet(stylesheet, references, path, ctx);
         let mut state = FileState::new(references, path, source);
+        if ctx.syntax == Syntax::Sass {
+            let mut extra = String::new();
+            for node in ctx.nodes().iter() {
+                let AstKind::Declaration(decl) = node.kind() else {
+                    continue;
+                };
+                let Some(prop) = ident_name(&decl.name) else {
+                    continue;
+                };
+                if !is_custom_property(prop) {
+                    continue;
+                }
+                let Some(span) = decl_value_or_empty_span(source, decl) else {
+                    continue;
+                };
+                extra.push_str(prop);
+                extra.push_str(": ");
+                extra.push_str(ctx.slice(span));
+                extra.push_str(";\n");
+            }
+            state.extra_source = Some(extra);
+        }
         let nodes = ctx.nodes();
         for node in nodes.iter() {
             let AstKind::Declaration(decl) = node.kind() else {
@@ -2035,55 +2040,91 @@ impl DeclarationPropertyValueNoUnknown {
         } else {
             prop
         };
-        {
-            let language = ctx.language();
-            let property_grammar = self
-                .properties_syntax
-                .get(lower)
-                .map(String::as_str)
-                .or_else(|| language.property_grammar(prop));
-            if let Some(grammar) = property_grammar {
-                let extends = grammar.trim_start().starts_with('|');
-                if matches_custom_grammar_inner(
-                    grammar,
-                    value.trim(),
-                    &self.types_syntax,
-                    &language.syntax.types,
-                    0,
-                ) {
-                    return;
-                }
-                if !extends {
-                    ctx.report(
-                        self.rule_name,
-                        span,
-                        self.rejected(prop, value.trim(), &[], None),
-                    );
-                    return;
-                }
-                let custom_function_argument = custom_function_argument(
-                    value.trim(),
-                    &self.types_syntax,
-                    &language.syntax.types,
-                );
-                if let Some(argument) = custom_function_argument {
-                    ctx.report(
-                        self.rule_name,
-                        span,
-                        self.rejected(prop, &argument, &[], None),
-                    );
-                    return;
-                }
-            }
-        }
         let registered_syntax = custom_props
             .as_ref()
             .and_then(|cp| cp.typed.get(prop))
             .map(|reg| reg.syntax.as_str());
-        if has_var && let Some(cp) = &custom_props {
-            if let Some(((start, end), var_fns, unknown_val)) =
-                check_var_substitutions(self, prop, lower, value, cp, custom_units_ref)
-            {
+        let property_grammar_action: Option<PropertyGrammarAction<'_>> = {
+            let language = ctx.language();
+            let resolver = GrammarResolver {
+                types: Some(&self.types_syntax),
+                fallback_types: Some(&language.syntax.compiled.types),
+                properties: Some(&self.properties_syntax),
+                fallback_properties: Some(&language.syntax.compiled.properties),
+                custom_units: custom_units_ref,
+            };
+            let property_grammar = self
+                .properties_syntax
+                .get(lower)
+                .map(|grammar| (grammar, self.extending_properties_syntax.contains(lower)))
+                .or_else(|| language.compiled_property_grammar(prop));
+            if has_var && let Some(cp) = custom_props.as_ref() {
+                let mismatch = check_var_substitutions(
+                    self,
+                    prop,
+                    lower,
+                    value,
+                    cp,
+                    custom_units_ref,
+                    property_grammar,
+                    &resolver,
+                );
+                Some(PropertyGrammarAction::Var(mismatch))
+            } else if let Some((grammar, extends)) = property_grammar {
+                if is_global_keyword(value.trim()) {
+                    Some(PropertyGrammarAction::Accept)
+                } else {
+                    let evaluation = grammar.evaluate(value.trim(), &resolver);
+                    if evaluation.matched {
+                        Some(PropertyGrammarAction::Accept)
+                    } else if extends {
+                        let trimmed = value.trim();
+                        let mismatch_starts_custom_function =
+                            evaluation.mismatch.is_some_and(|m| {
+                                m.start > 0
+                                    || trimmed
+                                        .get(m.start as usize..(m.end as usize).min(trimmed.len()))
+                                        .is_some_and(|token| {
+                                            token.starts_with("--") && token.ends_with('(')
+                                        })
+                            });
+                        if mismatch_starts_custom_function {
+                            let (report_span, unknown_val) = custom_grammar_mismatch(
+                                value,
+                                span,
+                                evaluation.mismatch,
+                                self.unexpected_prefix,
+                            );
+                            Some(PropertyGrammarAction::Reject(report_span, unknown_val))
+                        } else {
+                            None
+                        }
+                    } else {
+                        let (report_span, unknown_val) = custom_grammar_mismatch(
+                            value,
+                            span,
+                            evaluation.mismatch,
+                            self.unexpected_prefix,
+                        );
+                        Some(PropertyGrammarAction::Reject(report_span, unknown_val))
+                    }
+                }
+            } else {
+                None
+            }
+        };
+        match property_grammar_action {
+            Some(PropertyGrammarAction::Accept) => return,
+            Some(PropertyGrammarAction::Reject(report_span, unknown_val)) => {
+                ctx.report(
+                    self.rule_name,
+                    report_span,
+                    self.rejected(prop, &unknown_val, &[], None),
+                );
+                return;
+            }
+            Some(PropertyGrammarAction::Var(None)) => return,
+            Some(PropertyGrammarAction::Var(Some(((start, end), var_fns, unknown_val)))) => {
                 let report_span = Span {
                     start: span.start + start as u32,
                     end: span.start + end as u32,
@@ -2093,8 +2134,9 @@ impl DeclarationPropertyValueNoUnknown {
                     report_span,
                     self.rejected(prop, &unknown_val, &var_fns, registered_syntax),
                 );
+                return;
             }
-            return;
+            None => {}
         }
         if let Some(reg) = custom_props.as_ref().and_then(|cp| cp.typed.get(prop)) {
             if matches_registered_syntax(reg, value, custom_units_ref) {
@@ -2710,6 +2752,127 @@ mod tests {
         ];
 
         Tester::new(RULE_NAME, json!(true), pass, fail).test();
+    }
+
+    #[test]
+    fn language_options_custom_grammar_matches_and_rejects() {
+        let language = json!({
+            "syntax": {
+                "types": {
+                    "--alpha()": "--alpha( <color> / <percentage> )",
+                    "tailwindcss-color": "<color> | <--alpha()>"
+                },
+                "properties": {
+                    "color": "<tailwindcss-color>",
+                    "sequence": "<length> <string>? [ red | blue ]+",
+                    "any": "<any-value>"
+                }
+            }
+        });
+        let pass = [
+            "a { color: red; }",
+            "a { color: #fff; }",
+            "a { color: rgb(1 2 3); }",
+            "a { color: --alpha(red / 50%); }",
+            "a { color: inherit; }",
+            "a { sequence: 1px red blue; }",
+            "a { sequence: 1px \"x\" blue; }",
+            "a { any: 1px solid red; }",
+            ":root { --color-brand: red; } .button { color: var(--color-brand); }",
+            ":root { --color-brand: initial; } .button { color: var(--color-brand); }",
+            "a { --color-brand: 10px; --color-brand: red; color: var(--color-brand); }",
+            "a { color: var(--missing); }",
+        ];
+        let fail = [
+            reject(
+                "a { color: 10px; }",
+                None,
+                rejected_message("color", "10px", &[], None),
+                (1, 12, 1, 16),
+            ),
+            reject(
+                "a { color: --alph(red); }",
+                None,
+                rejected_message("color", "--alph(red)", &[], None),
+                (1, 12, 1, 23),
+            ),
+            reject(
+                "a { color: --alpha(red); }",
+                None,
+                rejected_message("color", "--alpha(red)", &[], None),
+                (1, 12, 1, 24),
+            ),
+            reject(
+                "a { color: --alpha(red / 150px); }",
+                None,
+                rejected_message("color", "--alpha(red / 150px)", &[], None),
+                (1, 12, 1, 32),
+            ),
+            reject(
+                "a { sequence: 1px; }",
+                None,
+                rejected_message("sequence", "", &[], None),
+                (1, 18, 1, 19),
+            ),
+            reject(
+                "a { sequence: 1px green; }",
+                None,
+                rejected_message("sequence", "green", &[], None),
+                (1, 19, 1, 24),
+            ),
+            reject(
+                "a { sequence: 1px red green; }",
+                None,
+                rejected_message("sequence", "green", &[], None),
+                (1, 23, 1, 28),
+            ),
+            reject(
+                ":root { --color-brand: 10px; } .button { color: var(--color-brand); }",
+                None,
+                rejected_message("color", "10px", &["var(--color-brand)"], None),
+                (1, 49, 1, 67),
+            ),
+        ];
+        Tester::new(RULE_NAME, json!(true), pass, &fail)
+            .with_language_options(language)
+            .test();
+    }
+
+    #[test]
+    fn secondary_property_and_type_grammars_use_the_shared_matcher() {
+        let options = json!([
+            true,
+            {
+                "propertiesSyntax": { "top": "| <--foo()>" },
+                "typesSyntax": { "--foo()": "--foo( <length-percentage> )" }
+            }
+        ]);
+        let pass = [
+            "a { top: 0; }",
+            "a { top: --foo(10px); }",
+            "a { top: --foo(50%); }",
+        ];
+        let fail = [
+            reject(
+                "a { top: --foo(red); }",
+                None,
+                rejected_message("top", "--foo(red)", &[], None),
+                (1, 10, 1, 20),
+            ),
+            reject(
+                "a { top: --foo(); }",
+                None,
+                rejected_message("top", "--foo()", &[], None),
+                (1, 10, 1, 17),
+            ),
+            reject(
+                "a { top: --alph(red); }",
+                None,
+                rejected_message("top", "--alph(red)", &[], None),
+                (1, 10, 1, 21),
+            ),
+        ];
+        Tester::new(RULE_NAME, options, pass, &fail).test();
     }
 
     #[test]

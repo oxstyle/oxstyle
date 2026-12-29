@@ -1663,6 +1663,38 @@ mod tests {
     }
 
     #[test]
+    fn malformed_language_grammar_is_a_config_error() {
+        let (_, issues) = parse(json!({
+            "languageOptions": {
+                "syntax": {
+                    "properties": { "color": "<tailwindcss-color" },
+                    "types": { "broken": "a |" },
+                    "atRules": { "apply": { "prelude": "[ <string>" } }
+                }
+            }
+        }));
+        let error_list = errors(&issues);
+        assert!(
+            error_list
+                .iter()
+                .any(|issue| issue.contains("languageOptions") && issue.contains("grammar")),
+            "{error_list:?}"
+        );
+        let (_, issues) = parse(json!({
+            "overrides": [{
+                "files": "*.css",
+                "languageOptions": { "syntax": { "properties": { "color": "<color" } } }
+            }]
+        }));
+        assert!(
+            errors(&issues)
+                .iter()
+                .any(|issue| issue.contains("overrides[0].languageOptions")),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
     fn disable_report_accepts_every_documented_shape() {
         let cases = [
             (json!(true), true),
