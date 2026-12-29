@@ -358,8 +358,10 @@ jobs:
           if [[ "$RELEASE" == true ]]; then
             tar -czf "oxstyle-$TARGET.tar.gz" -C "target/$TARGET/release" "$executable"
           fi
+      # Upload the Linux x64 binding on every run so the Node compatibility
+      # matrix can reuse the canonical Node 24.24.0 build without rebuilding it.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.release
+        if: ${{ inputs.release || matrix.target == 'x86_64-unknown-linux-gnu' }}
         with:
           name: bindings-${{ matrix.target }}
           path: |
@@ -375,3 +377,60 @@ jobs:
           path: oxstyle-${{ matrix.target }}.tar.gz
           if-no-files-found: error
           retention-days: 7
+
+  node-compat:
+    name: Node (${{ matrix.node-version }})
+    needs: [changes, native]
+    if: ${{ inputs.release || (needs.changes.outputs.release_push != 'true' && needs.changes.outputs.native == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        # Minimum supported Node lines from napi/package.json plus the current
+        # Node 26.x release. Canonical build and release jobs stay on 24.24.0.
+        # Each entry runs the package tests, verify checks, CLI smoke test and
+        # oxstyle.config.ts case against the shared Linux binding.
+        node-version: ['22.22.2', '24.15.0', '26.x']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: pnpm
+      - name: Check selected Node version
+        shell: bash
+        env:
+          NODE_VERSION: ${{ matrix.node-version }}
+        run: |
+          set -euo pipefail
+          actual=$(node --version)
+          printf 'Node.js %s (matrix %s)\n' "$actual" "$NODE_VERSION"
+          case "$NODE_VERSION" in
+            26.x) [[ $actual == v26.* ]] ;;
+            *) test "$actual" = "v$NODE_VERSION" ;;
+          esac
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: bindings-x86_64-unknown-linux-gnu
+          path: napi/src-js
+      - name: Test Node-API package
+        run: pnpm --dir napi test
+      - name: Verify Node-API package
+        run: pnpm --dir napi run verify
+      - name: Smoke test CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -er .version napi/package.json)
+          test "$(node napi/src-js/cli.js --version)" = "oxstyle $version"
+      - name: Load oxstyle.config.ts
+        run: node napi/scripts/check-ts-config.mjs
