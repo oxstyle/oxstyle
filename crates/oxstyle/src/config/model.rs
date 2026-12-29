@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     Syntax,
     diagnostic::Severity,
-    lint::{LanguageOptions, LintOptions, LintPatch},
+    lint::{JsPluginSpec, LanguageOptions, LintOptions, LintPatch},
     rules::{RuleSetting, RuleSettings},
 };
 
@@ -48,6 +48,8 @@ pub struct Config {
     pub(super) language_options: LanguageOptions,
     pub(super) lint: LintOptions,
     pub(super) reference_files: Vec<ReferenceFileEntry>,
+    /// Native JavaScript plugin modules from `jsPlugins`.
+    pub(super) js_plugins: Vec<JsPluginSpec>,
     /// Built-in syntax selected by `customSyntax`.
     pub(super) custom_syntax: Option<Syntax>,
     /// The `defaultSeverity` of the config; `None` when it sets none.
@@ -73,6 +75,7 @@ pub(super) struct ConfigFragment {
     pub(super) rules: IndexMap<String, Option<RuleSetting>>,
     pub(super) language_options: Option<LanguageOptions>,
     pub(super) reference_files: Option<Vec<ReferenceFileEntry>>,
+    pub(super) js_plugins: Option<Vec<JsPluginSpec>>,
     pub(super) ignore_files: Option<Vec<String>>,
     pub(super) custom_syntax: Option<Syntax>,
     pub(super) lint: LintPatch,
@@ -80,6 +83,27 @@ pub(super) struct ConfigFragment {
 }
 
 impl ConfigFragment {
+    /// Overlays an extended config: like [`Self::overlay`], but `jsPlugins` lists
+    /// concatenate (deduplicated) instead of replacing the earlier config's list.
+    pub(super) fn overlay_extends(&mut self, higher: &ConfigFragment) {
+        let merged = match (&self.js_plugins, &higher.js_plugins) {
+            (None, None) => None,
+            (Some(base), None) => Some(base.clone()),
+            (None, Some(next)) => Some(next.clone()),
+            (Some(base), Some(next)) => {
+                let mut merged = base.clone();
+                for spec in next {
+                    if !merged.contains(spec) {
+                        merged.push(spec.clone());
+                    }
+                }
+                Some(merged)
+            }
+        };
+        self.overlay(higher);
+        self.js_plugins = merged;
+    }
+
     /// Overlays `higher` onto `self` following Stylelint's `mergeConfigs`.
     pub(super) fn overlay(&mut self, higher: &ConfigFragment) {
         for (name, setting) in &higher.rules {
@@ -90,6 +114,9 @@ impl ConfigFragment {
         }
         if higher.reference_files.is_some() {
             self.reference_files.clone_from(&higher.reference_files);
+        }
+        if higher.js_plugins.is_some() {
+            self.js_plugins.clone_from(&higher.js_plugins);
         }
         if higher.ignore_files.is_some() {
             self.ignore_files.clone_from(&higher.ignore_files);
@@ -113,6 +140,7 @@ impl ConfigFragment {
             rules,
             language_options: entry.language_options.clone(),
             reference_files: entry.reference_files.clone(),
+            js_plugins: entry.js_plugins.clone(),
             ignore_files: entry.ignore_files.clone(),
             custom_syntax: entry.custom_syntax,
             lint: entry.lint.clone(),
@@ -205,10 +233,10 @@ impl ConfigNode {
 
         let mut extended = ConfigFragment::default();
         for child in &self.extends {
-            extended.overlay(&child.evaluate(mask));
+            extended.overlay_extends(&child.evaluate(mask));
         }
         for child in override_extends {
-            extended.overlay(&child.evaluate(mask));
+            extended.overlay_extends(&child.evaluate(mask));
         }
         extended.overlay(&own);
         extended
@@ -225,6 +253,7 @@ pub(super) struct ConfigOverride {
     pub(super) rules: IndexMap<String, Option<RuleSetting>>,
     pub(super) language_options: Option<LanguageOptions>,
     pub(super) reference_files: Option<Vec<ReferenceFileEntry>>,
+    pub(super) js_plugins: Option<Vec<JsPluginSpec>>,
     pub(super) ignore_files: Option<Vec<String>>,
     pub(super) custom_syntax: Option<Syntax>,
     pub(super) lint: LintPatch,
@@ -251,6 +280,7 @@ impl Config {
             language_options: LanguageOptions::default(),
             lint: LintOptions::default(),
             reference_files: Vec::new(),
+            js_plugins: Vec::new(),
             custom_syntax: None,
             default_severity: None,
             formatter: None,
@@ -268,6 +298,122 @@ impl Config {
     #[must_use]
     pub fn ignore_files(&self) -> &[String] {
         &self.ignore_files
+    }
+
+    /// The effective native plugin list for a rule config path (`rules.x` or
+    /// `overrides[i].rules.x`). Top-level overrides replace the base plugin list when they
+    /// set `jsPlugins`.
+    pub(crate) fn plugin_specs_for_rule_path(&self, path: &str) -> Vec<JsPluginSpec> {
+        if let Some(rest) = path.strip_prefix("overrides[") {
+            let end = rest.find(']').unwrap_or(0);
+            if let Ok(index) = rest[..end].parse::<usize>()
+                && let Some(entry) = self.overrides.get(index)
+                && let Some(specs) = &entry.js_plugins
+            {
+                return specs.clone();
+            }
+        }
+        self.js_plugins.clone()
+    }
+
+    /// Effective native plugin lists for the base config and each top-level override.
+    pub(crate) fn plugin_lists(&self) -> Vec<Vec<JsPluginSpec>> {
+        let mut out = vec![self.js_plugins.clone()];
+        for entry in &self.overrides {
+            let specs = entry
+                .js_plugins
+                .clone()
+                .unwrap_or_else(|| self.js_plugins.clone());
+            if !out.contains(&specs) {
+                out.push(specs);
+            }
+        }
+        out
+    }
+
+    /// Every distinct native plugin spec in the base config and its overrides/extends,
+    /// used for cache-key identity and configuration validation.
+    pub(crate) fn all_js_plugins(&self) -> Vec<JsPluginSpec> {
+        fn collect_node(node: &ConfigNode, out: &mut Vec<JsPluginSpec>) {
+            if let Some(specs) = &node.own.js_plugins {
+                push_unique(out, specs);
+            }
+            for entry in &node.overrides {
+                if let Some(specs) = &entry.js_plugins {
+                    push_unique(out, specs);
+                }
+                for child in &entry.extends {
+                    collect_node(child, out);
+                }
+            }
+            for child in &node.extends {
+                collect_node(child, out);
+            }
+        }
+        fn push_unique(out: &mut Vec<JsPluginSpec>, specs: &[JsPluginSpec]) {
+            for spec in specs {
+                if !out.iter().any(|existing| {
+                    existing.raw == spec.raw
+                        && existing.path == spec.path
+                        && existing.base_dir == spec.base_dir
+                }) {
+                    out.push(spec.clone());
+                }
+            }
+        }
+        let mut out = Vec::new();
+        push_unique(&mut out, &self.js_plugins);
+        collect_node(&self.node, &mut out);
+        out
+    }
+
+    /// Every configured rule setting together with its config path, including rules in
+    /// overrides and extended configs. Used to validate native plugin rule names and
+    /// options after the plugin modules report their descriptors.
+    pub(crate) fn all_rule_settings(&self) -> Vec<(String, String, &RuleSetting)> {
+        fn collect_node<'a>(
+            node: &'a ConfigNode,
+            index_path: &str,
+            out: &mut Vec<(String, String, &'a RuleSetting)>,
+        ) {
+            for (name, setting) in &node.own.rules {
+                if let Some(setting) = setting {
+                    let prefix = if index_path.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{index_path}.")
+                    };
+                    out.push((format!("{prefix}rules.{name}"), name.clone(), setting));
+                }
+            }
+            for (index, entry) in node.overrides.iter().enumerate() {
+                let prefix = if index_path.is_empty() {
+                    format!("overrides[{index}]")
+                } else {
+                    format!("{index_path}.overrides[{index}]")
+                };
+                for (name, setting) in &entry.rules {
+                    if let Some(setting) = setting {
+                        out.push((format!("{prefix}.rules.{name}"), name.clone(), setting));
+                    }
+                }
+                for child in &entry.extends {
+                    collect_node(child, &prefix, out);
+                }
+            }
+            for child in &node.extends {
+                collect_node(child, index_path, out);
+            }
+        }
+        let mut out = Vec::new();
+        collect_node(&self.node, "", &mut out);
+        for (name, setting) in &self.rules {
+            let path = format!("rules.{name}");
+            if !out.iter().any(|(existing, _, _)| *existing == path) {
+                out.push((path, name.clone(), setting));
+            }
+        }
+        out
     }
 
     /// The directory that `ignoreFiles`, `overrides[].files` and relative `referenceFiles`
@@ -338,9 +484,10 @@ impl Config {
                 raw_rule_keys.push(name.clone());
             }
         }
+        let has_js_plugins = !self.all_js_plugins().is_empty();
         let mut rules = Map::new();
         for name in raw_rule_keys {
-            let value = rule_value_from_fragment(&fragment, &name);
+            let value = rule_value_from_fragment(&fragment, &name, has_js_plugins);
             rules.insert(name, value);
         }
         if merged.contains_key("rules") || !rules.is_empty() {
@@ -434,8 +581,9 @@ fn merge_matched_prints(node: &ConfigNode, path: &Path, target: &mut Map<String,
     }
 }
 
-fn rule_value_from_fragment(fragment: &ConfigFragment, name: &str) -> Value {
-    if !crate::rules::is_known_rule(name) {
+fn rule_value_from_fragment(fragment: &ConfigFragment, name: &str, has_js_plugins: bool) -> Value {
+    if !crate::rules::is_known_rule(name) && (!has_js_plugins || !fragment.rules.contains_key(name))
+    {
         return json!([]);
     }
     match fragment.rules.get(name) {
@@ -589,6 +737,7 @@ impl fmt::Debug for Config {
             .field("overrides", &self.overrides.len())
             .field("base_dir", &self.base_dir)
             .field("reference_files", &self.reference_files)
+            .field("js_plugins", &self.js_plugins.len())
             .field("custom_syntax", &self.custom_syntax)
             .finish_non_exhaustive()
     }

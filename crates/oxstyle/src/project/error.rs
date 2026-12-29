@@ -96,6 +96,8 @@ pub enum ConfigFailure {
     IgnoreFiles(String),
     /// Reference files could not be resolved or parsed.
     ReferenceFiles(String),
+    /// Native JavaScript plugin modules could not be loaded.
+    Plugins(String),
     NoConfig {
         subject: PathBuf,
     },
@@ -106,8 +108,9 @@ impl fmt::Display for ConfigFailure {
         match self {
             Self::Load { path, error } => write!(f, "{}: {error}", path.display()),
             Self::Inline(error) => error.fmt(f),
-            Self::IgnoreFiles(message) => f.write_str(message),
-            Self::ReferenceFiles(message) => f.write_str(message),
+            Self::IgnoreFiles(message) | Self::ReferenceFiles(message) | Self::Plugins(message) => {
+                f.write_str(message)
+            }
             Self::NoConfig { subject } => {
                 write!(f, "No configuration provided for {}", subject.display())
             }
@@ -225,6 +228,7 @@ pub enum LintError {
     UnknownFormatter,
     Serialization(String),
     Suppressions(String),
+    Plugins(String),
 }
 
 impl fmt::Display for LintError {
@@ -236,7 +240,8 @@ impl fmt::Display for LintError {
             Self::InvalidCacheStrategy(error) => error.fmt(f),
             Self::IgnoreMatcher(message)
             | Self::Serialization(message)
-            | Self::Suppressions(message) => f.write_str(message),
+            | Self::Suppressions(message)
+            | Self::Plugins(message) => f.write_str(message),
             Self::UnknownFormatter => f.write_str(INVALID_FORMATTER_OPTION_MESSAGE),
         }
     }
@@ -301,6 +306,7 @@ impl Error for ProjectError {
             Self::Config(
                 ConfigFailure::IgnoreFiles(_)
                 | ConfigFailure::ReferenceFiles(_)
+                | ConfigFailure::Plugins(_)
                 | ConfigFailure::NoConfig { .. },
             )
             | Self::Usage(_)

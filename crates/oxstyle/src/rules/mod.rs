@@ -23,10 +23,10 @@ pub use rule::{
     CssRule, RuleCategory, RuleFixMeta, RuleInfo, RuleMeta, RuleRunFunctionsImplemented, RuleRunner,
 };
 pub(crate) use rule_set::RuleSet;
-use setting::RuleCustomMessage;
+pub(crate) use setting::RuleCustomMessage;
 pub(crate) use setting::parse_severity;
 pub(crate) use setting::{RuleSetting, RuleSettings, parse_rule_setting};
-pub(crate) use validate::validate_setting;
+pub(crate) use validate::{false_primary_message, validate_setting};
 
 use rule_set::ActiveRule;
 

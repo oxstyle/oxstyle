@@ -457,6 +457,43 @@ fn load_module(path: &Path, cwd: &Path) -> Result<Value, ConfigError> {
     serde_json::from_str(payload).map_err(|error| parse_error(path, error.to_string()))
 }
 
+/// Appends the identity of every configured plugin module (resolved path plus file
+/// content) to the config fingerprint, so cache entries are invalidated when a plugin
+/// file changes even though the config text did not.
+fn attach_plugin_fingerprint(config: &mut Config, cwd: &Path) {
+    let specs = config.all_js_plugins();
+    if specs.is_empty() {
+        return;
+    }
+    let mut parts = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let resolved = spec
+            .path
+            .clone()
+            .or_else(|| resolve_package(&spec.raw, &spec.base_dir, cwd));
+        match resolved {
+            Some(path) => {
+                let identity = std::fs::read(&path)
+                    .map(|bytes| format!("{}:{:x}", bytes.len(), fnv1a64(&bytes)))
+                    .unwrap_or_else(|_| "missing".to_owned());
+                parts.push(format!("{}:{identity}", path.display()));
+            }
+            None => parts.push(format!("unresolved:{}", spec.raw)),
+        }
+    }
+    config.fingerprint.push_str("|jsPlugins:");
+    config.fingerprint.push_str(&parts.join("|"));
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 fn import_shape_error(containing: &Path) -> ConfigError {
     parse_error(
         containing,
@@ -694,7 +731,8 @@ impl Config {
         let mut extend_stack = vec![path];
         let (node, extend_issues) =
             super::extend::resolve_root(table, &base_dir, cwd, &mut extend_stack)?;
-        let (config, raw_issues) = raw::build_node(node, base_dir);
+        let (mut config, raw_issues) = raw::build_node(node, base_dir);
+        attach_plugin_fingerprint(&mut config, cwd);
         let mut issues = extend_issues;
         issues.extend(raw_issues);
         Ok((config, issues))
@@ -766,7 +804,8 @@ impl Config {
                 let mut stack = Vec::new();
                 let (node, extend_issues) =
                     super::extend::resolve_root(table, base_dir, cwd, &mut stack)?;
-                let (config, raw_issues) = raw::build_node(node, base_dir.to_path_buf());
+                let (mut config, raw_issues) = raw::build_node(node, base_dir.to_path_buf());
+                attach_plugin_fingerprint(&mut config, cwd);
                 let mut issues = extend_issues;
                 issues.extend(raw_issues);
                 Ok((config, issues))

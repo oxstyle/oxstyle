@@ -286,6 +286,8 @@ pub struct RunRule {
     pub fixable: bool,
     /// The `url` secondary option of the rule, which Stylelint puts on the warnings of that rule.
     pub url: Option<std::sync::Arc<str>>,
+    /// Documentation URL from the rule's metadata (native plugin `meta.url`).
+    pub metadata_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

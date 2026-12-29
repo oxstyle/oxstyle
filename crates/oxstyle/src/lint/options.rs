@@ -5,6 +5,7 @@
 //! contains upper-case ASCII.
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use cow_utils::CowUtils;
@@ -57,6 +58,39 @@ pub(crate) struct EmbeddedInfo {
     pub code_after: String,
 }
 
+/// One native JavaScript plugin module configured through `jsPlugins`.
+///
+/// Path-like entries are resolved to an absolute path against the config directory; bare
+/// package specifiers keep the directory their module lookup starts from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JsPluginSpec {
+    /// The entry as written in the configuration.
+    pub raw: String,
+    /// Absolute module path for path-like entries (`None` for package specifiers).
+    pub path: Option<PathBuf>,
+    /// Directory the entry resolves from (the config directory or `configBasedir`).
+    pub base_dir: PathBuf,
+}
+
+/// A configured message override for a plugin rule (`message: string | { key: string }`).
+#[derive(Debug, Clone)]
+pub(crate) enum JsMessageOverride {
+    Single(Arc<str>),
+    Keyed(FxHashMap<String, Arc<str>>),
+}
+
+/// One enabled native plugin rule setting for a resolved file configuration.
+#[derive(Debug, Clone)]
+pub(crate) struct JsRuleSetting {
+    pub name: String,
+    pub primary: Option<serde_json::Value>,
+    pub secondary: Option<serde_json::Map<String, serde_json::Value>>,
+    pub severity: Severity,
+    pub fix_disabled: bool,
+    pub custom_message: Option<JsMessageOverride>,
+    pub url: Option<Arc<str>>,
+}
+
 /// Effective run options for one file.
 #[derive(Debug, Clone, Default)]
 pub struct LintOptions {
@@ -80,6 +114,11 @@ pub struct LintOptions {
     pub(crate) reference_roots: Option<Arc<ReferenceRoots>>,
     /// Host placement when this stylesheet is a section of embedded markup.
     pub(crate) embedded: Option<EmbeddedInfo>,
+    /// Native JavaScript plugin modules from `jsPlugins` (empty for plugin-free runs).
+    pub(crate) js_plugins: Arc<[JsPluginSpec]>,
+    /// Enabled rules with their resolved universal settings; the plugin host filters
+    /// this list to the rules contributed by the configured plugins.
+    pub(crate) js_rules: Arc<[JsRuleSetting]>,
 }
 
 /// Rule names the disable-comment reports need, computed once per resolved config.

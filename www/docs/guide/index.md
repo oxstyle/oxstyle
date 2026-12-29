@@ -22,7 +22,7 @@ Oxstyle implements 320 built-in rules across the standard Stylelint rule set and
 
 Rule behaviour follows Stylelint, including option handling, warning text, source positions and fixes. The conformance suite runs pinned upstream tests against Oxstyle; 22,253 evaluated cases pass in strict mode with no failures or panics. The remaining 34 upstream cases need syntax features outside the built-in parser set and 19 are skipped upstream.
 
-JavaScript plugins, custom syntax modules and processors are not executed. The rules from the built-in plugin packages are compiled into Oxstyle, and other plugin entries are reported as warnings.
+Existing Stylelint JavaScript plugins, custom syntax modules and processors are not executed. The rules from the built-in plugin packages are compiled into Oxstyle, and other `plugins` entries are reported as warnings. Native oxstyle JavaScript plugins load through the separate `jsPlugins` key; see [JavaScript plugins](/guide/javascript-plugins).
 
 ## What is included
 

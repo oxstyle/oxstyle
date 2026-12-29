@@ -12,6 +12,7 @@ mod execute;
 pub mod file_kind;
 pub(crate) mod fix;
 pub(crate) mod pass;
+mod plugin;
 mod reference;
 mod run;
 pub mod runner;
@@ -45,7 +46,7 @@ use serde_json::{Map, Value};
 use crate::{
     Syntax,
     config::LoadedConfig,
-    diagnostic::{EditInfo, RuleTiming, StylelintWarning},
+    diagnostic::{EditInfo, Issue, RuleTiming, StylelintWarning},
     lint::{DisableReportSetting, LintPatch},
 };
 
@@ -582,6 +583,15 @@ impl Linted {
     }
 }
 
+/// Validates `jsPlugins` modules, rule names and rule options for a loaded config.
+///
+/// Returns the same config issues the CLI and Node API report. Plugin-free configs
+/// return an empty list without starting Node.
+#[must_use]
+pub fn plugin_config_issues(config: &LoadedConfig) -> Vec<Issue> {
+    plugin::config_issues(config, true)
+}
+
 /// Lints one text.
 ///
 /// `source` must not start with a byte order mark: decode raw input with
@@ -644,7 +654,9 @@ pub(crate) fn try_lint_source(
     let rules = if warnings.iter().any(|w| w.rule == PARSE_ERROR_RULE) {
         Vec::new()
     } else {
-        resolved.run_rules().to_vec()
+        let mut rules = resolved.run_rules().to_vec();
+        rules.extend(plugin::run_rules(&resolved));
+        rules
     };
     // After fixing, warning positions describe the new text, so edit info (which is
     // relative to `source`) is only meaningful without a fix. A syntax error has none.

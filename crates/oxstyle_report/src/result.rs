@@ -247,7 +247,10 @@ impl Report {
                 if let Some(existing) = rule_metadata.get_mut(&rule.name) {
                     existing.fixable = fixable;
                 } else {
-                    let metadata = RuleMetadata::new(&rule.name, fixable);
+                    let mut metadata = RuleMetadata::new(&rule.name, fixable);
+                    if let Some(url) = rule.metadata_url {
+                        metadata.url = Some(url);
+                    }
                     rule_metadata.insert(rule.name, metadata);
                 }
             }
@@ -464,6 +467,7 @@ mod tests {
                     name: "color-hex-length".into(),
                     fixable: true,
                     url: Some("https://example.com/hex".into()),
+                    metadata_url: None,
                 }],
                 cached: false,
                 rule_timings: Vec::new(),

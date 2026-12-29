@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use oxc_css_parser::{
-    Allocator, ParserBuilder, Syntax,
+    Allocator, ParserBuilder, Span, Syntax,
     ast::Stylesheet,
     error::{Error as ParseError, ErrorKind},
     token::Comment,
@@ -13,7 +13,7 @@ use oxc_css_parser::{
 
 use super::execute::execute_rules;
 use crate::{
-    diagnostic::{Diagnostic, Fix, RuleTiming, StylelintWarning},
+    diagnostic::{Diagnostic, Fix, RuleTiming, Severity, StylelintWarning},
     lint::{
         DisableScope, LintOptions, context::LintContext, diagnostic::LineIndex,
         disable::DisableDirectives, semantic::CssSemantic,
@@ -2115,6 +2115,48 @@ impl Run<'_> {
         .with_nodes(semantic.nodes())
         .with_timings(self.options.collect_timings);
         execute_rules(&self.rules.active, &semantic, &mut ctx);
+        if !self.options.js_plugins.is_empty() {
+            match super::plugin::collect_diagnostics(
+                self.options,
+                source,
+                self.syntax,
+                &semantic,
+                path,
+            ) {
+                Ok(reports) => {
+                    for report in reports {
+                        let Some(setting) = self
+                            .options
+                            .js_rules
+                            .iter()
+                            .find(|setting| setting.name == report.rule)
+                        else {
+                            continue;
+                        };
+                        ctx.set_rule_meta(setting.severity, None);
+                        ctx.set_rule_name(report.rule_static);
+                        ctx.set_fix_disabled(setting.fix_disabled);
+                        ctx.report_with_fix(
+                            report.rule_static,
+                            report.span,
+                            report.message,
+                            report.fix,
+                        );
+                    }
+                }
+                Err(message) => {
+                    const PLUGIN_ERROR_RULE: &str = "oxstyle-plugin-error";
+                    ctx.set_rule_meta(Severity::Error, None);
+                    ctx.set_rule_name(PLUGIN_ERROR_RULE);
+                    ctx.set_fix_disabled(false);
+                    ctx.report(
+                        PLUGIN_ERROR_RULE,
+                        Span { start: 0, end: 0 },
+                        format!("Plugin error: {message}"),
+                    );
+                }
+            }
+        }
         let rule_timings = ctx.take_rule_timings();
 
         let (fixes, fixers) = if self.collect_fixes {

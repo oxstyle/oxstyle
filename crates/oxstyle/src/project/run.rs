@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::{
     FileCache, GlobOptions, Ignores, LintError, LintSettings, Linted, ProjectError, UsageError,
     absolute, apply_suppressions, error::INVALID_FORMATTER_OPTION_MESSAGE, lint_files_cached,
-    try_lint_source,
+    plugin, try_lint_source,
 };
 use crate::{
     config::{ConfigPool, LoadedConfig},
@@ -245,13 +245,26 @@ fn globals(config: &LoadedConfig) -> Globals {
     }
 }
 
-fn config_issues(inline: Option<&LoadedConfig>, pool: &ConfigPool) -> Vec<RunConfigIssue> {
+fn config_issues(
+    inline: Option<&LoadedConfig>,
+    pool: &ConfigPool,
+    validate: bool,
+) -> Vec<RunConfigIssue> {
     let mut issues = Vec::new();
     if let Some(config) = inline {
+        let config_path = config.path().map(Path::to_path_buf);
         issues.extend(config.issues().iter().cloned().map(|issue| RunConfigIssue {
-            config_path: config.path().map(Path::to_path_buf),
+            config_path: config_path.clone(),
             issue,
         }));
+        issues.extend(
+            plugin::config_issues(config, validate)
+                .into_iter()
+                .map(|issue| RunConfigIssue {
+                    config_path: config_path.clone(),
+                    issue,
+                }),
+        );
     }
     for config in pool.configs() {
         let config_path = config.path().map(Path::to_path_buf);
@@ -259,6 +272,14 @@ fn config_issues(inline: Option<&LoadedConfig>, pool: &ConfigPool) -> Vec<RunCon
             config_path: config_path.clone(),
             issue,
         }));
+        issues.extend(
+            plugin::config_issues(config, validate)
+                .into_iter()
+                .map(|issue| RunConfigIssue {
+                    config_path: config_path.clone(),
+                    issue,
+                }),
+        );
     }
     issues
 }
@@ -276,7 +297,9 @@ fn first_config_error(issues: &[RunConfigIssue], validate: bool, abort: bool) ->
 
 fn invalid_warnings(config: &LoadedConfig, validate: bool) -> Vec<String> {
     if validate {
-        config.issues().iter().map(ToString::to_string).collect()
+        let mut issues: Vec<Issue> = config.issues().to_vec();
+        issues.extend(plugin::config_issues(config, true));
+        issues.into_iter().map(|issue| issue.to_string()).collect()
     } else {
         Vec::new()
     }
@@ -395,7 +418,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
                         &pool.configs()[index]
                     }
                 };
-                reported_issues = config_issues(inline.as_ref(), &pool);
+                reported_issues = config_issues(inline.as_ref(), &pool, validate);
                 config_error_path =
                     first_config_error(&reported_issues, validate, abort_on_config_error);
                 let config_ignored = settings.ignore_config_files
@@ -423,7 +446,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
                     return Err(ProjectError::Usage(UsageError::MissingInput));
                 }
                 lint_files_cached(&[], &[], settings, &mut file_cache, use_cache)?;
-                reported_issues = config_issues(inline.as_ref(), &pool);
+                reported_issues = config_issues(inline.as_ref(), &pool, validate);
                 config_error_path =
                     first_config_error(&reported_issues, validate, abort_on_config_error);
             } else {
@@ -442,7 +465,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
                     };
                     inputs.push((path, index));
                 }
-                reported_issues = config_issues(inline.as_ref(), &pool);
+                reported_issues = config_issues(inline.as_ref(), &pool, validate);
                 config_error_path =
                     first_config_error(&reported_issues, validate, abort_on_config_error);
                 if config_error_path.is_none() {

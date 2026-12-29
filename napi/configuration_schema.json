@@ -65,6 +65,21 @@
         }
       ]
     },
+    "jsPlugins": {
+      "description": "Native oxstyle JavaScript plugins to load.\n\nEach entry is a relative or absolute module path resolved against the configuration\ndirectory (or `configBasedir`), or a package specifier resolved from `node_modules`.\nModules default-export `definePlugin` from `oxstyle/plugin`.\n\nThis is an oxstyle extension separate from Stylelint's `plugins` key. Node.js is\nstarted only when `jsPlugins` is present; Stylelint JS plugins are not executed.\n`extends` merges lists and matching overrides replace the base list.",
+      "markdownDescription": "Native oxstyle JavaScript plugins to load.\n\nEach entry is a relative or absolute module path resolved against the configuration\ndirectory (or `configBasedir`), or a package specifier resolved from `node_modules`.\nModules default-export `definePlugin` from `oxstyle/plugin`.\n\nThis is an oxstyle extension separate from Stylelint's `plugins` key. Node.js is\nstarted only when `jsPlugins` is present; Stylelint JS plugins are not executed.\n`extends` merges lists and matching overrides replace the base list.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "ignoreFiles": {
       "description": "A glob or list of globs of files to ignore.\n\nRelative patterns resolve against the configuration directory.\n\nSee [ignoreFiles](https://stylelint.io/user-guide/configure/#ignorefiles)",
       "markdownDescription": "A glob or list of globs of files to ignore.\n\nRelative patterns resolve against the configuration directory.\n\nSee [ignoreFiles](https://stylelint.io/user-guide/configure/#ignorefiles)",
@@ -591,6 +606,21 @@
         "plugins": {
           "description": "Plugin entries to enable.\n\nThe built-in plugins `stylelint-order`, `stylelint-scss`, `stylelint-less` and\n`@stylistic/stylelint-plugin` (and their path and `index.js` forms) are accepted. Other\nplugin entries produce a warning and are\nignored because JS plugins are not executed (D2).\n\nSee [plugins](https://stylelint.io/user-guide/configure/#plugins)",
           "markdownDescription": "Plugin entries to enable.\n\nThe built-in plugins `stylelint-order`, `stylelint-scss`, `stylelint-less` and\n`@stylistic/stylelint-plugin` (and their path and `index.js` forms) are accepted. Other\nplugin entries produce a warning and are\nignored because JS plugins are not executed (D2).\n\nSee [plugins](https://stylelint.io/user-guide/configure/#plugins)",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "jsPlugins": {
+          "description": "Native oxstyle JavaScript plugins to load.\n\nEach entry is a relative or absolute module path resolved against the configuration\ndirectory (or `configBasedir`), or a package specifier resolved from `node_modules`.\nModules default-export `definePlugin` from `oxstyle/plugin`.\n\nThis is an oxstyle extension separate from Stylelint's `plugins` key. Node.js is\nstarted only when `jsPlugins` is present; Stylelint JS plugins are not executed.\n`extends` merges lists and matching overrides replace the base list.",
+          "markdownDescription": "Native oxstyle JavaScript plugins to load.\n\nEach entry is a relative or absolute module path resolved against the configuration\ndirectory (or `configBasedir`), or a package specifier resolved from `node_modules`.\nModules default-export `definePlugin` from `oxstyle/plugin`.\n\nThis is an oxstyle extension separate from Stylelint's `plugins` key. Node.js is\nstarted only when `jsPlugins` is present; Stylelint JS plugins are not executed.\n`extends` merges lists and matching overrides replace the base list.",
           "anyOf": [
             {
               "type": "string"

@@ -67,7 +67,7 @@ The rule packs teams normally install as Stylelint plugins are compiled into Oxs
 - `stylelint-order` (`order/` rules)
 - `@stylistic/stylelint-plugin` (`@stylistic/` rules)
 
-`plugins` entries for those packages are accepted. Third-party JavaScript plugins are not executed: other plugin entries produce a warning and are ignored. If the config also enables rules from such a plugin, those rule names will not exist in Oxstyle, so remove them or keep that part of the setup on Stylelint.
+`plugins` entries for those packages are accepted. Existing Stylelint JavaScript plugins are not executed: other plugin entries produce a warning and are ignored. Port the rules you still need to the [native JavaScript plugin API](/guide/javascript-plugins) and load them with oxstyle's separate `jsPlugins` key; otherwise remove those rule names or keep that part of the setup on Stylelint.
 
 ### 4. Move options that are not config properties
 
@@ -119,7 +119,8 @@ Compare rule findings, positions and fixes. For supported rules, behavior follow
 
 | Stylelint feature | In Oxstyle |
 | --- | --- |
-| Third-party JavaScript plugins | Not executed. Built-in plugin namespaces work; other `plugins` entries warn and are ignored. |
+| Existing Stylelint JavaScript plugins | Not executed. Built-in plugin namespaces work; other `plugins` entries warn and are ignored. Port to `jsPlugins` native plugins for new rules. |
+| Native oxstyle JS plugins | Supported through `jsPlugins` and `oxstyle/plugin`; synchronous, single-file rules over read-only model views. |
 | JavaScript custom syntax modules | Not loaded. Built-in syntaxes are available through `--custom-syntax`, `customSyntax` and `lang`. |
 | Processors | Ignored with a config warning. |
 

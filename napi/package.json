@@ -24,8 +24,14 @@
   "main": "src-js/index.js",
   "types": "src-js/index.d.ts",
   "exports": {
-    "types": "./src-js/index.d.ts",
-    "default": "./src-js/index.js"
+    ".": {
+      "types": "./src-js/index.d.ts",
+      "default": "./src-js/index.js"
+    },
+    "./plugin": {
+      "types": "./src-js/plugin.d.ts",
+      "default": "./src-js/plugin.js"
+    }
   },
   "bin": {
     "oxstyle": "src-js/cli.js"
@@ -34,6 +40,8 @@
     "src-js/index.js",
     "src-js/bindings.cjs",
     "src-js/index.d.ts",
+    "src-js/plugin.js",
+    "src-js/plugin.d.ts",
     "src-js/rules.d.ts",
     "src-js/cli.js",
     "configuration_schema.json",

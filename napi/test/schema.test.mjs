@@ -20,6 +20,7 @@ test('ships a documented config schema for all built-in rules', () => {
     '$import',
     'extends',
     'plugins',
+    'jsPlugins',
     'ignoreFiles',
     'rules',
     'overrides',

@@ -248,6 +248,9 @@ fn rebase_top_level_paths(table: &mut Map<String, Value>, dir: &Path, root_dir: 
             rebase_field(value, dir, root_dir, key == "ignoreFiles");
         }
     }
+    if let Some(value) = table.get_mut("jsPlugins") {
+        rebase_plugin_field(value, dir, root_dir);
+    }
 }
 
 /// Override `files` globs are deliberately not rebased: Stylelint matches every
@@ -263,6 +266,42 @@ fn rebase_override_paths(table: &mut Map<String, Value>, dir: &Path, root_dir: &
     }
     if let Some(value) = table.get_mut("ignoreFiles") {
         rebase_field(value, dir, root_dir, true);
+    }
+    if let Some(value) = table.get_mut("jsPlugins") {
+        rebase_plugin_field(value, dir, root_dir);
+    }
+}
+
+/// Rebase only path-like `jsPlugins` entries; bare package specifiers stay package names.
+fn rebase_plugin_field(value: &mut Value, dir: &Path, root_dir: &Path) {
+    let rebase_entry = |entry: &mut Value| {
+        let Value::String(spec) = entry else { return };
+        let path = Path::new(spec.as_str());
+        let path_like = spec.starts_with("./")
+            || spec.starts_with("../")
+            || spec.starts_with(".\\")
+            || spec.starts_with("..\\")
+            || spec.starts_with('/')
+            || path.is_absolute();
+        if path_like {
+            let rebased = rebase_glob(spec, dir, root_dir);
+            *spec = if rebased.starts_with("./")
+                || rebased.starts_with("../")
+                || rebased.starts_with(".\\")
+                || rebased.starts_with("..\\")
+                || rebased.starts_with('/')
+                || Path::new(&rebased).is_absolute()
+            {
+                rebased
+            } else {
+                format!("./{rebased}")
+            };
+        }
+    };
+    match value {
+        Value::String(_) => rebase_entry(value),
+        Value::Array(items) => items.iter_mut().for_each(rebase_entry),
+        _ => {}
     }
 }
 

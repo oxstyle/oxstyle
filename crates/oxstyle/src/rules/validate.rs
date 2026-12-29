@@ -305,7 +305,7 @@ fn is_known_secondary_key(key: &str) -> bool {
 ///
 /// `false` is never a way to switch a rule off: that is what `null` is for. This holds
 /// for every rule, so the check does not depend on a rule's [`Spec`].
-fn false_primary_message(name: &str) -> String {
+pub(crate) fn false_primary_message(name: &str) -> String {
     format!(
         "Invalid option value \"false\" for rule \"{name}\". \
          Are you trying to disable this rule? If so use \"null\" instead"

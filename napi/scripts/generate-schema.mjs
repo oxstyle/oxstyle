@@ -582,6 +582,7 @@ function configPropertySchemas() {
     $import: oneOrMany({ type: "string" }),
     extends: extendsConfigRef,
     plugins: oneOrMany({ type: "string" }),
+    jsPlugins: oneOrMany({ type: "string" }),
     ignoreFiles: oneOrMany({ type: "string" }),
     rules: { $ref: "#/definitions/Rules" },
     defaultSeverity: { type: "string", enum: ["warning", "error"] },

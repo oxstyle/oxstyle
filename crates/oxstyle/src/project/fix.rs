@@ -120,7 +120,7 @@ impl Utf16Index {
         Self { non_ascii }
     }
 
-    fn offset(&self, byte_offset: usize) -> u32 {
+    pub(crate) fn offset(&self, byte_offset: usize) -> u32 {
         if self.non_ascii.is_empty() {
             return u32::try_from(byte_offset).unwrap_or(u32::MAX);
         }
@@ -135,6 +135,29 @@ impl Utf16Index {
             .unwrap_or(i64::MAX)
             .saturating_add(delta);
         u32::try_from(units).unwrap_or(u32::MAX)
+    }
+
+    /// Converts a UTF-16 code-unit offset to a UTF-8 byte offset. Returns `None`
+    /// when the unit offset is out of range or splits a surrogate pair.
+    pub(crate) fn byte_offset(&self, source: &str, unit_offset: u32) -> Option<usize> {
+        if self.non_ascii.is_empty() {
+            let offset = unit_offset as usize;
+            return (offset <= source.len()).then_some(offset);
+        }
+        let mut bytes = 0usize;
+        let mut units = 0u32;
+        for ch in source.chars() {
+            if units == unit_offset {
+                return Some(bytes);
+            }
+            let next_units = units + ch.len_utf16() as u32;
+            if unit_offset < next_units {
+                return None;
+            }
+            units = next_units;
+            bytes += ch.len_utf8();
+        }
+        (units == unit_offset).then_some(bytes)
     }
 }
 

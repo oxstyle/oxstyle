@@ -32,6 +32,7 @@ const guideSidebar = [
     text: 'Features',
     items: [
       { text: 'Built-in plugins', link: '/guide/plugins' },
+      { text: 'JavaScript plugins', link: '/guide/javascript-plugins' },
       { text: 'Automatic fixes', link: '/guide/automatic-fixes' },
       { text: 'Ignore files', link: '/guide/ignore-files' },
       { text: 'Inline ignore comments', link: '/guide/ignore-comments' },

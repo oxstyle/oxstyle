@@ -167,7 +167,7 @@ fn run_bucketed<'a, R: ExecutableRule>(
 /// Nodes that exist only in preludes or nested declaration values and are never
 /// visited by Stylelint's `walkDecls`/`walkRules` (`@supports (...)`, `@scope (...)`).
 #[inline]
-fn hidden_from_rules(node: &AstNode<'_>) -> bool {
+pub(super) fn hidden_from_rules(node: &AstNode<'_>) -> bool {
     if node.flags().in_at_rule_prelude() || node.flags().in_supports_decl() {
         return true;
     }

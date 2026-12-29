@@ -1,5 +1,11 @@
 // Compile-time tests for src-js/index.d.ts; run with `pnpm --dir napi test:types`.
 import oxstyle, { defineConfig, formatters, lint, resolveConfig } from "../src-js/index.js";
+import { definePlugin, defineRule } from "../src-js/plugin.js";
+import type {
+  Plugin as JsPlugin,
+  Rule as JsRule,
+  RuleContext as JsRuleContext,
+} from "../src-js/plugin.js";
 import type {
   CacheStrategy,
   ConfigOverride,
@@ -167,6 +173,7 @@ const fullConfig: StylelintConfig = {
   $import: ["./base.json"],
   extends: ["stylelint-config-standard", { rules: { "block-no-empty": null } }],
   plugins: ["stylelint-scss", "@stylistic/stylelint-plugin"],
+  jsPlugins: ["./tools/acme-style.mjs"],
   ignoreFiles: ["dist/**"],
   defaultSeverity: "warning",
   reportNeedlessDisables: [true, { except: ["color-named"] }],
@@ -218,6 +225,29 @@ const resolvedOptions: LinterOptions = {
 const promisedOptions: LinterOptions = { code: "a {}", formatter: promisedFormatter };
 void resolvedOptions;
 void promisedOptions;
+
+const jsRule: JsRule = defineRule({
+  meta: {
+    description: "Disallow hex colors.",
+    fixable: "safe",
+    messages: { unexpected: "Unexpected hex color {{color}}." },
+  },
+  interests: { nodes: ["Declaration"], views: ["value"] },
+  validateOptions(value) {
+    return value === true ? [] : [{ message: "Expected true." }];
+  },
+  visit: {
+    Declaration(decl: any, context: JsRuleContext) {
+      void decl;
+      void context;
+    },
+  },
+});
+const jsPlugin: JsPlugin = definePlugin({
+  meta: { name: "acme-style", version: "1.0.0" },
+  rules: { "acme-style/color-no-hex": jsRule },
+});
+void jsPlugin;
 void fixMode;
 
 const api: PublicApi = {

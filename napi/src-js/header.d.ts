@@ -63,8 +63,9 @@ export type SyntaxName =
  * the lint flags below use the same shapes.
  *
  * oxstyle is a drop-in Stylelint replacement, so the configuration shape matches Stylelint
- * 18.2.0. JavaScript and TypeScript configuration modules are evaluated through Node; JS
- * plugins, custom syntax modules and processors are not executed (D2).
+ * 18.2.0. JavaScript and TypeScript configuration modules are evaluated through Node.
+ * Native oxstyle plugins are loaded through the separate `jsPlugins` key; existing
+ * Stylelint JS plugins, custom syntax modules and processors are not executed (D2).
  *
  * @example
  * ```json
@@ -139,6 +140,29 @@ export interface StylelintConfig {
    * @see [plugins](https://stylelint.io/user-guide/configure/#plugins)
    */
   plugins?: ConfigPlugins;
+
+  /**
+   * Native oxstyle JavaScript plugins to load.
+   *
+   * Each entry is a relative or absolute module path resolved against the configuration
+   * directory (or `configBasedir`), or a package specifier resolved from `node_modules`.
+   * Modules default-export `definePlugin` from `oxstyle/plugin`.
+   *
+   * This is an oxstyle extension separate from Stylelint's `plugins` key. Node.js is
+   * started only when `jsPlugins` is present; Stylelint JS plugins are not executed.
+   * `extends` merges lists and matching overrides replace the base list.
+   *
+   * @example
+   * ```json
+   * {
+   *   "jsPlugins": ["./tools/acme-style.mjs"],
+   *   "rules": {
+   *     "acme-style/color-no-hex": [true, { "severity": "warning" }]
+   *   }
+   * }
+   * ```
+   */
+  jsPlugins?: ConfigJsPlugins;
 
   /**
    * A glob or list of globs of files to ignore.
@@ -358,6 +382,9 @@ export declare function defineConfig<T extends StylelintConfig>(config: T & Styl
 
 /** One or more plugin entries accepted by the `plugins` configuration property. */
 export type ConfigPlugins = OneOrMany<string>;
+
+/** One or more native oxstyle plugin modules accepted by `jsPlugins`. */
+export type ConfigJsPlugins = OneOrMany<string>;
 
 /** A glob or list of globs accepted by `ignoreFiles`. */
 export type ConfigIgnoreFiles = OneOrMany<string>;

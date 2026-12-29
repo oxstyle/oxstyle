@@ -114,7 +114,7 @@ The npm package ships `configuration_schema.json` with rule option types and met
 
 ### Plugins and custom syntax
 
-The `plugins` field accepts the built-in `stylelint-order`, `stylelint-scss`, `stylelint-less` and `@stylistic/stylelint-plugin` entries (including path and `index.js` forms). Other plugin entries produce a warning and are ignored because JavaScript plugins are not executed.
+The `plugins` field accepts the built-in `stylelint-order`, `stylelint-scss`, `stylelint-less` and `@stylistic/stylelint-plugin` entries (including path and `index.js` forms). Other plugin entries produce a warning and are ignored because existing Stylelint JavaScript plugins are not executed. Native oxstyle plugins use the separate `jsPlugins` field described in [JavaScript plugins](/guide/javascript-plugins).
 
 For custom syntaxes, set `customSyntax` in the config file, pass `--custom-syntax` on the CLI, use the `customSyntax` Node API option or set the editor `customSyntax` setting with a built-in syntax name (`css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less`, `postcss-less`). The CLI and Node API option take precedence over the config value. JavaScript custom syntax modules are not supported. See [Config file reference](/guide/config-reference#customsyntax).
 
