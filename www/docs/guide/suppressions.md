@@ -45,19 +45,21 @@ On a normal lint run, an existing suppressions file applies its counts:
 - New or increased violations are reported normally rather than silently swallowed.
 - Warning-severity problems stay outside suppression tracking.
 
-The suppressions feature is experimental, so runs that activate it print the experimental notice to stderr.
+The suppressions feature is experimental. Runs that activate it print the experimental notice to stderr for the human-readable `string`, `verbose`, `compact` and `unix` formatters. The notice is not printed with `--silent` or with machine-readable formatters (`json`, `sarif`, `gitlab`, `checkstyle`, `junit`, `tap`, `github` and `agent`), so stderr remains parseable.
 
 ## Stale-entry diagnostic
 
-When a suppressions file is active on a normal lint run and contains stale entries, Oxstyle reports a diagnostic in addition to the normal lint findings. A stale entry is a recorded file/rule whose current error count is zero, a file entry with no rules left, or an entry for a file that no longer exists on disk. Entries for existing files that were not linted in the current run are left alone.
+When a suppressions file is active on a normal lint run and contains stale entries, Oxstyle reports a diagnostic in addition to the normal lint findings. A stale entry is a recorded file/rule whose current error count is zero, an empty rule map/file entry, or an entry for a file that no longer exists on disk. Non-empty entries for existing files that were not linted in the current run are left alone.
 
-The diagnostic uses rule name `suppressions`, severity `warning`, position `1:1`, and this wording:
+The diagnostic uses rule name `suppressions` and severity `warning`. Its message includes the stale file count, each stale file name with its stale rule names (or `empty rule map`), and a runnable `oxstyle --prune-suppressions ...` command using the original target paths and `--suppress-location` when a non-default location was used:
 
 ```text
-Stale suppressions in <N> file(s) (<rule names>). Run `oxstyle --prune-suppressions` to remove them. (suppressions)
+Stale suppressions in 2 files: src/a.css (color-no-invalid-hex), src/gone.css (block-no-empty). Run `oxstyle --prune-suppressions "src/**/*.css"` to remove them. (suppressions)
 ```
 
-The diagnostic does not replace or hide normal lint findings and does not modify the suppressions file. Because its severity is `warning`, it does not make the run exit with code `2` by itself; `--deny-warnings` and `--max-warnings` treat it like any other warning.
+When a stale file was linted in the run, the warning is attached to that file's result. Entries for deleted or non-linted files are named in the message and placed on a result for the suppressions file itself instead of an unrelated stylesheet, so no false source range is reported for another file.
+
+The diagnostic does not replace or hide normal lint findings and does not modify the suppressions file. `--quiet` and config `quiet: true` suppress maintenance diagnostics. `--silent` suppresses the report and the experimental notice. Because its severity is `warning`, the stale diagnostic alone does not make the run exit with code `2`, and `--deny-warnings` and `--max-warnings` do not count it; normal warning-severity findings still follow the usual rules.
 
 ## Prune suppressions
 
@@ -74,9 +76,10 @@ Pruning:
 - Removes empty rule maps and empty file entries.
 - Leaves active counts unchanged, including counts higher than the current number of violations; it never records new or increased problems.
 - Writes `{}` when no entries remain. Rerunning it is safe and leaves the file unchanged.
-- Reports a usage error (`64`) when the suppressions file does not exist instead of creating an empty file, and reports a parse error when the file is malformed.
+- Reports a usage error (`64`) with the resolved suppressions path when the file does not exist instead of creating an empty file. The message explains how to choose an existing location, record suppressions with `--suppress`/`--suppress=<rule>`, or create an empty `{}` file.
+- Reports the resolved path plus the JSON line/column or schema path when the file is malformed, and states that the file was left unchanged.
 
-`--prune-suppressions` cannot be combined with `--suppress`/`--suppress=<rule>` or used with stdin input. The experimental notice is printed because the suppressions feature is active.
+`--prune-suppressions` requires one or more file paths or globs; it cannot be combined with `--suppress`/`--suppress=<rule>` or used with stdin input. For human-readable formatters the experimental notice is printed because the suppressions feature is active unless `--silent` is set.
 
 `--fix` never edits the suppressions file as a hidden side effect. Pruning stays explicit, so CI runs that fix code do not unexpectedly rewrite suppressions; a stale entry is reported as a diagnostic instead. To update the file after fixes, run `--prune-suppressions` explicitly.
 

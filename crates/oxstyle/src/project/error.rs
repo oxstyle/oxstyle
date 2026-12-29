@@ -57,8 +57,8 @@ pub enum UsageError {
     InvalidFixMode(String),
     /// A malformed path or glob; the message comes from the walker/glob parser.
     InvalidGlob(String),
-    SuppressionFileNotFound,
-    SuppressionFileNotFoundForPrune,
+    SuppressionFileNotFound(PathBuf),
+    SuppressionFileNotFoundForPrune(PathBuf),
 }
 
 impl fmt::Display for UsageError {
@@ -75,11 +75,15 @@ impl fmt::Display for UsageError {
             }
             Self::InvalidFixMode(mode) => write!(f, "Invalid fix mode: {mode}"),
             Self::InvalidGlob(message) => f.write_str(message),
-            Self::SuppressionFileNotFound => f.write_str(
-                "The suppressions file does not exist. Please run the command with \"--suppress\" or \"--suppress=<rule>\" to create it.",
+            Self::SuppressionFileNotFound(path) => write!(
+                f,
+                "The suppressions file does not exist at {}. Choose an existing file or directory with \"--suppress-location\", record current problems with \"--suppress\" or \"--suppress=<rule>\", or create an empty file containing \"{{}}\".",
+                path.display()
             ),
-            Self::SuppressionFileNotFoundForPrune => f.write_str(
-                "Cannot prune suppressions: the suppressions file does not exist. Run the command with \"--suppress\" or \"--suppress=<rule>\" to create it first.",
+            Self::SuppressionFileNotFoundForPrune(path) => write!(
+                f,
+                "Cannot prune suppressions: the suppressions file does not exist at {}. Choose an existing file or directory with \"--suppress-location\", record current problems first with \"--suppress\" or \"--suppress=<rule>\", or create an empty file containing \"{{}}\".",
+                path.display()
             ),
         }
     }
@@ -404,12 +408,12 @@ mod tests {
             ),
             (UsageError::InvalidGlob("bad glob".into()), "bad glob"),
             (
-                UsageError::SuppressionFileNotFound,
-                "The suppressions file does not exist. Please run the command with \"--suppress\" or \"--suppress=<rule>\" to create it.",
+                UsageError::SuppressionFileNotFound(PathBuf::from("missing.json")),
+                "The suppressions file does not exist at missing.json. Choose an existing file or directory with \"--suppress-location\", record current problems with \"--suppress\" or \"--suppress=<rule>\", or create an empty file containing \"{}\".",
             ),
             (
-                UsageError::SuppressionFileNotFoundForPrune,
-                "Cannot prune suppressions: the suppressions file does not exist. Run the command with \"--suppress\" or \"--suppress=<rule>\" to create it first.",
+                UsageError::SuppressionFileNotFoundForPrune(PathBuf::from("missing.json")),
+                "Cannot prune suppressions: the suppressions file does not exist at missing.json. Choose an existing file or directory with \"--suppress-location\", record current problems first with \"--suppress\" or \"--suppress=<rule>\", or create an empty file containing \"{}\".",
             ),
         ];
         for (error, expected) in cases {

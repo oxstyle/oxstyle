@@ -288,8 +288,19 @@ test('pruneSuppressions removes stale entries and reports stale diagnostics', as
   assert.match(diagnostic.text, /Stale suppressions in 1 file/)
   assert.match(diagnostic.text, /color-no-invalid-hex/)
   assert.match(diagnostic.text, /--prune-suppressions/)
+  assert.match(diagnostic.text, /a\.css \(color-no-invalid-hex\)/)
   assert.match(stale.report, /--prune-suppressions/)
+  assert.equal(JSON.parse(stale.report)[0].warnings[0].rule, 'suppressions')
   assert.equal(readFileSync(location, 'utf8'), original)
+
+  const quiet = await lint({
+    cwd,
+    files: ['a.css'],
+    config,
+    suppressLocation: location,
+    quiet: true,
+  })
+  assert.deepEqual(quiet.results.flatMap((result) => result.warnings), [])
 
   const pruned = await lint({
     cwd,
@@ -326,6 +337,31 @@ test('pruneSuppressions removes stale entries and reports stale diagnostics', as
     /Failed to parse suppressions file at/,
   )
   assert.equal(readFileSync(location, 'utf8'), 'not json')
+})
+
+test('deleted stale suppressions are diagnosed on the suppressions file, not an unrelated CSS result', async (t) => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oxstyle-stale-deleted-')))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  writeFileSync(join(cwd, 'clean.css'), 'a { color: red; }')
+  const location = join(cwd, 'suppressions.json')
+  writeFileSync(location, JSON.stringify({ 'gone.css': { 'block-no-empty': { count: 1 } } }))
+
+  const result = await lint({
+    cwd,
+    files: ['clean.css'],
+    config: { rules: { 'block-no-empty': true } },
+    suppressLocation: location,
+  })
+  assert.equal(result.errored, false)
+  const bySource = new Map(result.results.map((entry) => [entry.source, entry]))
+  assert.deepEqual(bySource.get(join(cwd, 'clean.css')).warnings, [])
+  const maintenance = bySource.get(location)
+  assert.ok(maintenance, result.report)
+  assert.equal(maintenance.warnings.length, 1)
+  assert.equal(maintenance.warnings[0].rule, 'suppressions')
+  assert.match(maintenance.warnings[0].text, /gone\.css \(block-no-empty\)/)
+  assert.match(maintenance.warnings[0].text, /--prune-suppressions/)
+  assert.match(maintenance.warnings[0].text, /clean\.css/)
 })
 
 test('CLI and Node pruneSuppressions produce the same suppressions file', async (t) => {
