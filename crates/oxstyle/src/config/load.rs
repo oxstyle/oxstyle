@@ -307,7 +307,7 @@ fn parse_json(text: &str) -> Result<Value, String> {
 
 /// Removes `//` and `/* */` comments and trailing commas outside JSON strings while
 /// preserving line breaks and byte positions for serde error messages.
-fn strip_jsonc(text: &str) -> Result<String, String> {
+pub(super) fn strip_jsonc(text: &str) -> Result<String, String> {
     let bytes = text.as_bytes();
     let mut out = bytes.to_vec();
     let mut index = 0;
@@ -578,6 +578,51 @@ fn resolve_imports(
     Ok(Some(Value::Object(merged)))
 }
 
+/// Raw input for migration: the parsed config object plus the original JSON/JSONC text,
+/// so comment-preserving edits stay byte-aligned with the source.
+pub(super) struct MigrationSource {
+    pub(super) value: Value,
+    pub(super) text: Option<String>,
+    pub(super) jsonc: bool,
+}
+
+/// Reads one config file without resolving `$import` or `extends`.
+pub(super) fn load_for_migration(path: &Path, cwd: &Path) -> Result<MigrationSource, ConfigError> {
+    match format_of(path) {
+        Format::Json => {
+            let bytes = fs::read(path).map_err(|source| io_error(path, source))?;
+            let text = decode_text(path, bytes)?;
+            if text.trim().is_empty() {
+                return Err(ConfigError::NotAnObject {
+                    path: path.to_path_buf(),
+                });
+            }
+            let value = parse_json(&text).map_err(|message| parse_error(path, message))?;
+            let jsonc = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("jsonc"));
+            Ok(MigrationSource {
+                value,
+                text: Some(text),
+                jsonc,
+            })
+        }
+        Format::Module => {
+            fs::metadata(path).map_err(|source| io_error(path, source))?;
+            let value = load_module(path, cwd)?;
+            Ok(MigrationSource {
+                value,
+                text: None,
+                jsonc: false,
+            })
+        }
+        Format::Unsupported => Err(ConfigError::Unsupported {
+            path: path.to_path_buf(),
+        }),
+    }
+}
+
 /// Reads and parses one config file, applying `$import`. `Ok(None)` means an empty file
 /// or `null`.
 pub(super) fn load_value(
@@ -585,7 +630,7 @@ pub(super) fn load_value(
     cwd: &Path,
     stack: &mut Vec<PathBuf>,
 ) -> Result<Option<Value>, ConfigError> {
-    let value = match format_of(path) {
+    let source = match format_of(path) {
         Format::Json => {
             let bytes = fs::read(path).map_err(|source| io_error(path, source))?;
             let text = decode_text(path, bytes)?;
@@ -608,7 +653,7 @@ pub(super) fn load_value(
             });
         }
     };
-    resolve_imports(path, value, cwd, stack)
+    resolve_imports(path, source, cwd, stack)
 }
 
 /// True when the search should stop at `path`: it holds a non-empty config. Empty and

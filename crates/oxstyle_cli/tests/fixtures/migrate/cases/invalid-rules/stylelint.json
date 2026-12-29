@@ -1,0 +1,8 @@
+{
+  "rules": {
+    "block-no-empty": true,
+    "color-hex-length": "long",
+    "number-max-precision": "many",
+    "puppeteer/no-such-rule": true
+  }
+}

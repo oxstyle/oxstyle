@@ -1,0 +1,11 @@
+{
+  // Keep the standard preset and our comment.
+  "extends": ["stylelint-config-standard"],
+  "plugins": ["stylelint-scss"], // Built-in plugin stripped during migration.
+  /* Rules for the project. */
+  "rules": {
+    // Keep this rule: it is supported.
+    "block-no-empty": true,
+    "prettier/prettier": true, // Unsupported plugin rule removed.
+  },
+}

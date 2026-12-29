@@ -30,11 +30,13 @@ package `oxstyle` installs the same binary.
 oxstyle "src/**/*.css"
 oxstyle src/styles --fix --formatter json
 oxstyle --stdin --stdin-filename styles.scss
+oxstyle --migrate stylelint.config.mjs --migrate-output .oxstylerc.json
 oxstyle --lsp
 ```
 
-Exit codes are `0` for success, `1` for runtime failures, `2` for lint problems or an exceeded
-warning limit, `64` for invalid command-line usage and `78` for configuration errors. See the
+Exit codes are `0` for success, `1` for runtime failures, `2` for lint problems, an exceeded
+warning limit or a migration with unsupported entries/warnings, `64` for invalid command-line
+usage and `78` for configuration errors. See the
 [CLI reference](https://oxstyle.vercel.app/guide/cli) for flags, formatters and behavior.
 
 ## Tests

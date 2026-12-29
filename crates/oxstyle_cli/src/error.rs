@@ -2,7 +2,7 @@
 
 use std::{fmt, io, path::Path};
 
-use oxstyle::{ErrorKind, ProjectError, ResolveError};
+use oxstyle::{ConfigError, ErrorKind, ProjectError, ResolveError};
 
 use super::{EXIT_CONFIG, EXIT_FAILURE, EXIT_USAGE};
 
@@ -63,6 +63,12 @@ impl From<ProjectError> for CliError {
 
 impl From<ResolveError> for CliError {
     fn from(error: ResolveError) -> Self {
+        Self::config(error)
+    }
+}
+
+impl From<ConfigError> for CliError {
+    fn from(error: ConfigError) -> Self {
         Self::config(error)
     }
 }

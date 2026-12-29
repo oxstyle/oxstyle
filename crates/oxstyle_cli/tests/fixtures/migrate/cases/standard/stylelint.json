@@ -1,0 +1,9 @@
+{
+  "extends": ["stylelint-config-standard"],
+  "defaultSeverity": "warning",
+  "ignoreFiles": ["dist/**"],
+  "rules": {
+    "block-no-empty": true,
+    "color-hex-length": ["short", { "severity": "error" }]
+  }
+}

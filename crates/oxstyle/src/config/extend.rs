@@ -239,7 +239,7 @@ fn resolve_lookup(
 
 /// Applies path rebasing to fields that resolve relative to the config directory
 /// before the node's own `extends`/`overrides` are removed.
-fn rebase_top_level_paths(table: &mut Map<String, Value>, dir: &Path, root_dir: &Path) {
+pub(super) fn rebase_top_level_paths(table: &mut Map<String, Value>, dir: &Path, root_dir: &Path) {
     if dir == root_dir {
         return;
     }
@@ -254,7 +254,7 @@ fn rebase_top_level_paths(table: &mut Map<String, Value>, dir: &Path, root_dir: 
 /// `overrides[].files` glob, including those from extended configs, against the root
 /// config directory. `referenceFiles`, on the other hand, are absolutized against the
 /// directory of the config that declared them.
-fn rebase_override_paths(table: &mut Map<String, Value>, dir: &Path, root_dir: &Path) {
+pub(super) fn rebase_override_paths(table: &mut Map<String, Value>, dir: &Path, root_dir: &Path) {
     if dir == root_dir {
         return;
     }
@@ -318,7 +318,7 @@ fn rebase_glob(pattern: &str, dir: &Path, root_dir: &Path) -> String {
     }
 }
 
-fn relative_path(base: &Path, target: &Path) -> String {
+pub(super) fn relative_path(base: &Path, target: &Path) -> String {
     let base = normalize_lexical(base);
     let target = normalize_lexical(target);
     let base_components: Vec<_> = base.components().collect();

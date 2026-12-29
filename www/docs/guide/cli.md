@@ -35,6 +35,9 @@ oxstyle --lsp
 | `--no-validate` | Print config validation issues and continue instead of failing. Config loading and parse errors still fail. |
 | `--print-config` | Print the effective configuration for one non-glob file path to stdout without reporting validation issues. |
 | `--init` | Create a starter `.oxstylerc.json` in the working directory and exit. |
+| `--migrate <PATH>` | Convert a Stylelint JSON, JSONC, JS or TS config to an Oxstyle config. Prints to stdout by default. Conflicts with lint paths and `--init`, `--rules`, `--print-config` and `--lsp`. |
+| `--migrate-output <PATH>` | Write the migrated config to this file instead of stdout. Refuses to overwrite an existing file unless `--force` is passed. |
+| `--force` | Allow `--migrate-output` to overwrite an existing file. |
 | `--rules` | List all built-in rules with category, fixability, recommended status and documentation URL, then exit. |
 
 When stdin is piped and no paths are passed, Oxstyle reads stdin automatically; passing paths lints those paths instead. With no piped input and no paths, Oxstyle prints help and exits `0`, and `--stdin` fails with `No piped input for --stdin`. Use `--stdin-filename` to set the virtual path used for syntax detection, configuration lookup and overrides.
@@ -114,11 +117,11 @@ Rule filters (`-A`, `-W`, `-D`) are applied after the configuration and in comma
 
 | Code | Meaning |
 | ---: | --- |
-| `0` | Success: no error-severity lint problems (warning-only runs exit `0` unless `--max-warnings` or `--deny-warnings` is set), help/version printed, or empty input allowed. |
-| `1` | Runtime failure: I/O error, nothing matched without `--allow-empty-input`, `--stdin` with no piped input, invalid formatter or cache strategy, or `--print-config` misuse. |
-| `2` | Error-severity lint problems were reported, `--deny-warnings` saw a warning, or `--max-warnings` was exceeded. |
-| `64` | Invalid command-line usage, such as an unknown flag, bad argument value, invalid `--globby-options` JSON, unsupported built-in custom syntax name, suppression flag conflicts or missing suppressions file. |
-| `78` | Configuration error: discovery, loading or validation failed. |
+| `0` | Success: no error-severity lint problems (warning-only runs exit `0` unless `--max-warnings` or `--deny-warnings` is set), help/version printed, empty input allowed, or `--migrate` completed with at most automatic `adapted` diagnostics. |
+| `1` | Runtime failure: I/O error, nothing matched without `--allow-empty-input`, `--stdin` with no piped input, invalid formatter or cache strategy, `--print-config` misuse, or `--migrate-output` targeting an existing file without `--force`. |
+| `2` | Error-severity lint problems were reported, `--deny-warnings` saw a warning, `--max-warnings` was exceeded, or `--migrate` produced a config while removing unsupported entries or keeping entries that need review. |
+| `64` | Invalid command-line usage, such as an unknown flag, bad argument value, invalid `--globby-options` JSON, unsupported built-in custom syntax name, suppression flag conflicts, missing suppressions file, or invalid `--migrate`/`--migrate-output`/`--force` combinations. |
+| `78` | Configuration error: discovery, loading or validation failed, including a Stylelint config or external `extends` target that `--migrate` cannot read or parse. |
 
 ## `--max-warnings`
 
@@ -153,6 +156,31 @@ It requires exactly one path and rejects glob characters. Output goes to stdout.
 ```
 
 It prints `Configuration file created` and exits `0`. If any discovered config name already exists in the working directory (`.oxstylerc.json`, `.oxstylerc.jsonc`, `oxstyle.config.ts` or `oxstyle.config.mts`, including a directory or symlink), it leaves it untouched and exits `1`. Configs in parent directories do not block creating a config in the current directory.
+
+## `--migrate`
+
+`--migrate <PATH>` converts a Stylelint configuration file into an Oxstyle configuration and exits. It accepts JSON, JSONC, JavaScript (`.js`, `.cjs`, `.mjs`) and TypeScript (`.ts`, `.cts`, `.mts`) configs. JSON and JSONC migration and built-in presets need no Node.js; JS, TS and external JavaScript config packages are evaluated through Node.
+
+```sh
+# Dry run: print the migrated config to stdout; diagnostics go to stderr.
+npx oxstyle --migrate .stylelintrc.json
+
+# Write a new config without risking an existing file.
+npx oxstyle --migrate stylelint.config.mjs --migrate-output .oxstylerc.json
+
+# Overwrite an existing destination explicitly.
+npx oxstyle --migrate .stylelintrc.jsonc --migrate-output .oxstylerc.jsonc --force
+```
+
+The default destination is stdout and no file is modified. `--migrate-output` creates parent directories and refuses to replace an existing path (including a dangling symlink) unless `--force` is passed. The output format follows the destination extension, or the source extension when writing to stdout: `.jsonc` keeps JSONC (comments outside changed entries are preserved), `.js`/`.mjs`/`.ts`/`.mts` emit `export default ...;`, `.cjs`/`.cts` emit `module.exports = ...;`, and `.json` emits strict JSON.
+
+Diagnostics on stderr use the format `oxstyle: migrate: <path>: <kind>: <message>`:
+
+- `adapted`: a safe automatic change, such as stripping a built-in plugin entry or updating a Stylelint `$schema`.
+- `warning`: an item kept in the output that oxstyle still reports or that needs review.
+- `unsupported`: an item removed because oxstyle cannot apply it, with remediation. Built-in plugin packages (`stylelint-scss`, `stylelint-less`, `stylelint-order`, `@stylistic/stylelint-plugin`) are stripped as `adapted`; other plugins, unsupported rules or options, `processors`, unsupported `customSyntax` values and unsupported Stylelint-only config keys are removed as `unsupported`. External `extends` packages are migrated when possible; a package that needs changes is inlined after migration (or removed when nothing supported remains).
+
+`--migrate` exits `0` when only `adapted` diagnostics were produced, `2` when unsupported entries were removed or warnings remain, `1` on runtime failures such as refusing to overwrite, `64` on usage errors, and `78` when the source config or an external `extends` target cannot be loaded. See [From Stylelint](/guide/migration-from-stylelint#automated-migration-with-migrate) for the policy and examples.
 
 ## `--rules`
 
