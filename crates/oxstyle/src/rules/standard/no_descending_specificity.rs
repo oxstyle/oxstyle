@@ -208,13 +208,53 @@ fn simple_priority(node: &SimpleSelector<'_>) -> Option<u8> {
 }
 
 /// Recorded entry for a previously seen selector in the same comparison context.
-struct Entry {
-    label: String,
+struct Entry<'a> {
+    raw: &'a str,
+    resolved: Option<String>,
     specificity: Specificity,
     line: usize,
 }
 
-type Seen = FxHashMap<String, Vec<Entry>>;
+impl Entry<'_> {
+    fn label(&self) -> String {
+        match &self.resolved {
+            Some(resolved) => format!("\"{}\" (\"{resolved}\")", self.raw),
+            None => format!("\"{}\"", self.raw),
+        }
+    }
+}
+
+enum Entries<'a> {
+    One(Entry<'a>),
+    Many(Vec<Entry<'a>>),
+}
+
+impl<'a> Entries<'a> {
+    fn find_more_specific(&self, specificity: Specificity) -> Option<&Entry<'a>> {
+        match self {
+            Self::One(entry) => (entry.specificity > specificity).then_some(entry),
+            Self::Many(entries) => entries.iter().find(|entry| entry.specificity > specificity),
+        }
+    }
+
+    fn push(&mut self, entry: Entry<'a>) {
+        match self {
+            Self::Many(entries) => entries.push(entry),
+            Self::One(_) => {
+                let Self::One(first) = std::mem::replace(self, Self::Many(Vec::with_capacity(2)))
+                else {
+                    return;
+                };
+                let mut entries = Vec::with_capacity(2);
+                entries.push(first);
+                entries.push(entry);
+                *self = Self::Many(entries);
+            }
+        }
+    }
+}
+
+type Seen<'a> = FxHashMap<String, Entries<'a>>;
 
 impl CssRule for NoDescendingSpecificity {
     fn from_configuration(primary: Option<&Value>, secondary: Option<&Value>) -> Option<Self> {
@@ -244,7 +284,7 @@ impl NoDescendingSpecificity {
         &self,
         rule: &QualifiedRule<'_>,
         resolved_selectors: Option<&[String]>,
-        seen: &mut Seen,
+        seen: &mut Seen<'a>,
         ctx: &mut LintContext<'a>,
     ) {
         if (self.ignore_selectors_within_list && rule.selector.selectors.len() > 1)
@@ -267,27 +307,33 @@ impl NoDescendingSpecificity {
                     return;
                 };
                 let spec = specificity(selector);
-                let entries = seen.entry(key).or_default();
-                let label = if raw == resolved {
-                    format!("\"{raw}\"")
-                } else {
-                    format!("\"{raw}\" (\"{resolved}\")")
-                };
-                if let Some(prev) = entries.iter().find(|prev| prev.specificity > spec) {
-                    ctx.report(
-                        Self::NAME,
-                        sel.span,
-                        format!(
-                            "Expected selector {label} to come before selector {}, at line {}",
-                            prev.label, prev.line
-                        ),
-                    );
-                }
-                entries.push(Entry {
-                    label,
+                let entry = Entry {
+                    raw,
+                    resolved: (raw != resolved).then(|| resolved.to_owned()),
                     specificity: spec,
                     line,
-                });
+                };
+                match seen.entry(key) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(Entries::One(entry));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => {
+                        let entries = slot.get_mut();
+                        if let Some(prev) = entries.find_more_specific(spec) {
+                            let label = entry.label();
+                            let prev_label = prev.label();
+                            let prev_line = prev.line;
+                            ctx.report(
+                                Self::NAME,
+                                sel.span,
+                                format!(
+                                    "Expected selector {label} to come before selector {prev_label}, at line {prev_line}"
+                                ),
+                            );
+                        }
+                        entries.push(entry);
+                    }
+                }
             };
             if raw == resolved {
                 compare(sel, source);
@@ -310,7 +356,7 @@ impl NoDescendingSpecificity {
     fn check_statements<'a>(
         &self,
         statements: &[Statement<'_>],
-        seen: &mut Seen,
+        seen: &mut Seen<'a>,
         parent_selectors: Option<&[String]>,
         ctx: &mut LintContext<'a>,
     ) {
