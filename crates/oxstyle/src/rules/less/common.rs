@@ -28,36 +28,21 @@ pub fn is_each_function(rule: &AtRuleView<'_>) -> bool {
     rule.is_function && rule.name == "each"
 }
 
-/// Value words (including words inside functions except `url(...)`), in walk order.
-pub fn words_in_value(source: &str, span: oxc_css_parser::Span) -> Vec<&str> {
+/// Calls `visit` for every `#` value word (including words inside functions except `url(...)`),
+/// in walk order, without allocating.
+pub fn for_each_hex_word_in_value<'a>(
+    source: &'a str,
+    span: oxc_css_parser::Span,
+    mut visit: impl FnMut(&'a str),
+) {
     let value = source
         .get(span.start as usize..span.end as usize)
         .unwrap_or("");
-    fn walk<'b>(nodes: Vec<crate::utils::scan::ValNode<'b>>, out: &mut Vec<&'b str>) {
-        for node in nodes {
-            match node {
-                crate::utils::scan::ValNode::Word { value, .. } => out.push(value),
-                crate::utils::scan::ValNode::Function { name, args } => {
-                    if name.eq_ignore_ascii_case("url") {
-                        continue;
-                    }
-                    walk(args, out);
-                }
-                crate::utils::scan::ValNode::Div { .. } => {}
-            }
+    crate::utils::scan::for_each_value_word(value, |word| {
+        if word.starts_with('#') {
+            visit(word);
         }
-    }
-    let mut out = Vec::new();
-    walk(crate::utils::parse_value_nodes(value, 0), &mut out);
-    out
-}
-
-pub fn hex_words_in_value(source: &str, span: oxc_css_parser::Span) -> Vec<(usize, &str)> {
-    words_in_value(source, span)
-        .into_iter()
-        .filter(|word| word.starts_with('#'))
-        .map(|word| (0, word))
-        .collect()
+    });
 }
 
 pub fn tree<'a>(ctx: &mut crate::context::LintContext<'a>) -> Tree<'a> {
@@ -121,26 +106,23 @@ mod tests {
     }
 
     #[test]
-    fn value_word_walk_skips_url_and_division_but_descends_into_functions() {
+    fn value_hex_walk_skips_url_and_division_but_descends_into_functions() {
         let source = "1px solid #FFF url(#not-a-color) rgba(#ABC, 0.5) 10px/2";
-        let words = words_in_value(
-            source,
-            Span {
-                start: 0,
-                end: source.len() as u32,
-            },
-        );
+        let mut words = Vec::new();
+        crate::utils::scan::for_each_value_word(source, |word| words.push(word));
         assert_eq!(
             words,
             vec!["1px", "solid", "#FFF", "#ABC", "0.5", "10px", "2"]
         );
-        let hex = hex_words_in_value(
+        let mut hex = Vec::new();
+        for_each_hex_word_in_value(
             source,
             Span {
                 start: 0,
                 end: source.len() as u32,
             },
+            |word| hex.push(word),
         );
-        assert_eq!(hex, vec![(0, "#FFF"), (0, "#ABC")]);
+        assert_eq!(hex, vec!["#FFF", "#ABC"]);
     }
 }

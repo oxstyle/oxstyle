@@ -2082,6 +2082,7 @@ mod tests {
     }
 
     fn exercise(s: &str) {
+        crate::utils::scan::for_each_value_word(s, |_| {});
         for predicate in PREDICATES {
             let _ = predicate(s);
         }

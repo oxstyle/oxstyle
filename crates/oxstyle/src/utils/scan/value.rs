@@ -3,8 +3,8 @@
 use cow_utils::CowUtils;
 
 use super::skip::{
-    is_css_ident_char, is_css_ident_start, is_word_prefix_char, skip_comment_or_string_bounded,
-    skip_escape, skip_escape_bounded, skip_parens,
+    MAX_NESTING, is_css_ident_char, is_css_ident_start, is_word_prefix_char,
+    skip_comment_or_string_bounded, skip_escape, skip_escape_bounded, skip_parens,
 };
 use crate::utils::{
     decl_value_span,
@@ -493,6 +493,93 @@ pub fn parse_value_nodes<'a>(s: &'a str, base_offset: usize) -> Vec<ValNode<'a>>
     }
 
     nodes
+}
+
+/// Calls `visit` for every word that [`parse_value_nodes`] would visit in walk order,
+/// descending into functions except `url(...)`, without allocating nodes.
+pub fn for_each_value_word<'a>(s: &'a str, mut visit: impl FnMut(&'a str)) {
+    for_each_value_word_slice(s, 0, &mut visit);
+}
+
+fn for_each_value_word_slice<'a>(
+    s: &'a str,
+    depth: usize,
+    visit: &mut impl FnMut(&'a str),
+) {
+    if depth >= MAX_NESTING {
+        return;
+    }
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i = skip_comment(bytes, i);
+            continue;
+        }
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'\'' || bytes[i] == b'"' {
+            let start = i;
+            i = skip_quoted(bytes, i);
+            visit(&s[start..i]);
+            continue;
+        }
+        if matches!(bytes[i], b',' | b'/' | b':') {
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'(' {
+            let close = skip_parens(s, i);
+            let inner_end = if close > i + 1 && bytes[close - 1] == b')' {
+                close - 1
+            } else {
+                close
+            };
+            for_each_value_word_slice(&s[i + 1..inner_end], depth + 1, visit);
+            i = close;
+            continue;
+        }
+
+        let word_start = i;
+        while i < len {
+            while i < len && !VALUE_WORD_SPECIAL[bytes[i] as usize] {
+                i += 1;
+            }
+            if i < len && bytes[i] == b'\\' {
+                i = skip_escape(s, i);
+                continue;
+            }
+            break;
+        }
+        let word = &s[word_start..i];
+        if i < len && bytes[i] == b'(' {
+            let close = skip_parens(s, i);
+            let inner_end = if close > i + 1 && bytes[close - 1] == b')' {
+                close - 1
+            } else {
+                close
+            };
+            if !word.eq_ignore_ascii_case("url") {
+                for_each_value_word_slice(&s[i + 1..inner_end], depth + 1, visit);
+            }
+            i = close;
+        } else if !word.is_empty() {
+            visit(word);
+        } else if i < len {
+            i += 1;
+        }
+    }
 }
 
 /// One node or function-boundary event emitted by [`walk_declaration_value_nodes`].
