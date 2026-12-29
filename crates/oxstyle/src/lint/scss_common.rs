@@ -496,7 +496,7 @@ pub fn space_before_violation(source: &str, index: usize, always: bool) -> bool 
 #[derive(Clone)]
 pub struct Tree<'a> {
     pub source: &'a str,
-    pub nodes: Arc<[Node<'a>]>,
+    pub nodes: Arc<Vec<Node<'a>>>,
 }
 
 pub struct OperatorSite<'a> {
@@ -642,7 +642,7 @@ pub(super) fn build_tree_inner<'a>(ctx: &LintContext<'a>) -> Tree<'a> {
     );
     Tree {
         source,
-        nodes: Arc::from(nodes),
+        nodes: Arc::new(nodes),
     }
 }
 
