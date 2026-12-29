@@ -98,6 +98,37 @@ fn color_plugin() -> String {
     )
 }
 
+fn suggestion_plugin() -> String {
+    format!(
+        "{}export default definePlugin({{
+  rules: {{
+    \"suggest/color\": defineRule({{
+      meta: {{ messages: {{ no: \"Use currentColor.\" }}, fixable: \"suggestion\" }},
+      interests: {{ nodes: [\"Declaration\"], views: [\"value\"] }},
+      visit: {{ Declaration(decl, context) {{
+        if (decl.prop !== \"color\") return;
+        const token = decl.value.tokens.find((item) => item.text === \"#fff\");
+        if (!token) return;
+        context.report({{
+          node: token,
+          messageId: \"no\",
+          fix: {{ kind: \"suggestion\", edits: [context.edit.replace(token.span, \"currentColor\")] }},
+        }});
+      }} }},
+    }}),
+  }},
+}});\n",
+        plugin_import()
+    )
+}
+
+fn suggestion_config(rule: Value) -> Value {
+    json!({
+        "jsPlugins": ["./suggestion.mjs"],
+        "rules": { "suggest/color": rule }
+    })
+}
+
 fn plugin_config(rule: Value) -> Value {
     json!({
         "jsPlugins": ["./plugin.mjs"],
@@ -248,6 +279,234 @@ fn safe_fixes_apply_and_suggestion_fixes_are_not_auto_applied() {
     assert_eq!(output.fixed_code.as_deref(), Some(source));
     let linted = first_file(&output).linted.as_ref().unwrap();
     assert!(!linted.autofixed);
+    assert_eq!(linted.warnings.len(), 1);
+}
+
+#[test]
+fn suggestion_fixes_apply_only_with_explicit_opt_in() {
+    let dir = TempDir::new("suggestion-opt-in");
+    dir.write("suggestion.mjs", &suggestion_plugin());
+    let source = "a { color: #fff; }";
+    let config = suggestion_config(json!(true));
+
+    // `fix` without the opt-in remains safe-only.
+    let safe_only = run_code(dir.path(), config.clone(), source, fixing());
+    assert_eq!(safe_only.fixed_code.as_deref(), Some(source));
+    let linted = first_file(&safe_only).linted.as_ref().unwrap();
+    assert!(!linted.autofixed);
+    assert!(linted.fixed_rules.is_empty());
+    assert_eq!(linted.warnings.len(), 1);
+
+    // The opt-in implies strict fixing when no fix mode is set.
+    let with_suggestions = run_code(
+        dir.path(),
+        config.clone(),
+        source,
+        LintSettings {
+            fix_suggestions: true,
+            ..LintSettings::default()
+        },
+    );
+    assert_eq!(
+        with_suggestions.fixed_code.as_deref(),
+        Some("a { color: currentColor; }")
+    );
+    let linted = first_file(&with_suggestions).linted.as_ref().unwrap();
+    assert!(linted.autofixed);
+    assert!(linted.warnings.is_empty());
+    assert_eq!(linted.fixed_rules, [("suggest/color".to_owned(), 1)]);
+
+    // It composes with an explicit syntax mode and keeps `disableFix` authoritative.
+    let lax = run_code(
+        dir.path(),
+        config.clone(),
+        source,
+        LintSettings {
+            fix: Some(FixMode::Lax),
+            fix_suggestions: true,
+            ..LintSettings::default()
+        },
+    );
+    assert_eq!(
+        lax.fixed_code.as_deref(),
+        Some("a { color: currentColor; }")
+    );
+    let disabled = run_code(
+        dir.path(),
+        suggestion_config(json!([true, { "disableFix": true }])),
+        source,
+        LintSettings {
+            fix_suggestions: true,
+            ..LintSettings::default()
+        },
+    );
+    assert_eq!(disabled.fixed_code.as_deref(), Some(source));
+    let linted = first_file(&disabled).linted.as_ref().unwrap();
+    assert!(!linted.autofixed);
+    assert_eq!(linted.warnings.len(), 1);
+
+    // Safe and suggestion fixes combine while the safe-only policy keeps suggestion
+    // rules out of the applied fixer report.
+    let combined_config = json!({
+        "jsPlugins": ["./suggestion.mjs"],
+        "rules": { "suggest/color": true, "length-zero-no-unit": true }
+    });
+    let combined_source = "a { color: #fff; margin: 0px; }";
+    let safe_only = run_code(
+        dir.path(),
+        combined_config.clone(),
+        combined_source,
+        fixing(),
+    );
+    assert_eq!(
+        safe_only.fixed_code.as_deref(),
+        Some("a { color: #fff; margin: 0; }")
+    );
+    let linted = first_file(&safe_only).linted.as_ref().unwrap();
+    assert_eq!(linted.warnings.len(), 1);
+    assert_eq!(linted.warnings[0].rule, "suggest/color");
+    assert_eq!(linted.fixed_rules, [("length-zero-no-unit".to_owned(), 1)]);
+    let both = run_code(
+        dir.path(),
+        combined_config,
+        combined_source,
+        LintSettings {
+            fix: Some(FixMode::Strict),
+            fix_suggestions: true,
+            ..LintSettings::default()
+        },
+    );
+    assert_eq!(
+        both.fixed_code.as_deref(),
+        Some("a { color: currentColor; margin: 0; }")
+    );
+    let linted = first_file(&both).linted.as_ref().unwrap();
+    assert!(linted.warnings.is_empty());
+    let rules: Vec<&str> = linted
+        .fixed_rules
+        .iter()
+        .map(|(rule, _)| rule.as_str())
+        .collect();
+    assert!(rules.contains(&"length-zero-no-unit"), "{rules:?}");
+    assert!(rules.contains(&"suggest/color"), "{rules:?}");
+
+    // Strict mode leaves recoverable syntax errors untouched; lax mode applies the
+    // same suggestion fixes and repairs the result.
+    let malformed = "a { color: #fff; } a {";
+    let strict = run_code(
+        dir.path(),
+        config.clone(),
+        malformed,
+        LintSettings {
+            fix: Some(FixMode::Strict),
+            fix_suggestions: true,
+            ..LintSettings::default()
+        },
+    );
+    assert_eq!(strict.fixed_code.as_deref(), Some(malformed));
+    let lax_malformed = run_code(
+        dir.path(),
+        config,
+        malformed,
+        LintSettings {
+            fix: Some(FixMode::Lax),
+            fix_suggestions: true,
+            ..LintSettings::default()
+        },
+    );
+    assert_eq!(
+        lax_malformed.fixed_code.as_deref(),
+        Some("a { color: currentColor; } a {}")
+    );
+}
+
+#[test]
+fn suggestion_fixes_reach_a_fixed_point_and_roll_back_on_broken_syntax() {
+    let dir = TempDir::new("suggestion-passes");
+    let multi = format!(
+        "{}export default definePlugin({{
+  rules: {{
+    \"steps/suggest\": defineRule({{
+      meta: {{ messages: {{ step: \"step\" }}, fixable: \"suggestion\" }},
+      interests: {{ nodes: [\"Declaration\"], views: [\"value\"] }},
+      visit: {{ Declaration(decl, context) {{
+        for (const token of decl.value.tokens) {{
+          if (token.text === \"one\" || token.text === \"two\") {{
+            context.report({{
+              node: token,
+              messageId: \"step\",
+              fix: {{ kind: \"suggestion\", edits: [context.edit.replace(token.span, token.text === \"one\" ? \"two\" : \"three\")] }},
+            }});
+          }}
+        }}
+      }} }},
+    }}),
+  }},
+}});\n",
+        plugin_import()
+    );
+    dir.write("steps-suggest.mjs", &multi);
+    let config = json!({
+        "jsPlugins": ["./steps-suggest.mjs"],
+        "rules": { "steps/suggest": true }
+    });
+    let source = "a { color: one; }";
+    let safe_only = run_code(dir.path(), config.clone(), source, fixing());
+    assert_eq!(safe_only.fixed_code.as_deref(), Some(source));
+    let output = run_code(
+        dir.path(),
+        config,
+        source,
+        LintSettings {
+            fix: Some(FixMode::Strict),
+            fix_suggestions: true,
+            ..LintSettings::default()
+        },
+    );
+    assert_eq!(output.fixed_code.as_deref(), Some("a { color: three; }"));
+    let linted = first_file(&output).linted.as_ref().unwrap();
+    assert!(linted.autofixed);
+    assert!(linted.warnings.is_empty());
+    assert_eq!(linted.fixed_rules, [("steps/suggest".to_owned(), 2)]);
+
+    let broken = format!(
+        "{}export default definePlugin({{
+  rules: {{
+    \"broken/suggest\": defineRule({{
+      meta: {{ messages: {{ bad: \"broken\" }}, fixable: \"suggestion\" }},
+      interests: {{ nodes: [\"Stylesheet\"] }},
+      visit: {{ Stylesheet(node, context) {{
+        context.report({{
+          node,
+          messageId: \"bad\",
+          fix: {{ kind: \"suggestion\", edits: [context.edit.replace(node.span, \"a {{\")] }},
+        }});
+      }} }},
+    }}),
+  }},
+}});\n",
+        plugin_import()
+    );
+    dir.write("broken-suggest.mjs", &broken);
+    let config = json!({
+        "jsPlugins": ["./broken-suggest.mjs"],
+        "rules": { "broken/suggest": true }
+    });
+    let source = "a { color: red; }";
+    let output = run_code(
+        dir.path(),
+        config,
+        source,
+        LintSettings {
+            fix: Some(FixMode::Strict),
+            fix_suggestions: true,
+            ..LintSettings::default()
+        },
+    );
+    assert_eq!(output.fixed_code.as_deref(), Some(source));
+    let linted = first_file(&output).linted.as_ref().unwrap();
+    assert!(!linted.autofixed);
+    assert!(linted.fixed_rules.is_empty());
     assert_eq!(linted.warnings.len(), 1);
 }
 

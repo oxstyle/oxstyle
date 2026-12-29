@@ -214,6 +214,7 @@ const resolvedOptions: LinterOptions = {
   config: fullConfig,
   formatter: customFormatterOption,
   fix: fixOption,
+  fixSuggestions: true,
   cacheStrategy,
   files: ["**/*.css"],
   globbyOptions: { ignore: ["vendor/**"] },
@@ -293,6 +294,10 @@ type _lintRejectsUnknownFormatter = ExpectTrue<AssertNotAssignable<
 >>;
 type _lintRejectsUnknownFix = ExpectTrue<AssertNotAssignable<
   [{ fix: "always" }],
+  Parameters<typeof lint>
+>>;
+type _lintRejectsNonBooleanFixSuggestions = ExpectTrue<AssertNotAssignable<
+  [{ fixSuggestions: "always" }],
   Parameters<typeof lint>
 >>;
 type _lintRejectsUnknownCacheStrategy = ExpectTrue<AssertNotAssignable<

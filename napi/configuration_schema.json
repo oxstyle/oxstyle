@@ -220,8 +220,8 @@
       "type": "boolean"
     },
     "fix": {
-      "description": "Automatically fix problems where possible.\n\nDefault: false\n\nSee [fix](https://stylelint.io/user-guide/configure/#fix)",
-      "markdownDescription": "Automatically fix problems where possible.\n\nDefault: false\n\nSee [fix](https://stylelint.io/user-guide/configure/#fix)",
+      "description": "Automatically fix safe problems where possible.\n\nSuggestion fixes require the CLI `--fix-suggestions` flag or Node API `fixSuggestions: true`.\n\nDefault: false\n\nSee [fix](https://stylelint.io/user-guide/configure/#fix)",
+      "markdownDescription": "Automatically fix safe problems where possible.\n\nSuggestion fixes require the CLI `--fix-suggestions` flag or Node API `fixSuggestions: true`.\n\nDefault: false\n\nSee [fix](https://stylelint.io/user-guide/configure/#fix)",
       "type": "boolean"
     },
     "computeEditInfo": {
@@ -765,8 +765,8 @@
           "type": "boolean"
         },
         "fix": {
-          "description": "Automatically fix problems where possible.\n\nDefault: false\n\nSee [fix](https://stylelint.io/user-guide/configure/#fix)",
-          "markdownDescription": "Automatically fix problems where possible.\n\nDefault: false\n\nSee [fix](https://stylelint.io/user-guide/configure/#fix)",
+          "description": "Automatically fix safe problems where possible.\n\nSuggestion fixes require the CLI `--fix-suggestions` flag or Node API `fixSuggestions: true`.\n\nDefault: false\n\nSee [fix](https://stylelint.io/user-guide/configure/#fix)",
+          "markdownDescription": "Automatically fix safe problems where possible.\n\nSuggestion fixes require the CLI `--fix-suggestions` flag or Node API `fixSuggestions: true`.\n\nDefault: false\n\nSee [fix](https://stylelint.io/user-guide/configure/#fix)",
           "type": "boolean"
         },
         "computeEditInfo": {

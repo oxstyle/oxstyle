@@ -35,7 +35,7 @@ export type FixMode = "lax" | "strict";
 /**
  * The value accepted by the `fix` option.
  *
- * `true` fixes in strict mode; `false` disables fixing.
+ * `true` fixes safe problems in strict mode; `false` disables fixing.
  */
 export type FixOption = boolean | FixMode;
 
@@ -328,7 +328,9 @@ export interface StylelintConfig {
   cache?: boolean;
 
   /**
-   * Automatically fix problems where possible.
+   * Automatically fix safe problems where possible.
+   *
+   * Suggestion fixes require the CLI `--fix-suggestions` flag or Node API `fixSuggestions: true`.
    *
    * @default false
    *

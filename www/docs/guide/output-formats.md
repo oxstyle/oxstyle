@@ -212,7 +212,7 @@ For `.b { color: #ffffff; }`, the warning includes:
 }
 ```
 
-`range` is a zero-based UTF-16 code-unit range in the linted source and `text` is the replacement text (empty for a deletion). Edit info is ignored when `--fix` is active because the returned result already describes fixed text.
+`range` is a zero-based UTF-16 code-unit range in the linted source and `text` is the replacement text (empty for a deletion). Edit info is ignored when `--fix` or `--fix-suggestions` is active because the returned result already describes fixed text.
 
 ## `tap`
 
@@ -259,5 +259,5 @@ Color is detected automatically. Force it on or off with `--color` and `--no-col
 - Use `--formatter json` and read stderr.
 - Use `--quiet` to suppress warning-severity problems before formatting; only errors remain in the report.
 - Use `--output-file` instead of redirecting stderr when the command also prints other diagnostics.
-- `--compute-edit-info` exposes fix ranges and replacements without rewriting files.
-- With `--stdin --fix`, stdout contains only the fixed stylesheet while the report stays on stderr.
+- `--compute-edit-info` exposes fix ranges and replacements without rewriting files (safe and suggestion fixes alike).
+- With `--stdin --fix` (or `--fix-suggestions`), stdout contains only the fixed stylesheet while the report stays on stderr.
