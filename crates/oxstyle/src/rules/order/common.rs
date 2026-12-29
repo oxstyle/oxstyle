@@ -1155,7 +1155,13 @@ pub fn sort_properties<'a>(
         PropertySortMode::Ordered { unspecified, .. } => unspecified,
     };
 
-    let mut declarations: Vec<SortDeclaration<'a>> = Vec::with_capacity(container.children.len());
+    let mut declaration_capacity = 0usize;
+    for child in &container.children {
+        if child.kind.is_comment() || child.kind.is_property() {
+            declaration_capacity += 1;
+        }
+    }
+    let mut declarations: Vec<SortDeclaration<'a>> = Vec::with_capacity(declaration_capacity);
     let mut processed = vec![false; container.children.len()];
     let mut found_any = false;
 
