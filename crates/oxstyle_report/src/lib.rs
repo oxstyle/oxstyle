@@ -7,6 +7,7 @@ mod format;
 mod formatters;
 mod presentation;
 mod result;
+mod unicode_tables;
 
 pub use format::color_enabled;
 pub use oxstyle::Formatter;

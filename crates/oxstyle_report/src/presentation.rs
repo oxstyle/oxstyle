@@ -6,10 +6,10 @@ use std::borrow::Cow;
 use cow_utils::CowUtils;
 use std::env;
 
-use icu_properties::{CodePointMapData, props::GeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::formatters::trim_report_end;
+use crate::unicode_tables::{emoji, non_printable};
 use oxstyle::strip_terminal_sequences;
 
 /// Default width for terminals with unknown reported width, and the minimum
@@ -420,26 +420,18 @@ fn is_default_ignorable(character: char) -> bool {
 /// Surrogates cannot occur in a Rust `char`, so the four general categories
 /// plus default-ignorable cover every non-printable code point.
 fn is_non_printable_character(character: char) -> bool {
-    is_default_ignorable(character)
-        || matches!(
-            CodePointMapData::<GeneralCategory>::new().get(character),
-            GeneralCategory::Control
-                | GeneralCategory::Format
-                | GeneralCategory::NonspacingMark
-                | GeneralCategory::EnclosingMark
-        )
+    let category_is_non_printable = non_printable::contains(character);
+    is_default_ignorable(character) || category_is_non_printable
 }
 
-/// The Unicode `Emoji_Presentation` property, backed by ICU compiled data.
+/// The Unicode `Emoji_Presentation` property from the checked-in UCD table.
 fn is_emoji_presentation(character: char) -> bool {
-    icu_properties::CodePointSetData::new::<icu_properties::props::EmojiPresentation>()
-        .contains(character)
+    emoji::has_presentation(character)
 }
 
 /// The Unicode `Extended_Pictographic` property. See [`is_emoji_presentation`].
 fn is_extended_pictographic(character: char) -> bool {
-    icu_properties::CodePointSetData::new::<icu_properties::props::ExtendedPictographic>()
-        .contains(character)
+    emoji::is_extended_pictographic(character)
 }
 
 /// Whether a grapheme cluster renders as an emoji.
@@ -691,6 +683,91 @@ mod tests {
     }
 
     #[test]
+    fn non_printable_table_covers_general_categories_and_marks() {
+        for (character, category) in [
+            ('\u{0000}', "Control"),
+            ('\t', "Control"),
+            ('\u{007F}', "Control"),
+            ('\u{009F}', "Control"),
+            ('\u{0600}', "Format"),
+            ('\u{070F}', "Format"),
+            ('\u{0301}', "NonspacingMark"),
+            ('\u{0488}', "EnclosingMark"),
+            ('\u{20DD}', "EnclosingMark"),
+        ] {
+            assert!(
+                non_printable::contains(character),
+                "U+{:04X} is {category}",
+                character as u32
+            );
+            assert!(
+                is_non_printable_character(character),
+                "U+{:04X} takes no column",
+                character as u32
+            );
+        }
+        for character in ['a', ' ', '\u{063A}', '\u{263A}', '\u{1F600}'] {
+            assert!(
+                !non_printable::contains(character),
+                "U+{:04X} is not a non-printable category",
+                character as u32
+            );
+            assert!(
+                !is_non_printable_character(character),
+                "U+{:04X} is printable",
+                character as u32
+            );
+        }
+    }
+
+    #[test]
+    fn text_width_preserves_control_mark_and_variation_selector_widths() {
+        for (text, expected) in [
+            ("\u{0000}", 0),
+            ("a\tb", 2),
+            ("\u{007F}", 0),
+            ("\u{009F}", 0),
+            ("\u{0600}", 0),   // Format, not Default_Ignorable
+            ("a\u{0600}b", 2), // Format joins its base
+            ("e\u{0301}", 1),  // Nonspacing mark joins the base
+            ("a\u{20DD}", 1),  // Enclosing mark joins the base
+            ("\u{FE00}", 0),   // Variation Selector-1
+            ("\u{FE0E}", 0),   // Variation Selector-15
+            ("\u{FE0F}", 0),   // Variation Selector-16
+            ("\u{E0100}", 0),  // Variation Selector-17
+            ("a\u{FE0F}", 1),  // VS16 does not widen a non-pictograph
+        ] {
+            assert_eq!(text_width(text), expected, "width of `{text}`");
+        }
+    }
+
+    #[test]
+    fn text_width_preserves_emoji_and_extended_pictographic_widths() {
+        assert!(is_emoji_presentation('\u{1F600}'));
+        assert!(is_emoji_presentation('\u{1F1FA}'));
+        assert!(!is_emoji_presentation('\u{263A}'));
+        assert!(!is_emoji_presentation('1'));
+        assert!(is_extended_pictographic('\u{263A}'));
+        assert!(is_extended_pictographic('\u{2764}'));
+        assert!(is_extended_pictographic('\u{1F600}'));
+        assert!(!is_extended_pictographic('a'));
+
+        for (text, expected) in [
+            ("\u{1F600}", 2),                                   // Emoji_Presentation
+            ("\u{231A}", 2),          // Emoji_Presentation and Extended_Pictographic
+            ("\u{263A}", 1),          // Extended_Pictographic, text presentation
+            ("\u{263A}\u{FE0F}", 2),  // Extended_Pictographic + VS16
+            ("\u{2764}\u{FE0F}", 2),  // text-presentation heart + VS16
+            ("\u{263A}\u{FE0E}", 1),  // text presentation stays narrow
+            ("\u{1F600}\u{FE0E}", 2), // Emoji_Presentation wins over VS15
+            ("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", 2), // ZWJ sequence
+            ("\u{1F1FA}\u{1F1F8}", 2), // Regional indicator flag
+        ] {
+            assert_eq!(text_width(text), expected, "width of `{text}`");
+        }
+    }
+
+    #[test]
     fn default_ignorable_covers_the_code_points_general_category_misses() {
         // `Lo` (`115F`, `3164`, `FFA0`), `Zs` (`200B`) and `Cn` (`2065`,
         // `FFF0`, `E0000`) are outside `Control | Format | NonspacingMark |
@@ -708,6 +785,12 @@ mod tests {
             assert!(
                 is_non_printable_character(character),
                 "U+{:04X} is default-ignorable",
+                character as u32
+            );
+            assert_eq!(
+                text_width(&character.to_string()),
+                0,
+                "U+{:04X} takes no column",
                 character as u32
             );
         }
