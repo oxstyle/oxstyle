@@ -547,6 +547,7 @@ fn lint_settings(cli: &Cli) -> LintSettings {
         compute_edit_info: cli.compute_edit_info,
         ignore_config_files: !cli.no_ignore(IgnoreKind::Config),
         collect_timings: cli.debug.contains(&DebugOption::Timings),
+        file_kind: None,
     }
 }
 
@@ -906,6 +907,16 @@ fn debug_file_paths(cli: &Cli, cwd: &Path) -> CliResult<Vec<PathBuf>> {
             && pool.configs()[index].is_ignored(&path)
         {
             continue;
+        }
+        if oxstyle::file_kind::FileKind::from_path(&path).is_some_and(|kind| kind.is_script()) {
+            let enabled = pool
+                .maybe_config_index(directory, &path)
+                .ok()
+                .flatten()
+                .is_some_and(|index| pool.configs()[index].uses_css_in_js(&path));
+            if !enabled {
+                continue;
+            }
         }
         files.push(path);
     }

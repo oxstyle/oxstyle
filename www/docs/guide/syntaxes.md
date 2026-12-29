@@ -96,8 +96,48 @@ As with standalone stylesheets, strict mode skips files with syntax errors; lax 
 - On a fatal parse error, tree-based rules do not run. Rules that scan the raw text can still report against the source, in addition to the `CssSyntaxError` warning.
 - Fixes are rolled back if a pass would introduce a fatal parse error or increase the number of syntax errors.
 
+## CSS-in-JS templates
+
+Ignore this section if you only lint stylesheets: `.js`, `.jsx`, `.ts` and `.tsx` files are not treated as stylesheets unless you opt in with `cssInJs`.
+
+```json
+{
+  "cssInJs": {
+    "callees": ["css", "keyframes", "createGlobalStyle", "styled", "styled.*"]
+  },
+  "rules": {
+    "color-no-hex": true
+  }
+}
+```
+
+The config key is an oxstyle extension. With `cssInJs` present, Oxstyle parses each JS/JSX/TS/TSX file once with Oxc, extracts the tagged template literals whose callee matches a configured pattern, and lints each template's raw quasi text as CSS with the existing Rust parser. No Node runtime, PostCSS custom syntax module, import resolution or expression evaluation is involved.
+
+### Callee matching
+
+Callee patterns are static dot-separated chains. A tag matches when it is an identifier or a chain of non-computed member accesses (`css`, `styled.button`, `ui.styled.div`) and its segments match a pattern segment by segment:
+
+- A literal segment matches that identifier exactly (case-sensitive).
+- `*` as a whole segment matches exactly one segment, so `styled.*` matches `styled.button` and `styled.div`, but not `styled` or `styled.div.attrs`.
+- A tagged template whose tag is a call such as `styled(Button)` matches the call's callee chain (`styled`).
+- Computed access and arbitrary expressions are not evaluated or matched.
+
+Add a pattern for each tag you use, or remove one to ignore that template. Because matching is static, aliases and imports are not resolved.
+
+### Placeholders and mapping
+
+Template expressions such as `${({ size }) => size ?? 8}` are never evaluated. They become opaque backtick placeholders in the virtual CSS, so `padding: ${size}px;` is parsed as `padding: \`oxstyle_0\`px;`. Diagnostics and fixes map back to exact byte and UTF-16 positions in the original JS/TS file. The raw quasi text is used, preserving multiline templates, CRLF line endings, escaped backticks, backslashes and non-ASCII text.
+
+Rules never rewrite placeholder or expression spans. A fix that would overlap `${...}` is skipped, and a fix pass is rolled back if it breaks the JS/TS reparse or introduces a CSS syntax error.
+
+### Languages and the LSP
+
+Extraction applies only to `.js`, `.jsx`, `.ts` and `.tsx`. Vue, Svelte, Astro and HTML files stay on the markup extraction path. Files without a matching template produce no diagnostics. Diagnostics and fixes in the language server target the original JS/TS document; no virtual CSS file is opened. The language server validates JS/TS documents by default when they are opened, and they produce diagnostics only when the effective config has `cssInJs`.
+
+`cssInJs` can also be set in `overrides` for per-file opt-in. Template fragments use the SCSS parser mode internally only because `oxc_css_parser` requires it for placeholder tokens; this does not add or run SCSS syntax rules.
+
 ## Unsupported syntaxes
 
 - Outside these extensions, pass `--custom-syntax` for in-memory or renamed stylesheets.
-- CSS-in-JS templates, YAML configs, JavaScript custom syntax packages and Stylelint processors are not supported.
+- YAML configs, JavaScript custom syntax packages and Stylelint processors are not supported.
 - If a project relies on a custom PostCSS syntax module that has no built-in equivalent, keep that file on Stylelint or add it to the ignore list for Oxstyle.

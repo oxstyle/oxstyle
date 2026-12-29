@@ -7,6 +7,7 @@
 //! lint-run service over those primitives for the CLI and Node API. Printing, exit codes
 //! and the shape of the results belong to the callers.
 
+mod css_in_js;
 mod error;
 mod execute;
 pub mod file_kind;
@@ -315,6 +316,8 @@ pub struct LintSettings {
     pub ignore_config_files: bool,
     /// Collect per-rule execution timings.
     pub collect_timings: bool,
+    /// File kind for in-memory input without a filename (for example an LSP document).
+    pub file_kind: Option<FileKind>,
 }
 
 impl Default for LintSettings {
@@ -326,6 +329,7 @@ impl Default for LintSettings {
             compute_edit_info: false,
             ignore_config_files: true,
             collect_timings: false,
+            file_kind: None,
         }
     }
 }
@@ -619,7 +623,10 @@ pub(crate) fn try_lint_source(
     config: &LoadedConfig,
     settings: LintSettings,
 ) -> Result<Linted, ProjectError> {
-    let kind = path.and_then(FileKind::from_path).unwrap_or(FileKind::Css);
+    let kind = settings
+        .file_kind
+        .or_else(|| path.and_then(FileKind::from_path))
+        .unwrap_or(FileKind::Css);
     let resolved = config.resolve(path);
     reference::load_reference_roots(&resolved)?;
     let quiet = settings.quiet || resolved.options.quiet;

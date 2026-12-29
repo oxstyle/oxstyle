@@ -17,6 +17,10 @@ pub enum FileKind {
     Svelte,
     Astro,
     Html,
+    Js,
+    Jsx,
+    Ts,
+    Tsx,
 }
 
 /// File extension (lowercase) to file kind mapping.
@@ -35,6 +39,10 @@ pub const EXTENSIONS: &[(&str, FileKind)] = &[
     ("html", FileKind::Html),
     ("htm", FileKind::Html),
     ("xhtml", FileKind::Html),
+    ("js", FileKind::Js),
+    ("jsx", FileKind::Jsx),
+    ("ts", FileKind::Ts),
+    ("tsx", FileKind::Tsx),
 ];
 
 impl FileKind {
@@ -54,15 +62,29 @@ impl FileKind {
         matches!(self, Self::Vue | Self::Svelte | Self::Astro | Self::Html)
     }
 
+    /// A script file whose styles live in opt-in tagged templates.
+    #[must_use]
+    pub fn is_script(self) -> bool {
+        matches!(self, Self::Js | Self::Jsx | Self::Ts | Self::Tsx)
+    }
+
     /// Default syntax for the file kind; embedded kinds use CSS (the section `lang`
-    /// picks the dialect).
+    /// picks the dialect). Script kinds only parse through CSS-in-JS extraction.
     #[must_use]
     pub fn syntax(self) -> Syntax {
         match self {
             Self::Scss => Syntax::Scss,
             Self::Sass => Syntax::Sass,
             Self::Less => Syntax::Less,
-            Self::Css | Self::Vue | Self::Svelte | Self::Astro | Self::Html => Syntax::Css,
+            Self::Css
+            | Self::Vue
+            | Self::Svelte
+            | Self::Astro
+            | Self::Html
+            | Self::Js
+            | Self::Jsx
+            | Self::Ts
+            | Self::Tsx => Syntax::Css,
         }
     }
 }
@@ -87,6 +109,10 @@ mod tests {
         assert_eq!(kind("a.Svelte"), Some(FileKind::Svelte));
         assert_eq!(kind("a.astro"), Some(FileKind::Astro));
         assert_eq!(kind("a.htm"), Some(FileKind::Html));
+        assert_eq!(kind("a.js"), Some(FileKind::Js));
+        assert_eq!(kind("a.JSX"), Some(FileKind::Jsx));
+        assert_eq!(kind("a.ts"), Some(FileKind::Ts));
+        assert_eq!(kind("a.tsx"), Some(FileKind::Tsx));
         assert_eq!(kind("a.txt"), None);
         assert_eq!(kind("css"), None);
     }
@@ -104,6 +130,10 @@ mod tests {
         }
         assert!(!FileKind::Scss.is_embedded());
         assert!(matches!(FileKind::Scss.syntax(), Syntax::Scss));
+        for k in [FileKind::Js, FileKind::Jsx, FileKind::Ts, FileKind::Tsx] {
+            assert!(k.is_script());
+            assert!(!k.is_embedded());
+        }
     }
 
     #[test]

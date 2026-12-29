@@ -184,6 +184,11 @@
         "type": "string"
       }
     },
+    "cssInJs": {
+      "description": "Opt-in extraction of CSS from tagged template literals in `.js`, `.jsx`, `.ts`,\nand `.tsx` files.\n\nEach matching tagged template is parsed as a CSS fragment by the Rust CSS parser;\n`${...}` expressions become opaque placeholders and are never evaluated, edited,\nor included in fixes. Callee patterns are static dot-separated chains: a segment\nmatches an identifier or non-computed member access exactly, `*` as a whole\nsegment matches any one segment, and a call-wrapped tag such as `styled(Button)`\nmatches the callee chain of the call. Files without a matching template produce\nno diagnostics, and no Node runtime or custom syntax module is loaded.",
+      "markdownDescription": "Opt-in extraction of CSS from tagged template literals in `.js`, `.jsx`, `.ts`,\nand `.tsx` files.\n\nEach matching tagged template is parsed as a CSS fragment by the Rust CSS parser;\n`${...}` expressions become opaque placeholders and are never evaluated, edited,\nor included in fixes. Callee patterns are static dot-separated chains: a segment\nmatches an identifier or non-computed member access exactly, `*` as a whole\nsegment matches any one segment, and a call-wrapped tag such as `styled(Button)`\nmatches the callee chain of the call. Files without a matching template produce\nno diagnostics, and no Node runtime or custom syntax module is loaded.",
+      "$ref": "#/definitions/CssInJsConfig"
+    },
     "referenceFiles": {
       "description": "Files to read reference information from for rules that resolve symbols across files.\n\nSee [referenceFiles](https://stylelint.io/user-guide/configure/#referencefiles)",
       "markdownDescription": "Files to read reference information from for rules that resolve symbols across files.\n\nSee [referenceFiles](https://stylelint.io/user-guide/configure/#referencefiles)",
@@ -352,9 +357,33 @@
         }
       ]
     },
-    "ReferenceFilesEntry": {
+    "CssInJsConfig": {
       "description": "A `referenceFiles` entry with an explicit `files` glob.",
       "markdownDescription": "A `referenceFiles` entry with an explicit `files` glob.",
+      "type": "object",
+      "properties": {
+        "callees": {
+          "description": "Tagged-template callee patterns to extract CSS from.\n\nMatching is static: the tag must be an identifier or a non-computed member chain\n(or a call whose callee is one), matched segment by segment against a pattern.",
+          "markdownDescription": "Tagged-template callee patterns to extract CSS from.\n\nMatching is static: the tag must be an identifier or a non-computed member chain\n(or a call whose callee is one), matched segment by segment against a pattern.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "callees"
+      ],
+      "additionalProperties": false
+    },
+    "ReferenceFilesEntry": {
       "type": "object",
       "properties": {
         "files": {
@@ -713,6 +742,11 @@
           "items": {
             "type": "string"
           }
+        },
+        "cssInJs": {
+          "description": "Opt-in extraction of CSS from tagged template literals in `.js`, `.jsx`, `.ts`,\nand `.tsx` files.\n\nEach matching tagged template is parsed as a CSS fragment by the Rust CSS parser;\n`${...}` expressions become opaque placeholders and are never evaluated, edited,\nor included in fixes. Callee patterns are static dot-separated chains: a segment\nmatches an identifier or non-computed member access exactly, `*` as a whole\nsegment matches any one segment, and a call-wrapped tag such as `styled(Button)`\nmatches the callee chain of the call. Files without a matching template produce\nno diagnostics, and no Node runtime or custom syntax module is loaded.",
+          "markdownDescription": "Opt-in extraction of CSS from tagged template literals in `.js`, `.jsx`, `.ts`,\nand `.tsx` files.\n\nEach matching tagged template is parsed as a CSS fragment by the Rust CSS parser;\n`${...}` expressions become opaque placeholders and are never evaluated, edited,\nor included in fixes. Callee patterns are static dot-separated chains: a segment\nmatches an identifier or non-computed member access exactly, `*` as a whole\nsegment matches any one segment, and a call-wrapped tag such as `styled(Button)`\nmatches the callee chain of the call. Files without a matching template produce\nno diagnostics, and no Node runtime or custom syntax module is loaded.",
+          "$ref": "#/definitions/CssInJsConfig"
         },
         "referenceFiles": {
           "description": "Files to read reference information from for rules that resolve symbols across files.\n\nSee [referenceFiles](https://stylelint.io/user-guide/configure/#referencefiles)",

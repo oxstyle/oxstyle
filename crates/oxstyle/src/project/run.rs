@@ -12,8 +12,8 @@ use serde_json::Value;
 
 use super::{
     FileCache, GlobOptions, Ignores, LintError, LintSettings, Linted, ProjectError, UsageError,
-    absolute, apply_suppressions, error::INVALID_FORMATTER_OPTION_MESSAGE, lint_files_cached,
-    try_lint_source,
+    absolute, apply_suppressions, error::INVALID_FORMATTER_OPTION_MESSAGE, file_kind::FileKind,
+    lint_files_cached, try_lint_source,
 };
 use crate::{
     config::{ConfigPool, LoadedConfig},
@@ -440,6 +440,18 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
                     } else {
                         pool.config_index(path.parent().unwrap_or(&cwd), &path)?
                     };
+                    if FileKind::from_path(&path).is_some_and(FileKind::is_script) {
+                        let enabled = match &inline {
+                            Some(config) => config.resolve(Some(&path)).css_in_js.is_some(),
+                            None => pool.configs()[index]
+                                .resolve(Some(&path))
+                                .css_in_js
+                                .is_some(),
+                        };
+                        if !enabled {
+                            continue;
+                        }
+                    }
                     inputs.push((path, index));
                 }
                 reported_issues = config_issues(inline.as_ref(), &pool);

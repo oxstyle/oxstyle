@@ -74,6 +74,9 @@ pub(crate) fn lint_file_text_with_path(
     run: RunOptions,
     path: Option<&Path>,
 ) -> Outcome {
+    if kind.is_script() && (resolved.css_in_js.is_some() || syntax_override.is_none()) {
+        return super::css_in_js::lint_script(source, kind, resolved, run, path);
+    }
     let syntax = syntax_override.unwrap_or_else(|| kind.syntax());
     if !kind.is_embedded() {
         return lint_text_with_embedded(source, syntax, resolved, run, path, None);

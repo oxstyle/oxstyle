@@ -32,7 +32,7 @@ pub enum FixMode {
 /// `[min_start, max_end]`, so it can never interleave with edits from other rules.
 /// With `safe_only`, fixes that are not [`FixKind::Safe`] are skipped. Edits that are
 /// out of range or not on char boundaries are dropped.
-fn apply_fixes(source: &str, fixes: &[Fix], safe_only: bool) -> Option<String> {
+pub(crate) fn apply_fixes(source: &str, fixes: &[Fix], safe_only: bool) -> Option<String> {
     let mut edits: Vec<Edit> = fixes
         .iter()
         .filter(|fix| !safe_only || fix.kind == FixKind::Safe)

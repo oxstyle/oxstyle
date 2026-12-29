@@ -41,6 +41,7 @@ pub struct ResolvedConfig {
     pub(crate) options: LintOptions,
     pub(crate) reference_files: Vec<crate::config::ReferenceFileEntry>,
     pub(crate) custom_syntax: Option<crate::Syntax>,
+    pub(crate) css_in_js: Option<crate::config::CssInJsConfig>,
     reference_roots: OnceLock<Arc<crate::lint::ReferenceRoots>>,
     pub(crate) ignore_files: Vec<String>,
     base_dir: PathBuf,
@@ -191,6 +192,7 @@ impl ConfigStore {
             reference_files,
             ignore_files,
             custom_syntax,
+            css_in_js,
             mut options,
             default_severity,
         ) = if mask == 0 {
@@ -202,6 +204,7 @@ impl ConfigStore {
                 config.reference_files.clone(),
                 config.ignore_files.clone(),
                 config.custom_syntax,
+                config.css_in_js.clone(),
                 options,
                 config.default_severity,
             )
@@ -231,6 +234,7 @@ impl ConfigStore {
                     .ignore_files
                     .unwrap_or_else(|| config.ignore_files.clone()),
                 fragment.custom_syntax.or(config.custom_syntax),
+                fragment.css_in_js.or_else(|| config.css_in_js.clone()),
                 options,
                 fragment.default_severity,
             )
@@ -284,6 +288,7 @@ impl ConfigStore {
             options,
             reference_files,
             custom_syntax,
+            css_in_js,
             reference_roots: OnceLock::new(),
             ignore_files,
             base_dir: config.base_dir.clone(),

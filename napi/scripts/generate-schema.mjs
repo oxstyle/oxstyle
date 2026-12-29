@@ -523,6 +523,24 @@ function buildLanguageDefinitions() {
   };
 }
 
+function buildCssInJsDefinitions() {
+  const cssInJs = documented(
+    {
+      type: "object",
+      properties: {
+        callees: documented(
+          oneOrMany({ type: "string" }),
+          propertyDoc("CssInJsConfig", "callees"),
+        ),
+      },
+      required: ["callees"],
+      additionalProperties: false,
+    },
+    interfaceDoc("CssInJsConfig"),
+  );
+  return { CssInJsConfig: cssInJs };
+}
+
 function buildReferenceFilesDefinitions() {
   const entry = documented(
     {
@@ -600,6 +618,7 @@ function configPropertySchemas() {
     },
     customSyntax: { type: "string", enum: SYNTAX_NAMES },
     processors: { type: "array", items: { type: "string" } },
+    cssInJs: { $ref: "#/definitions/CssInJsConfig" },
     referenceFiles: { $ref: "#/definitions/ReferenceFiles" },
     languageOptions: { $ref: "#/definitions/LanguageOptions" },
     allowEmptyInput: { type: "boolean" },
@@ -680,6 +699,7 @@ function buildRootConfigSchema(rulesDefinition) {
   const definitions = {
     DisableOptions: buildDisableOptions(),
     DisableSettings: buildDisableSettings(),
+    ...buildCssInJsDefinitions(),
     ...buildReferenceFilesDefinitions(),
     ...buildLanguageDefinitions(),
     ConfigOverride: documented(

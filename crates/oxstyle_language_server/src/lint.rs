@@ -364,7 +364,25 @@ pub(crate) fn language_id_for_path(path: &Path) -> &'static str {
         Some(FileKind::Svelte) => "svelte",
         Some(FileKind::Astro) => "astro",
         Some(FileKind::Html) => "html",
+        Some(FileKind::Js) => "javascript",
+        Some(FileKind::Jsx) => "javascriptreact",
+        Some(FileKind::Ts) => "typescript",
+        Some(FileKind::Tsx) => "typescriptreact",
         _ => "css",
+    }
+}
+
+fn script_kind_for_language_id(language_id: &str) -> Option<FileKind> {
+    if language_id.eq_ignore_ascii_case("javascript") {
+        Some(FileKind::Js)
+    } else if language_id.eq_ignore_ascii_case("javascriptreact") {
+        Some(FileKind::Jsx)
+    } else if language_id.eq_ignore_ascii_case("typescript") {
+        Some(FileKind::Ts)
+    } else if language_id.eq_ignore_ascii_case("typescriptreact") {
+        Some(FileKind::Tsx)
+    } else {
+        None
     }
 }
 
@@ -390,7 +408,8 @@ pub(crate) fn lint_text(
     }
     let path_kind = path.and_then(FileKind::from_path);
     let language_syntax = syntax_for_language_id(language_id);
-    if path_kind.is_none() && language_syntax.is_none() {
+    let language_kind = script_kind_for_language_id(language_id);
+    if path_kind.is_none() && language_syntax.is_none() && language_kind.is_none() {
         return output;
     }
     let validate = workspace.effective.validate;
@@ -448,6 +467,11 @@ pub(crate) fn lint_text(
     } else {
         language_syntax
     };
+    let file_kind = if path_kind.is_none() {
+        language_kind
+    } else {
+        None
+    };
     let linted = lint_source(
         source,
         path,
@@ -458,6 +482,7 @@ pub(crate) fn lint_text(
             fix,
             compute_edit_info: fix.is_none(),
             ignore_config_files,
+            file_kind,
             ..LintSettings::default()
         },
     );
@@ -647,5 +672,94 @@ mod tests {
         assert_eq!(warning.kind, ErrorKind::Config);
         assert!(!warning.is_error());
         assert_eq!(warning.message, "rules.x: deprecated");
+    }
+
+    #[test]
+    fn css_in_js_diagnostics_map_to_the_typescript_document() {
+        let folder = std::env::temp_dir();
+        let options = Options {
+            cwd: folder.clone(),
+            config: None,
+            config_basedir: None,
+            patch: oxstyle::LintPatch::default(),
+            custom_syntax: None,
+            quiet: false,
+            validate: true,
+            ignore_path: Vec::new(),
+            ignore_pattern: Vec::new(),
+            default_ignores: true,
+            ignore_files: true,
+            config_ignores: true,
+        };
+        let settings = Settings::from_json(&serde_json::json!({
+            "config": {
+                "cssInJs": { "callees": ["styled", "styled.*"] },
+                "rules": { "color-no-hex": true, "color-hex-length": "short" }
+            }
+        }))
+        .unwrap();
+        let (mut workspace, notices) = CachedWorkspace::build(&options, &settings, &folder);
+        assert!(
+            notices.is_empty(),
+            "{:?}",
+            notices.iter().map(|n| &n.message).collect::<Vec<_>>()
+        );
+        let source = "const Button = styled.button`\n  color: #fff;\n  padding: ${x}px;\n`;";
+        let path = folder.join("Button.tsx");
+        let output = lint_text(
+            &mut workspace,
+            &settings,
+            Some(&path),
+            "typescriptreact",
+            source,
+            None,
+        );
+        assert!(output.notices.is_empty());
+        assert_eq!(output.diagnostics.len(), 1);
+        let diagnostic = &output.diagnostics[0];
+        assert_eq!(
+            diagnostic.code,
+            Some(Code::String("color-no-hex".to_owned()))
+        );
+        assert_eq!(
+            diagnostic.message,
+            Message::String("Disallowed hex color \"#fff\" (color-no-hex)".to_owned())
+        );
+        assert_eq!(diagnostic.range.start.line, 1);
+        assert_eq!(diagnostic.range.start.character, 9);
+        assert_eq!(diagnostic.range.end.line, 1);
+        assert_eq!(diagnostic.range.end.character, 13);
+
+        // Pathless documents use the language id to select script extraction.
+        let output = lint_text(
+            &mut workspace,
+            &settings,
+            None,
+            "typescriptreact",
+            source,
+            None,
+        );
+        assert_eq!(output.diagnostics.len(), 1);
+
+        // A fix on the JS/TS document leaves the template expression untouched.
+        let fix_settings = Settings::from_json(&serde_json::json!({
+            "config": {
+                "cssInJs": { "callees": ["styled.*"] },
+                "rules": { "color-hex-length": "short" }
+            }
+        }))
+        .unwrap();
+        let fixed = lint_text(
+            &mut workspace,
+            &fix_settings,
+            Some(&path),
+            "typescriptreact",
+            "const Button = styled.button`\n  color: #ffffff;\n  padding: ${x}px;\n`;",
+            Some(FixMode::Strict),
+        );
+        assert_eq!(
+            fixed.fixed.as_deref(),
+            Some("const Button = styled.button`\n  color: #fff;\n  padding: ${x}px;\n`;")
+        );
     }
 }

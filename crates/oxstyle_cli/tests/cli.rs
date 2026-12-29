@@ -525,6 +525,75 @@ fn max_warnings_notice_and_output_file_work_end_to_end() {
 }
 
 #[test]
+fn css_in_js_extracts_maps_and_fixes_typescript_templates() {
+    let dir = TempDir::new("css-in-js");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"cssInJs":{"callees":["styled","styled.*"]},"rules":{"color-no-hex":true}}"#,
+    );
+    let source = "import styled from \"styled-components\"\n\nconst Button = styled.button`\n  color: #fff;\n  padding: ${({ size }) => size ?? 8}px;\n`;\n";
+    write(dir.path(), "Button.tsx", source);
+    write(
+        dir.path(),
+        "other.tsx",
+        "const note = html`color: #fff;`;\n",
+    );
+
+    let output = run(dir.path(), &["--formatter", "json", "."]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr_text(&output));
+    let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+    let results = report.as_array().unwrap();
+    let warnings: Vec<&Value> = results
+        .iter()
+        .flat_map(|result| result["warnings"].as_array().unwrap())
+        .collect();
+    assert_eq!(warnings.len(), 1, "{report}");
+    let warning = warnings[0];
+    assert_eq!(warning["rule"], "color-no-hex");
+    assert_eq!(warning["line"], 4);
+    assert_eq!(warning["column"], 10);
+    assert_eq!(warning["endLine"], 4);
+    assert_eq!(warning["endColumn"], 14);
+
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"cssInJs":{"callees":["styled.*"]},"rules":{"color-hex-length":"short"}}"#,
+    );
+    let output = run(dir.path(), &["--fix", "Button.tsx"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let fixed = fs::read_to_string(dir.path().join("Button.tsx")).unwrap();
+    assert!(fixed.contains("  color: #fff;"), "{fixed}");
+    assert!(
+        fixed.contains("  padding: ${({ size }) => size ?? 8}px;"),
+        "{fixed}"
+    );
+
+    // Without cssInJs the same file is not extracted or reported on.
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"color-no-hex":true}}"#,
+    );
+    write(dir.path(), "Button.tsx", source);
+    let output = run(dir.path(), &["--formatter", "json", "Button.tsx"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let stderr = stderr_text(&output);
+    assert!(!stderr.contains("color-no-hex"), "{stderr}");
+    assert!(!stderr.contains("CssSyntaxError"), "{stderr}");
+    if !stderr.trim().is_empty() {
+        let report: Value = serde_json::from_str(&stderr).unwrap();
+        assert!(
+            report.as_array().is_some_and(|results| results
+                .iter()
+                .all(|result| result["warnings"].as_array().is_some_and(Vec::is_empty))),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn stdin_fix_restores_a_byte_order_mark() {
     let dir = TempDir::new("stdin-bom");
     write(
