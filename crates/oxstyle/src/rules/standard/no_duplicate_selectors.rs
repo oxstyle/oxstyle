@@ -122,13 +122,13 @@ impl CssRule for NoDuplicateSelectors {
         let AstKind::Stylesheet(stylesheet) = node.kind() else {
             return;
         };
-        let allocator = Allocator::default();
+        let mut allocator = Allocator::default();
         check_statements(
             stylesheet.statements,
             &[],
             false,
             &mut FxHashMap::default(),
-            &allocator,
+            &mut allocator,
             self,
             ctx,
         );
@@ -246,9 +246,10 @@ fn normalize_raw(raw: &str) -> String {
 }
 
 /// Normalizes a single selector string into a canonical form for duplicate comparison.
-fn normalize_selector(raw: &str, allocator: &Allocator) -> String {
+fn normalize_selector(raw: &str, allocator: &mut Allocator) -> String {
     let stripped = strip_outer_comments(raw);
     let source = stripped.as_ref();
+    allocator.reset();
     if let Ok(list) = ParserBuilder::new(allocator, source)
         .build()
         .parse::<SelectorList>()
@@ -379,7 +380,7 @@ fn check_selector_list(
     parents: &[String],
     has_non_standard_ancestor: bool,
     seen: &mut FxHashMap<String, usize>,
-    allocator: &Allocator,
+    allocator: &mut Allocator,
     rule: &NoDuplicateSelectors,
     ctx: &mut LintContext<'_>,
 ) -> Vec<String> {
@@ -542,7 +543,7 @@ fn check_statements(
     parents: &[String],
     has_non_standard_ancestor: bool,
     seen: &mut FxHashMap<String, usize>,
-    allocator: &Allocator,
+    allocator: &mut Allocator,
     rule: &NoDuplicateSelectors,
     ctx: &mut LintContext<'_>,
 ) {
