@@ -282,7 +282,7 @@ mod tests {
             rejected_message("@-webkit-keyframes"),
             (1, 1, 1, 19),
         )];
-        Tester::new(RULE_NAME, json!(true), &pass, &fail)
+        Tester::new(RULE_NAME, json!(true), pass, &fail)
             .with_custom_syntax("postcss-sass")
             .with_fix(true)
             .test();

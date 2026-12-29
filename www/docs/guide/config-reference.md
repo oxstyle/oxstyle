@@ -129,6 +129,7 @@ Built-in presets:
 | `stylelint-config-standard-scss` | none |
 | `stylelint-config-recommended-less` | none |
 | `stylelint-config-standard-less` | none |
+| `oxstyle:tailwind` | none |
 
 Missing packages and circular `extends` chains are configuration errors.
 
@@ -158,7 +159,7 @@ Missing packages and circular `extends` chains are configuration errors.
 | `extends` | no | Configurations applied before this override's own fields. |
 | `customSyntax` | no | Replaces the syntax used to parse matching files. |
 | `ignoreFiles` | no | Replaces the base `ignoreFiles` for matching files. |
-| `languageOptions` | no | Replaces the base `languageOptions` for matching files instead of merging. |
+| `languageOptions` | no | Merges syntax additions into the base `languageOptions` for matching files. |
 | `referenceFiles` | no | Replaces reference files for matching files. |
 | `plugins` | no | Built-in plugin entries accepted as in the base config. |
 | `defaultSeverity` | no | Severity override for matching files. |
@@ -217,7 +218,7 @@ A built-in syntax name used instead of extension detection for every linted file
 - `directionality.block` accepts `"top-to-bottom"`, `"bottom-to-top"`, `"left-to-right"` or `"right-to-left"`.
 - `directionality.inline` accepts `"left-to-right"` or `"right-to-left"`.
 
-Keys of `atRules`, `cssWideKeywords`, `properties` and `units` are lower-cased on load; `types` are kept as written. Unknown keys are errors. In an override, `languageOptions` replaces the base value entirely.
+Keys of `atRules`, `cssWideKeywords`, `properties` and `units` are lower-cased on load; `types` are kept as written. Unknown keys are errors. Across `extends` and overrides, `languageOptions.syntax` additions merge over the base definitions, with later entries winning on the same key; `directionality` keeps its base fields unless overridden. This lets project-specific additions extend a preset such as `oxstyle:tailwind` without dropping its syntax.
 
 Built-in rules consume custom at-rule names, CSS-wide keywords, custom property grammars, custom units, types, at-rule preludes, descriptors and directionality through `languageOptions`.
 

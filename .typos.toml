@@ -21,6 +21,8 @@ noet = "noet"
 [default.extend-words]
 # Malformed CSS tokens and short identifiers used as fixtures by rule tests.
 abd = "abd"
+alph = "alph"
+appply = "appply"
 ba = "ba"
 blok = "blok"
 displa = "displa"

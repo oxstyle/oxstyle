@@ -589,6 +589,84 @@ fn custom_syntax_sass_aliases_lint_indented_at_rules() {
 }
 
 #[test]
+fn tailwind_preset_json_config_lints_without_node_packages() {
+    let dir = TempDir::new("tailwind-preset");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{
+            "extends": "oxstyle:tailwind",
+            "rules": {
+                "at-rule-no-unknown": true,
+                "at-rule-descriptor-no-unknown": true,
+                "at-rule-descriptor-value-no-unknown": true,
+                "at-rule-prelude-no-invalid": true,
+                "property-no-unknown": true,
+                "function-no-unknown": true,
+                "declaration-property-value-no-unknown": true
+            }
+        }"#,
+    );
+    write(
+        dir.path(),
+        "fixture.css",
+        r#"@import "tailwindcss";
+@reference "./theme.css";
+@source "../src";
+
+@theme inline {
+  --color-mint-500: oklch(0.72 0.11 178);
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@utility tab-4 {
+  tab-size: 4;
+}
+
+.button {
+  @apply rounded-md bg-mint-500 px-4 py-2;
+  color: --alpha(var(--color-mint-500) / 50%);
+  padding: --spacing(4);
+}
+
+@variant dark {
+  .button {
+    color: var(--color-mint-500);
+  }
+}
+"#,
+    );
+
+    let output = run(dir.path(), &["fixture.css"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert!(output.stderr.is_empty(), "{}", stderr_text(&output));
+
+    write(
+        dir.path(),
+        "bad.css",
+        r#"@them {
+  --color-brand: red;
+}
+
+.button {
+  @appply px-4;
+  color: --alph(red / 50%);
+}
+"#,
+    );
+    let output = run(dir.path(), &["bad.css"]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = stderr_text(&output);
+    assert!(stderr.contains("Unknown at-rule \"@them\""), "{stderr}");
+    assert!(stderr.contains("Unknown at-rule \"@appply\""), "{stderr}");
+    assert!(
+        stderr.contains("Unknown value") && stderr.contains("for property \"color\""),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn stdin_fix_restores_a_byte_order_mark() {
     let dir = TempDir::new("stdin-bom");
     write(

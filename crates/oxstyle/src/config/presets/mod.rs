@@ -17,6 +17,7 @@ const RECOMMENDED_SCSS_JSON: &str = include_str!("recommended-scss.json");
 const STANDARD_SCSS_JSON: &str = include_str!("standard-scss.json");
 const RECOMMENDED_LESS_JSON: &str = include_str!("recommended-less.json");
 const STANDARD_LESS_JSON: &str = include_str!("standard-less.json");
+const TAILWIND_JSON: &str = include_str!("tailwind.json");
 
 #[derive(Clone, Copy)]
 pub(super) enum Preset {
@@ -27,6 +28,7 @@ pub(super) enum Preset {
     StandardScss,
     RecommendedLess,
     StandardLess,
+    Tailwind,
 }
 
 impl Preset {
@@ -40,6 +42,7 @@ impl Preset {
             Self::StandardScss => "standard-scss",
             Self::RecommendedLess => "recommended-less",
             Self::StandardLess => "standard-less",
+            Self::Tailwind => "tailwind",
         }
     }
 }
@@ -61,6 +64,7 @@ pub(super) fn lookup(name: &str) -> Option<Found> {
         "stylelint-config-standard-scss" => Preset::StandardScss,
         "stylelint-config-recommended-less" => Preset::RecommendedLess,
         "stylelint-config-standard-less" => Preset::StandardLess,
+        "oxstyle:tailwind" => Preset::Tailwind,
         _ => return None,
     };
     Some(Found { preset })
@@ -122,6 +126,7 @@ static RECOMMENDED_SCSS: PresetCell = PresetCell::new(RECOMMENDED_SCSS_JSON);
 static STANDARD_SCSS: PresetCell = PresetCell::new(STANDARD_SCSS_JSON);
 static RECOMMENDED_LESS: PresetCell = PresetCell::new(RECOMMENDED_LESS_JSON);
 static STANDARD_LESS: PresetCell = PresetCell::new(STANDARD_LESS_JSON);
+static TAILWIND: PresetCell = PresetCell::new(TAILWIND_JSON);
 
 fn file(preset: Preset) -> &'static PresetFile {
     match preset {
@@ -132,6 +137,7 @@ fn file(preset: Preset) -> &'static PresetFile {
         Preset::StandardScss => STANDARD_SCSS.get(),
         Preset::RecommendedLess => RECOMMENDED_LESS.get(),
         Preset::StandardLess => STANDARD_LESS.get(),
+        Preset::Tailwind => TAILWIND.get(),
     }
 }
 
@@ -156,7 +162,7 @@ mod tests {
     use super::*;
     use crate::rules::validate_setting;
 
-    const ALL_PRESETS: [Preset; 7] = [
+    const ALL_PRESETS: [Preset; 8] = [
         Preset::Recommended,
         Preset::Standard,
         Preset::Modern,
@@ -164,6 +170,7 @@ mod tests {
         Preset::StandardScss,
         Preset::RecommendedLess,
         Preset::StandardLess,
+        Preset::Tailwind,
     ];
 
     fn rules_of(preset: Preset) -> RuleSettings {
@@ -184,6 +191,7 @@ mod tests {
             Preset::StandardScss => STANDARD_SCSS_JSON,
             Preset::RecommendedLess => RECOMMENDED_LESS_JSON,
             Preset::StandardLess => STANDARD_LESS_JSON,
+            Preset::Tailwind => TAILWIND_JSON,
         }
     }
 
@@ -217,6 +225,40 @@ mod tests {
             value["languageOptions"]["directionality"],
             json!({ "block": "top-to-bottom", "inline": "left-to-right" })
         );
+    }
+
+    #[test]
+    fn tailwind_preset_defines_v4_syntax_and_compatibility_rules() {
+        let value = value(Preset::Tailwind);
+        assert_eq!(value["rules"]["import-notation"], json!("string"));
+        let language: crate::lint::LanguageOptions =
+            serde_json::from_value(value["languageOptions"].clone())
+                .expect("valid languageOptions");
+        for at_rule in [
+            "theme",
+            "source",
+            "utility",
+            "variant",
+            "custom-variant",
+            "apply",
+            "reference",
+            "config",
+            "plugin",
+        ] {
+            assert!(language.is_custom_at_rule(at_rule), "{at_rule}");
+        }
+        for function in ["--alpha(", "--spacing(", "theme("] {
+            assert!(
+                language
+                    .syntax
+                    .types
+                    .values()
+                    .any(|grammar| grammar.contains(function)),
+                "{function}"
+            );
+        }
+        assert!(!language.is_custom_at_rule("tailwind"));
+        assert!(!language.syntax.types.contains_key("screen()"));
     }
 
     #[test]
@@ -303,7 +345,7 @@ mod tests {
 
     #[test]
     fn lookup_knows_exactly_the_documented_names() {
-        let cases: [(&str, Option<&str>); 15] = [
+        let cases: [(&str, Option<&str>); 16] = [
             ("oxstyle:recommended", Some("recommended")),
             ("stylelint:recommended", Some("recommended")),
             ("stylelint-config-recommended", Some("recommended")),
@@ -323,6 +365,7 @@ mod tests {
             ),
             ("stylelint-config-standard-scss", Some("standard-scss")),
             ("stylelint-config-standard-less", Some("standard-less")),
+            ("oxstyle:tailwind", Some("tailwind")),
             ("stylelint-config-prettier", None),
             ("", None),
         ];

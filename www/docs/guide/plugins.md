@@ -59,5 +59,6 @@ Built-in presets include:
 - `stylelint-config-modern`
 - `stylelint-config-recommended-scss` and `stylelint-config-standard-scss`
 - `stylelint-config-recommended-less` and `stylelint-config-standard-less`
+- `oxstyle:tailwind` (see [Tailwind CSS v4](/guide/tailwind))
 
 See [Configuration](/guide/configuration) for `extends` behaviour and the [rules reference](/rules/) for every rule option.

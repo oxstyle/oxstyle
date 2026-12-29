@@ -171,7 +171,7 @@ mod tests {
             rejected_message("--missing"),
             (1, 9, 1, 18),
         )];
-        Tester::new("no-unknown-custom-media", json!(true), &pass, &fail)
+        Tester::new("no-unknown-custom-media", json!(true), pass, &fail)
             .with_custom_syntax("sugarss")
             .test();
     }

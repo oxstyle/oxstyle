@@ -81,12 +81,13 @@ Built-in presets include:
 - `stylelint-config-modern`
 - `stylelint-config-recommended-scss` and `stylelint-config-standard-scss`
 - `stylelint-config-recommended-less` and `stylelint-config-standard-less`
+- `oxstyle:tailwind` for Tailwind CSS v4 syntax
 
 Relative paths resolve against the config's directory or `--config-basedir`. Missing packages and cycles are errors.
 
 ### `overrides`
 
-`overrides` applies extra config to files matching `files` (a glob or list of globs). At least one non-negated glob is required. `name` is optional metadata. Rules merge over the base config, while `languageOptions`, `referenceFiles`, `customSyntax` and `ignoreFiles` replace the base value for matching files.
+`overrides` applies extra config to files matching `files` (a glob or list of globs). At least one non-negated glob is required. `name` is optional metadata. Rules merge over the base config, `languageOptions.syntax` additions merge over the base definitions, while `customSyntax`, `ignoreFiles` and `referenceFiles` replace the base value for matching files.
 
 ```json
 {
