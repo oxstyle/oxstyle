@@ -865,11 +865,14 @@ pub fn ascii_lowercase_cow(value: &str) -> Cow<'_, str> {
 /// `vendor.unprefixed(prop).toLowerCase()` with the `osx-` hack used by order rules.
 #[must_use]
 pub fn normalized_property_name(prop: &str) -> Cow<'_, str> {
-    let lower = ascii_lowercase_cow(vendor_unprefixed(prop));
-    if let Some(rest) = lower.strip_prefix("osx-") {
-        Cow::Owned(rest.to_owned())
-    } else {
-        lower
+    match ascii_lowercase_cow(vendor_unprefixed(prop)) {
+        Cow::Borrowed(lower) => Cow::Borrowed(lower.strip_prefix("osx-").unwrap_or(lower)),
+        Cow::Owned(mut lower) => {
+            if lower.starts_with("osx-") {
+                lower.drain(..4);
+            }
+            Cow::Owned(lower)
+        }
     }
 }
 
