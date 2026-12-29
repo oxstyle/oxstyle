@@ -295,9 +295,7 @@ impl fmt::Display for Description<'_, '_, '_> {
                 } else {
                     params
                 };
-                if let Some(pattern) =
-                    self.order
-                        .at_rule_pattern(name, Some(parameter), has_block)
+                if let Some(pattern) = self.order.at_rule_pattern(name, Some(parameter), has_block)
                 {
                     if pattern.has_block == Some(false) {
                         f.write_str("blockless ")?;

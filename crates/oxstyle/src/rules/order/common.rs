@@ -418,7 +418,7 @@ fn build_container_from<'a>(
         .get(inner_start as usize..inner_end as usize)
         .unwrap_or("");
     children.clear();
-    children.reserve(statements.len());
+    children.reserve(statements.len() + comments_in_range(comments, inner_start, inner_end).len());
     let mut cursor = inner_start;
     let body_limit = inner_end;
     for (i, statement) in statements.iter().enumerate() {
