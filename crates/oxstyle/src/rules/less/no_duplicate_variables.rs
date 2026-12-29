@@ -43,11 +43,12 @@ impl CssRule for LessNoDuplicateVariables {
 
     fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
         let tree = tree(ctx);
+        let mut variables: Vec<&'a str> = Vec::new();
         for (id, _) in tree.nodes.iter().enumerate().skip(1) {
             if !tree.nodes[id].is_rule() {
                 continue;
             }
-            let mut variables: Vec<String> = Vec::new();
+            variables.clear();
             for &child_id in &tree.nodes[id].children {
                 let Some(rule) = tree.nodes[child_id].at_rule() else {
                     continue;
@@ -61,18 +62,18 @@ impl CssRule for LessNoDuplicateVariables {
                         tree.word_span(child_id, rule.name),
                         format!("Unexpected Invalid variable  \"{}\"", rule.name),
                     );
-                } else if variables.iter().any(|name| name == rule.name) {
+                } else if variables.contains(&rule.name) {
                     ctx.report(
                         Self::NAME,
                         tree.word_span(child_id, rule.name),
                         format!("unexpected duplicate property in \"{}\"", rule.name),
                     );
                 } else {
-                    variables.push(rule.name.to_string());
+                    variables.push(rule.name);
                 }
             }
         }
-        let mut global_variables: Vec<String> = Vec::new();
+        let mut global_variables: Vec<&'a str> = Vec::new();
         for (id, _) in tree.nodes.iter().enumerate().skip(1) {
             if tree.nodes[id].parent != Some(0) {
                 continue;
@@ -89,14 +90,14 @@ impl CssRule for LessNoDuplicateVariables {
                     tree.word_span(id, rule.name),
                     format!("Unexpected Invalid variable  \"{}\"", rule.name),
                 );
-            } else if global_variables.iter().any(|name| name == rule.name) {
+            } else if global_variables.contains(&rule.name) {
                 ctx.report(
                     Self::NAME,
                     tree.word_span(id, rule.name),
                     format!("unexpected duplicate property in \"{}\"", rule.name),
                 );
             } else {
-                global_variables.push(rule.name.to_string());
+                global_variables.push(rule.name);
             }
         }
     }
