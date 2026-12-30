@@ -65,6 +65,7 @@ Next steps:
 - [Output formats](/guide/output-formats) for terminal, JSON, TAP, Unix, agent, GitHub and GitLab reports.
 - [Caching](/guide/caching) for repeated runs over large trees.
 - [Syntaxes & embedded styles](/guide/syntaxes) for CSS, PostCSS, SCSS, Sass, Less, Vue, Svelte, Astro and HTML.
+- [Tailwind CSS v4](/guide/tailwind) for the built-in `oxstyle:tailwind` syntax preset and external config path.
 
 ## References
 

@@ -85,8 +85,11 @@ impl ConfigFragment {
         for (name, setting) in &higher.rules {
             self.rules.insert(name.clone(), setting.clone());
         }
-        if higher.language_options.is_some() {
-            self.language_options.clone_from(&higher.language_options);
+        if let Some(higher_language_options) = &higher.language_options {
+            match &mut self.language_options {
+                Some(language_options) => language_options.merge(higher_language_options),
+                None => self.language_options = Some(higher_language_options.clone()),
+            }
         }
         if higher.reference_files.is_some() {
             self.reference_files.clone_from(&higher.reference_files);

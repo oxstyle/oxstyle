@@ -1214,6 +1214,549 @@ mod tests {
         }
     }
 
+    const TAILWIND_RULES: [&str; 7] = [
+        "at-rule-no-unknown",
+        "at-rule-descriptor-no-unknown",
+        "at-rule-descriptor-value-no-unknown",
+        "at-rule-prelude-no-invalid",
+        "property-no-unknown",
+        "function-no-unknown",
+        "declaration-property-value-no-unknown",
+    ];
+
+    const TAILWIND_ACTIVE_CSS: &str = r#"@import "tailwindcss";
+@reference "./theme.css";
+@source "../src";
+@source not "../src/vendor";
+@source inline("underline");
+
+@theme inline {
+  --color-mint-500: oklch(0.72 0.11 178);
+  --spacing: 0.25rem;
+}
+
+@theme static {
+  --font-display: "Satoshi", sans-serif;
+  --ease-fluid: cubic-bezier(0.3, 0, 0, 1);
+  --animate-fade-in-scale: fade-in-scale 0.3s ease-out;
+
+  @keyframes fade-in-scale {
+    0% {
+      opacity: 0;
+      transform: scale(0.95);
+    }
+
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@utility tab-4 {
+  tab-size: 4;
+}
+
+@utility content-auto {
+  content-visibility: auto;
+}
+
+@layer utilities {
+  .button {
+    @apply rounded-md bg-mint-500 px-4 py-2;
+    color: --alpha(var(--color-mint-500) / 50%);
+    padding: --spacing(4);
+    border-color: var(--color-mint-500);
+    background-color: --alpha(var(--color-mint-500) / 80%);
+    scroll-margin: --spacing(2);
+  }
+}
+
+@variant dark {
+  .button {
+    color: var(--color-mint-500);
+  }
+}
+
+@font-face {
+  font-family: "Inter";
+  font-weight: 400;
+  src: url("inter.woff2");
+}
+"#;
+
+    const TAILWIND_ACTIVE_INDENTED_SASS: &str = r#"@import "tailwindcss"
+@reference "./theme.css"
+@source "../src"
+@source not "../src/vendor"
+@source inline("underline")
+
+@theme inline
+  --color-mint-500: oklch(0.72 0.11 178)
+  --spacing: 0.25rem
+
+@theme static
+  --font-display: "Satoshi", sans-serif
+  --ease-fluid: cubic-bezier(0.3, 0, 0, 1)
+  --animate-fade-in-scale: fade-in-scale 0.3s ease-out
+
+  @keyframes fade-in-scale
+    0%
+      opacity: 0
+      transform: scale(0.95)
+
+    100%
+      opacity: 1
+      transform: scale(1)
+
+@custom-variant dark (&:where(.dark, .dark *))
+
+@utility tab-4
+  tab-size: 4
+
+@utility content-auto
+  content-visibility: auto
+
+@layer utilities
+  .button
+    @apply rounded-md bg-mint-500 px-4 py-2
+    color: --alpha(var(--color-mint-500) / 50%)
+    padding: --spacing(4)
+    border-color: var(--color-mint-500)
+    background-color: --alpha(var(--color-mint-500) / 80%)
+    scroll-margin: --spacing(2)
+
+@variant dark
+  .button
+    color: var(--color-mint-500)
+
+@font-face
+  font-family: "Inter"
+  font-weight: 400
+  src: url("inter.woff2")
+"#;
+
+    const TAILWIND_COMPAT_CSS: &str = r#"@import "tailwindcss";
+
+@config "../../tailwind.config.js";
+@plugin "./plugin.js";
+@plugin "@tailwindcss/typography";
+
+@theme {
+  --color-brand: oklch(0.72 0.11 178);
+}
+
+.button {
+  color: theme(--color-brand);
+  padding: theme(spacing.4);
+  margin: theme(--spacing-4);
+  font-family: theme(--font-display);
+}
+"#;
+
+    const TAILWIND_COMPAT_INDENTED_SASS: &str = r#"@import "tailwindcss"
+
+@config "../../tailwind.config.js"
+@plugin "./plugin.js"
+
+@theme
+  --color-brand: oklch(0.72 0.11 178)
+
+.button
+  color: theme(--color-brand)
+  padding: theme(spacing.4)
+  margin: theme(--spacing-4)
+  font-family: theme(--font-display)
+"#;
+
+    const TAILWIND_NEGATIVE_CSS: &str = r#":root {
+  --color-brand: red;
+}
+
+@them {
+  --color-mint-500: oklch(0.72 0.11 178);
+}
+
+@import "tailwindcss";
+
+.button {
+  @appply px-4;
+  color: --alph(var(--color-brand) / 50%);
+  line-height: them(--leading-tight);
+}
+"#;
+
+    const TAILWIND_NEGATIVE_INDENTED_SASS: &str = r#":root
+  --color-brand: red
+
+@them
+  --color-mint-500: oklch(0.72 0.11 178)
+
+@import "tailwindcss"
+
+.button
+  @appply px-4
+  color: --alph(var(--color-brand) / 50%)
+  line-height: them(--leading-tight)
+"#;
+
+    fn lint_with_config(
+        dir: &Path,
+        name: &str,
+        text: &str,
+        config: &serde_json::Value,
+        custom_syntax: Option<&str>,
+    ) -> Vec<crate::diagnostic::StylelintWarning> {
+        let mut value = config.clone();
+        if let Some(syntax) = custom_syntax {
+            value["customSyntax"] = json!(syntax);
+        }
+        let output = run(request(
+            dir,
+            RunInput::Code {
+                text: text.into(),
+                filename: Some(dir.join(name)),
+            },
+            RunConfig::Inline {
+                value,
+                basedir: Some(dir.to_path_buf()),
+            },
+        ))
+        .unwrap();
+        assert!(
+            output.config_issues.is_empty(),
+            "{name}: {:?}",
+            output.config_issues
+        );
+        output.files[0].linted.as_ref().unwrap().warnings.clone()
+    }
+
+    fn tailwind_false_positives(
+        warnings: &[crate::diagnostic::StylelintWarning],
+    ) -> Vec<(&'static str, String)> {
+        warnings
+            .iter()
+            .filter(|warning| {
+                TAILWIND_RULES.contains(&warning.rule) || warning.rule == "CssSyntaxError"
+            })
+            .map(|warning| (warning.rule, warning.text.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn tailwind_preset_accepts_active_and_compatibility_syntax_across_file_kinds() {
+        let dir = TempDir::new("tailwind-positive");
+        let config = json!({
+            "extends": ["stylelint-config-standard", "oxstyle:tailwind"],
+            "rules": { "function-no-unknown": true }
+        });
+        let embedded = |css: &str| {
+            format!("<template><div class=\"button\"></div></template>\n<style>\n{css}</style>\n")
+        };
+        let lint = |name: &str, text: &str, custom_syntax: Option<&str>| {
+            lint_with_config(dir.path(), name, text, &config, custom_syntax)
+        };
+        let assert_clean = |label: &str, warnings: &[crate::diagnostic::StylelintWarning]| {
+            let false_positives = tailwind_false_positives(warnings);
+            assert!(
+                false_positives.is_empty(),
+                "{label}: {false_positives:?} all={warnings:?}"
+            );
+        };
+
+        for (fixture, css, indented) in [
+            ("active", TAILWIND_ACTIVE_CSS, TAILWIND_ACTIVE_INDENTED_SASS),
+            ("compat", TAILWIND_COMPAT_CSS, TAILWIND_COMPAT_INDENTED_SASS),
+        ] {
+            for name in ["fixture.css", "fixture.scss", "fixture.less"] {
+                let warnings = lint(name, css, None);
+                assert_clean(&format!("{fixture} {name}"), &warnings);
+            }
+            for alias in [
+                "css",
+                "postcss",
+                "postcss-safe-parser",
+                "scss",
+                "postcss-scss",
+                "less",
+                "postcss-less",
+            ] {
+                let warnings = lint("fixture.css", css, Some(alias));
+                assert_clean(&format!("{fixture} {alias}"), &warnings);
+            }
+            for alias in ["sass", "sugarss", "postcss-sass"] {
+                let warnings = lint("fixture.css", indented, Some(alias));
+                assert_clean(&format!("{fixture} {alias}"), &warnings);
+            }
+            for name in ["fixture.sass", "fixture.sss", "fixture.sugarss"] {
+                let warnings = lint(name, indented, None);
+                assert_clean(&format!("{fixture} {name}"), &warnings);
+            }
+            for name in [
+                "fixture.vue",
+                "fixture.svelte",
+                "fixture.astro",
+                "fixture.html",
+            ] {
+                let warnings = lint(name, &embedded(css), None);
+                assert_clean(&format!("{fixture} {name}"), &warnings);
+            }
+        }
+    }
+
+    #[test]
+    fn tailwind_preset_still_reports_typos_across_file_kinds() {
+        let dir = TempDir::new("tailwind-negative");
+        let config = json!({
+            "extends": ["stylelint-config-standard", "oxstyle:tailwind"],
+            "rules": { "function-no-unknown": true }
+        });
+        let embedded = |css: &str| {
+            format!("<template><div class=\"button\"></div></template>\n<style>\n{css}</style>\n")
+        };
+        let lint = |name: &str, text: &str, custom_syntax: Option<&str>| {
+            lint_with_config(dir.path(), name, text, &config, custom_syntax)
+        };
+        let assert_typos = |label: &str, warnings: &[crate::diagnostic::StylelintWarning]| {
+            let rules: Vec<&str> = warnings.iter().map(|warning| warning.rule).collect();
+            assert!(
+                rules
+                    .iter()
+                    .filter(|&&rule| rule == "at-rule-no-unknown")
+                    .count()
+                    >= 2,
+                "{label}: {warnings:?}"
+            );
+            assert!(
+                rules.contains(&"declaration-property-value-no-unknown"),
+                "{label}: {warnings:?}"
+            );
+            assert!(
+                rules.contains(&"function-no-unknown"),
+                "{label}: {warnings:?}"
+            );
+        };
+
+        for name in ["bad.css", "bad.scss", "bad.less"] {
+            assert_typos(name, &lint(name, TAILWIND_NEGATIVE_CSS, None));
+        }
+        for alias in [
+            "css",
+            "postcss",
+            "postcss-safe-parser",
+            "scss",
+            "postcss-scss",
+            "less",
+            "postcss-less",
+        ] {
+            assert_typos(alias, &lint("bad.css", TAILWIND_NEGATIVE_CSS, Some(alias)));
+        }
+        for alias in ["sass", "sugarss", "postcss-sass"] {
+            assert_typos(
+                alias,
+                &lint("bad.css", TAILWIND_NEGATIVE_INDENTED_SASS, Some(alias)),
+            );
+        }
+        for name in ["bad.sass", "bad.sss", "bad.sugarss"] {
+            assert_typos(name, &lint(name, TAILWIND_NEGATIVE_INDENTED_SASS, None));
+        }
+        for name in ["bad.vue", "bad.svelte", "bad.astro", "bad.html"] {
+            assert_typos(name, &lint(name, &embedded(TAILWIND_NEGATIVE_CSS), None));
+        }
+    }
+
+    #[test]
+    fn tailwind_preset_leaves_v3_only_syntax_unknown() {
+        let dir = TempDir::new("tailwind-v3-only");
+        let config = json!({
+            "extends": ["stylelint-config-standard", "oxstyle:tailwind"],
+            "rules": { "function-no-unknown": true }
+        });
+        let warnings = lint_with_config(
+            dir.path(),
+            "v3.css",
+            "@tailwind utilities;\n.a { color: screen(md); }\n",
+            &config,
+            None,
+        );
+        let rules: Vec<&str> = warnings.iter().map(|warning| warning.rule).collect();
+        assert!(rules.contains(&"at-rule-no-unknown"), "{warnings:?}");
+        assert!(rules.contains(&"function-no-unknown"), "{warnings:?}");
+    }
+
+    #[test]
+    fn tailwind_preset_merges_language_options_and_overrides() {
+        let dir = TempDir::new("tailwind-language-options");
+        let config = json!({
+            "extends": ["oxstyle:tailwind"],
+            "languageOptions": {
+                "syntax": {
+                    "atRules": {
+                        "custom-at": {
+                            "prelude": "<string>",
+                            "descriptors": { "custom-desc": "<color>" }
+                        }
+                    },
+                    "cssWideKeywords": ["my-global"],
+                    "properties": { "custom-prop": "<length>" },
+                    "types": { "custom-type()": "custom-type( <length> )" },
+                    "units": { "length": ["rpx"] }
+                }
+            },
+            "rules": {
+                "at-rule-no-unknown": true,
+                "at-rule-descriptor-no-unknown": true,
+                "at-rule-descriptor-value-no-unknown": true,
+                "at-rule-prelude-no-invalid": true,
+                "property-no-unknown": true,
+                "function-no-unknown": true,
+                "declaration-property-value-no-unknown": true,
+                "unit-no-unknown": true
+            },
+            "overrides": [{
+                "files": ["*.override.css"],
+                "languageOptions": {
+                    "syntax": {
+                        "atRules": {
+                            "override-at": { "prelude": "inline" }
+                        },
+                        "properties": { "override-prop": "<color>" },
+                        "units": { "length": ["rpx2"] }
+                    }
+                }
+            }]
+        });
+        let base = r#"@theme {
+  --color-brand: oklch(0.72 0.11 178);
+}
+
+@custom-at "custom" {
+  custom-desc: oklch(0.72 0.11 178);
+}
+
+.button {
+  @apply px-4;
+  color: --alpha(var(--color-brand) / 50%);
+  padding: --spacing(4);
+  custom-prop: 10rpx;
+  outline: custom-type(10rpx);
+  margin: my-global;
+}
+"#;
+        let base_warnings = lint_with_config(dir.path(), "base.css", base, &config, None);
+        assert!(base_warnings.is_empty(), "{base_warnings:?}");
+
+        let overridden = format!(
+            "{base}\n@override-at inline;\n\n.override {{\n  margin: 10rpx2;\n  override-prop: red;\n}}\n"
+        );
+        let override_warnings =
+            lint_with_config(dir.path(), "base.override.css", &overridden, &config, None);
+        assert!(override_warnings.is_empty(), "{override_warnings:?}");
+    }
+
+    #[test]
+    fn external_tailwind_config_loads_through_node_and_matches_the_preset() {
+        let dir = TempDir::new("tailwind-external");
+        let package_dir = dir
+            .path()
+            .join("node_modules")
+            .join("@dreamsicle.io")
+            .join("stylelint-config-tailwindcss");
+        fs::create_dir_all(package_dir.join("dist")).unwrap();
+        fs::write(
+            package_dir.join("package.json"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/fixtures/tailwind-config-tailwindcss-1.3.2/package.json"
+            )),
+        )
+        .unwrap();
+        fs::write(
+            package_dir.join("dist/stylelint.config.mjs"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/fixtures/tailwind-config-tailwindcss-1.3.2/dist/stylelint.config.mjs"
+            )),
+        )
+        .unwrap();
+        let config_path = dir.path().join("oxstyle.config.mjs");
+        fs::write(
+            &config_path,
+            r#"export default {
+  extends: ["stylelint-config-standard", "@dreamsicle.io/stylelint-config-tailwindcss"],
+  rules: { "function-no-unknown": true },
+};
+"#,
+        )
+        .unwrap();
+
+        let (loaded, issues) =
+            crate::config::Config::from_file(&config_path).expect("loads external config");
+        assert!(issues.is_empty(), "{issues:?}");
+        let printed = loaded.print_value(&dir.path().join("active.css"));
+        assert_eq!(printed["rules"]["import-notation"], json!(["string"]));
+        assert_eq!(
+            printed["rules"]["nesting-selector-no-missing-scoping-root"],
+            json!([true, { "ignoreAtRules": ["custom-variant", "utility"] }])
+        );
+        assert_eq!(
+            printed["rules"]["no-invalid-position-declaration"],
+            json!([true, { "ignoreAtRules": ["utility"] }])
+        );
+
+        let warnings = lint_with_config(
+            dir.path(),
+            "active.css",
+            TAILWIND_ACTIVE_CSS,
+            &json!({
+                "extends": ["stylelint-config-standard", "oxstyle:tailwind"],
+                "rules": { "function-no-unknown": true }
+            }),
+            None,
+        );
+        let external_output = run(request(
+            dir.path(),
+            RunInput::Code {
+                text: TAILWIND_ACTIVE_CSS.into(),
+                filename: Some(dir.path().join("active.css")),
+            },
+            RunConfig::File {
+                path: Some(config_path),
+                basedir: Some(dir.path().to_path_buf()),
+            },
+        ))
+        .unwrap();
+        assert!(
+            external_output.config_issues.is_empty(),
+            "{:?}",
+            external_output.config_issues
+        );
+        let external_warnings = &external_output.files[0].linted.as_ref().unwrap().warnings;
+        let signature = |warnings: &[crate::diagnostic::StylelintWarning]| {
+            warnings
+                .iter()
+                .map(|warning| {
+                    (
+                        warning.line,
+                        warning.column,
+                        warning.end_line,
+                        warning.end_column,
+                        warning.rule,
+                        warning.severity,
+                        warning.text.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(signature(external_warnings), signature(&warnings));
+        assert!(
+            tailwind_false_positives(external_warnings).is_empty(),
+            "{external_warnings:?}"
+        );
+    }
+
     #[test]
     fn reference_files_are_loaded_for_rules_and_follow_overrides() {
         let dir = TempDir::new("reference-files");

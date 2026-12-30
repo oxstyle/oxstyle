@@ -270,7 +270,7 @@ pub struct DirectionalityOptions {
     pub inline: Option<String>,
 }
 
-/// `languageOptions`. A file override replaces the whole value; nothing is merged.
+/// `languageOptions`. Syntax additions merge across extended configs and overrides.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct LanguageOptions {
@@ -279,6 +279,108 @@ pub struct LanguageOptions {
 }
 
 impl LanguageOptions {
+    /// Merges `higher` onto `self`: syntax additions accumulate and `higher` wins on
+    /// conflicting keys. Overrides and configs that extend a preset can add project
+    /// definitions without dropping the preset's syntax.
+    pub(crate) fn merge(&mut self, higher: &Self) {
+        for (name, rule) in &higher.syntax.at_rules {
+            if let Some(existing) = self.syntax.at_rules.get_mut(name) {
+                if rule.comment.is_some() {
+                    existing.comment.clone_from(&rule.comment);
+                }
+                if rule.prelude.is_some() {
+                    existing.prelude.clone_from(&rule.prelude);
+                }
+                for (key, grammar) in &rule.descriptors {
+                    existing.descriptors.insert(key.clone(), grammar.clone());
+                }
+            } else {
+                self.syntax.at_rules.insert(name.clone(), rule.clone());
+            }
+        }
+        self.syntax
+            .css_wide_keywords
+            .extend(higher.syntax.css_wide_keywords.iter().cloned());
+        self.syntax.properties.extend(
+            higher
+                .syntax
+                .properties
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+        self.syntax.types.extend(
+            higher
+                .syntax
+                .types
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+        for (category, units) in &higher.syntax.units {
+            let entry = self.syntax.units.entry(category.clone()).or_default();
+            for unit in units {
+                if !entry.contains(unit) {
+                    entry.push(unit.clone());
+                }
+            }
+        }
+        self.syntax
+            .all_custom_units
+            .extend(higher.syntax.all_custom_units.iter().cloned());
+
+        self.syntax.compiled.types.extend(
+            higher
+                .syntax
+                .compiled
+                .types
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+        self.syntax.compiled.properties.extend(
+            higher
+                .syntax
+                .compiled
+                .properties
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+        for name in higher.syntax.compiled.properties.keys() {
+            if higher.syntax.compiled.extending_properties.contains(name) {
+                self.syntax
+                    .compiled
+                    .extending_properties
+                    .insert(name.clone());
+            } else {
+                self.syntax.compiled.extending_properties.remove(name);
+            }
+        }
+        for (name, rule) in &higher.syntax.compiled.at_rules {
+            if let Some(existing) = self.syntax.compiled.at_rules.get_mut(name) {
+                if rule.prelude.is_some() {
+                    existing.prelude.clone_from(&rule.prelude);
+                }
+                for (key, grammar) in &rule.descriptors {
+                    existing.descriptors.insert(key.clone(), grammar.clone());
+                }
+            } else {
+                self.syntax
+                    .compiled
+                    .at_rules
+                    .insert(name.clone(), rule.clone());
+            }
+        }
+
+        if higher.directionality.block.is_some() {
+            self.directionality
+                .block
+                .clone_from(&higher.directionality.block);
+        }
+        if higher.directionality.inline.is_some() {
+            self.directionality
+                .inline
+                .clone_from(&higher.directionality.inline);
+        }
+    }
+
     /// Whether `name` (with or without a leading `@`) is a custom at-rule.
     #[must_use]
     pub fn is_custom_at_rule(&self, name: &str) -> bool {
@@ -688,6 +790,72 @@ mod language_tests {
         assert!(!lang.is_custom_at_rule_descriptor("x", "y"));
         assert!(!lang.is_custom_css_wide_keyword("initial"));
         assert!(!lang.is_custom_property_name("--x"));
+    }
+
+    #[test]
+    fn merge_accumulates_syntax_additions_and_higher_wins_conflicts() {
+        let mut base = parse(json!({
+            "syntax": {
+                "atRules": {
+                    "theme": { "prelude": "inline" },
+                    "custom-at": {
+                        "prelude": "<string>",
+                        "descriptors": { "one": "<number>" }
+                    }
+                },
+                "cssWideKeywords": ["base-keyword"],
+                "properties": { "color": "<color>", "base-prop": "<length>" },
+                "types": { "base-type": "<number>", "shared-type": "<number>" },
+                "units": { "length": ["rpx"] }
+            },
+            "directionality": { "block": "top-to-bottom", "inline": "left-to-right" }
+        }));
+        let higher = parse(json!({
+            "syntax": {
+                "atRules": {
+                    "theme": { "prelude": "inline | static" },
+                    "custom-at": { "descriptors": { "two": "<color>" } },
+                    "override-at": { "prelude": "<any-value>" }
+                },
+                "cssWideKeywords": ["higher-keyword"],
+                "properties": { "shared-type": "<color>" },
+                "types": { "shared-type": "<length>", "higher-type": "<string>" },
+                "units": { "length": ["rpx", "upx"], "angle": ["turnx"] }
+            },
+            "directionality": { "block": "left-to-right", "inline": "top-to-bottom" }
+        }));
+        base.merge(&higher);
+
+        assert_eq!(
+            base.syntax.at_rules["theme"].prelude.as_deref(),
+            Some("inline | static")
+        );
+        assert_eq!(
+            base.syntax.at_rules["custom-at"].prelude.as_deref(),
+            Some("<string>")
+        );
+        assert_eq!(base.syntax.at_rules["custom-at"].descriptors.len(), 2);
+        assert_eq!(
+            base.syntax.at_rules["override-at"].prelude.as_deref(),
+            Some("<any-value>")
+        );
+        assert!(base.is_custom_css_wide_keyword("base-keyword"));
+        assert!(base.is_custom_css_wide_keyword("higher-keyword"));
+        assert_eq!(base.syntax.properties["shared-type"], "<color>");
+        assert_eq!(base.syntax.types["shared-type"], "<length>");
+        assert_eq!(base.syntax.units["length"], ["rpx", "upx"]);
+        assert!(base.is_custom_unit("upx") && base.is_custom_unit("turnx"));
+        assert_eq!(base.directionality.block.as_deref(), Some("left-to-right"));
+        assert_eq!(base.directionality.inline.as_deref(), Some("top-to-bottom"));
+        assert!(base.syntax.compiled.types.contains_key("higher-type"));
+        assert!(
+            base.syntax
+                .compiled
+                .at_rules
+                .get("theme")
+                .and_then(|rule| rule.prelude.as_ref())
+                .is_some()
+        );
     }
 
     #[test]

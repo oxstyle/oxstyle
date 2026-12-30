@@ -39,6 +39,7 @@ const guideSidebar = [
       { text: 'Output formats', link: '/guide/output-formats' },
       { text: 'Caching', link: '/guide/caching' },
       { text: 'Syntaxes & embedded styles', link: '/guide/syntaxes' },
+      { text: 'Tailwind CSS v4', link: '/guide/tailwind' },
     ],
   },
 

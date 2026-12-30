@@ -1,0 +1,260 @@
+{
+  "languageOptions": {
+    "syntax": {
+      "types": {
+        "--alpha()": "--alpha( <color> / <percentage> )",
+        "--spacing()": "--spacing( <number> )",
+        "tailwindcss-color": "<color> | <--alpha()> | <theme()>",
+        "tailwindcss-length": "<length> | <--spacing()> | <theme()>",
+        "angular-color-stop": "<tailwindcss-color> <color-stop-angle>?",
+        "blur()": "blur( <tailwindcss-length>? )",
+        "cf-final-image": "<image>|<tailwindcss-color>",
+        "color()": "color( [from <tailwindcss-color>]? [<custom-params>|[<predefined-rgb> [<number>|<percentage>|r|g|b|alpha|none]{3} [/ [<alpha-value>|r|g|b|alpha|none]]?]|[<xyz-space> [<number>|<percentage>|x|y|z|alpha|none]{3} [/ [<alpha-value>|x|y|z|alpha|none]]?]] )",
+        "color-mix()": "color-mix( <color-interpolation-method>? , [<tailwindcss-color>&&<percentage [0,100]>?]# )",
+        "drop-shadow()": "drop-shadow( [<tailwindcss-color>?&&<tailwindcss-length>{2,3}] )",
+        "hwb()": "hwb( [from <tailwindcss-color>]? [<hue>|h|w|b|alpha|none] [<percentage>|<number>|h|w|b|alpha|none] [<percentage>|<number>|h|w|b|alpha|none] [/ [<alpha-value>|h|w|b|alpha|none]]? )",
+        "image()": "image( <image-tags>? [<image-src>? , <tailwindcss-color>?]! )",
+        "lab()": "lab( [from <tailwindcss-color>]? [<percentage>|<number>|l|a|b|alpha|none] [<percentage>|<number>|l|a|b|alpha|none] [<percentage>|<number>|l|a|b|alpha|none] [/ [<alpha-value>|l|a|b|alpha|none]]? )",
+        "lch()": "lch( [from <tailwindcss-color>]? [<percentage>|<number>|l|c|h|alpha|none] [<percentage>|<number>|l|c|h|alpha|none] [<hue>|l|c|h|alpha|none] [/ [<alpha-value>|l|c|h|alpha|none]]? )",
+        "length-percentage": "[<tailwindcss-length>|<percentage>]",
+        "line-width": "<tailwindcss-length [0,∞]>|hairline|thin|medium|thick",
+        "linear-color-stop": "<tailwindcss-color> <color-stop-length>?",
+        "oklab()": "oklab( [from <tailwindcss-color>]? [<percentage>|<number>|l|a|b|alpha|none] [<percentage>|<number>|l|a|b|alpha|none] [<percentage>|<number>|l|a|b|alpha|none] [/ [<alpha-value>|l|a|b|alpha|none]]? )",
+        "oklch()": "oklch( [from <tailwindcss-color>]? [<percentage>|<number>|l|c|h|alpha|none] [<percentage>|<number>|l|c|h|alpha|none] [<hue>|l|c|h|alpha|none] [/ [<alpha-value>|l|c|h|alpha|none]]? )",
+        "outline-radius": "<tailwindcss-length>|<percentage>",
+        "paint": "none|<tailwindcss-color>|<url> [none|<tailwindcss-color>]?|context-fill|context-stroke|<image>|<svg-paint>",
+        "perspective()": "perspective( [<tailwindcss-length [0,∞]>|none] )",
+        "polygon()": "polygon( <'fill-rule'>? [round <tailwindcss-length>]? , [<length-percentage> <length-percentage>]# )",
+        "radial-size": "<radial-extent>|<tailwindcss-length [0,∞]>|<length-percentage [0,∞]>{2}",
+        "shadow": "<tailwindcss-color>?&&[<tailwindcss-length>{2} [<tailwindcss-length [0,∞]> <tailwindcss-length>?]?]&&inset?",
+        "shadow-t": "[<tailwindcss-length>{2,3}&&<tailwindcss-color>?]",
+        "size": "closest-side|farthest-side|closest-corner|farthest-corner|<tailwindcss-length>|<length-percentage>{2}",
+        "translate3d()": "translate3d( <length-percentage> , <length-percentage> , <tailwindcss-length> )",
+        "translateZ()": "translateZ( <tailwindcss-length> )",
+        "-legacy-radial-gradient-arguments": "[<position> ,]? [[[<-legacy-radial-gradient-shape>||<-legacy-radial-gradient-size>]|[<tailwindcss-length>|<percentage>]{2}] ,]? <color-stop-list>",
+        "-webkit-gradient-color-stop": "from( <tailwindcss-color> )|color-stop( [<number-zero-one>|<percentage>] , <tailwindcss-color> )|to( <tailwindcss-color> )",
+        "-webkit-gradient-radius": "<tailwindcss-length>|<percentage>",
+        "bottom": "<tailwindcss-length>|auto",
+        "left": "<tailwindcss-length>|auto",
+        "right": "<tailwindcss-length>|auto",
+        "svg-length": "<percentage>|<tailwindcss-length>|<number>",
+        "top": "<tailwindcss-length>|auto",
+        "alpha()": "alpha( from <tailwindcss-color> / [<alpha-value>|alpha|none] )",
+        "auto-repeat-line-color": "repeat( auto , [<tailwindcss-color>]# )",
+        "cf-image": "[<image>|<tailwindcss-color>]&&<percentage [0,100]>?",
+        "color-interpolate()": "color-interpolate( [<progress-source>&&[by <easing-function>]?&&<easing-function>?&&<color-interpolation-method>?] , <input-position>{1,2} : <tailwindcss-color> , [[<easing-function>||<color-interpolation-method>]? , <input-position>{1,2} : <tailwindcss-color>]#? )",
+        "color-layers()": "color-layers( [<blend-mode> ,]? <tailwindcss-color># )",
+        "color-stripe": "<tailwindcss-color>&&[<length-percentage>|<flex>]?",
+        "contrast-color()": "contrast-color( <tailwindcss-color> )",
+        "gap-rule": "<line-width>||<line-style>||<tailwindcss-color>",
+        "hdr-color()": "color-hdr( [<tailwindcss-color>&&<number [0,∞]>?]#{2} )",
+        "ictcp()": "ictcp( [from <tailwindcss-color>]? [<percentage>|<number>|none] [<percentage>|<number>|none] [<percentage>|<number>|none] [/ [<alpha-value>|none]]? )",
+        "jzazbz()": "jzazbz( [from <tailwindcss-color>]? [<percentage>|<number>|none] [<percentage>|<number>|none] [<percentage>|<number>|none] [/ [<alpha-value>|none]]? )",
+        "jzczhz()": "jzczhz( [from <tailwindcss-color>]? [<percentage>|<number>|none] [<percentage>|<number>|none] [<hue>|none] [/ [<alpha-value>|none]]? )",
+        "light-dark-color": "light-dark( <tailwindcss-color> , <tailwindcss-color> )",
+        "line-color-or-repeat": "[<tailwindcss-color>|<repeat-line-color>]",
+        "modern-hsl-syntax": "hsl( [from <tailwindcss-color>]? [<hue>|h|s|l|alpha|none] [<percentage>|<number>|h|s|l|alpha|none] [<percentage>|<number>|h|s|l|alpha|none] [/ [<alpha-value>|h|s|l|alpha|none]]? )",
+        "modern-hsla-syntax": "hsla( [from <tailwindcss-color>]? [<hue>|h|s|l|alpha|none] [<percentage>|<number>|h|s|l|alpha|none] [<percentage>|<number>|h|s|l|alpha|none] [/ [<alpha-value>|h|s|l|alpha|none]]? )",
+        "modern-rgb-syntax": "rgb( [from <tailwindcss-color>]? [<number>|<percentage>|r|g|b|alpha|none]{3} [/ [<alpha-value>|r|g|b|alpha|none]]? )",
+        "modern-rgba-syntax": "rgba( [from <tailwindcss-color>]? [<number>|<percentage>|r|g|b|alpha|none]{3} [/ [<alpha-value>|r|g|b|alpha|none]]? )",
+        "repeat-line-color": "repeat( [<integer [1,∞]>] , [<tailwindcss-color>]# )",
+        "snap-block()": "snap-block( <tailwindcss-length> , [start|end|near]? )",
+        "snap-inline()": "snap-inline( <tailwindcss-length> , [left|right|near]? )",
+        "source-size-value": "<tailwindcss-length>|auto",
+        "spread-shadow": "<'box-shadow-color'>?&&[[none|<tailwindcss-length>{2}] [<'box-shadow-blur'> <'box-shadow-spread'>?]?]&&<'box-shadow-position'>?",
+        "theme()": "theme( <any-value> )"
+      },
+      "properties": {
+        "-ms-hyphenate-limit-zone": "<percentage>|<tailwindcss-length>",
+        "-ms-scroll-limit-x-max": "auto|<tailwindcss-length>",
+        "-ms-scroll-limit-x-min": "<tailwindcss-length>",
+        "-ms-scroll-limit-y-max": "auto|<tailwindcss-length>",
+        "-ms-scroll-limit-y-min": "<tailwindcss-length>",
+        "-ms-scrollbar-3dlight-color": "<tailwindcss-color>",
+        "-ms-scrollbar-arrow-color": "<tailwindcss-color>",
+        "-ms-scrollbar-base-color": "<tailwindcss-color>",
+        "-ms-scrollbar-darkshadow-color": "<tailwindcss-color>",
+        "-ms-scrollbar-face-color": "<tailwindcss-color>",
+        "-ms-scrollbar-highlight-color": "<tailwindcss-color>",
+        "-ms-scrollbar-shadow-color": "<tailwindcss-color>",
+        "-ms-scrollbar-track-color": "<tailwindcss-color>",
+        "-ms-wrap-margin": "<tailwindcss-length>",
+        "-moz-border-bottom-colors": "<tailwindcss-color>+|none",
+        "-moz-border-left-colors": "<tailwindcss-color>+|none",
+        "-moz-border-right-colors": "<tailwindcss-color>+|none",
+        "-moz-border-top-colors": "<tailwindcss-color>+|none",
+        "-webkit-border-before": "<'border-width'>||<'border-style'>||<tailwindcss-color>",
+        "-webkit-border-before-color": "<tailwindcss-color>",
+        "-webkit-box-reflect": "[above|below|right|left]? <tailwindcss-length>? <image>?",
+        "-webkit-tap-highlight-color": "<tailwindcss-color>",
+        "-webkit-text-fill-color": "<tailwindcss-color>",
+        "-webkit-text-stroke": "<tailwindcss-length>||<tailwindcss-color>",
+        "-webkit-text-stroke-color": "<tailwindcss-color>",
+        "-webkit-text-stroke-width": "<tailwindcss-length>",
+        "accent-color": "auto|<tailwindcss-color>",
+        "background-color": "<tailwindcss-color>",
+        "border": "<line-width>||<line-style>||<tailwindcss-color>",
+        "border-block-end": "<line-width>||<line-style>||<tailwindcss-color>",
+        "border-block-end-color": "<tailwindcss-color>|<image-1D>",
+        "border-block-start": "<line-width>||<line-style>||<tailwindcss-color>",
+        "border-block-start-color": "<tailwindcss-color>|<image-1D>",
+        "border-bottom": "<line-width>||<line-style>||<tailwindcss-color>",
+        "border-bottom-color": "<tailwindcss-color>|<image-1D>",
+        "border-color": "[<tailwindcss-color>|<image-1D>]{1,4}",
+        "border-image-outset": "[<tailwindcss-length [0,∞]>|<number [0,∞]>]{1,4}",
+        "border-inline-end": "<line-width>||<line-style>||<tailwindcss-color>",
+        "border-inline-end-color": "<tailwindcss-color>|<image-1D>",
+        "border-inline-start": "<line-width>||<line-style>||<tailwindcss-color>",
+        "border-inline-start-color": "<tailwindcss-color>|<image-1D>",
+        "border-left": "<line-width>||<line-style>||<tailwindcss-color>",
+        "border-left-color": "<tailwindcss-color>|<image-1D>",
+        "border-right": "<line-width>||<line-style>||<tailwindcss-color>",
+        "border-right-color": "<tailwindcss-color>|<image-1D>",
+        "border-spacing": "<tailwindcss-length [0,∞]>{1,2}",
+        "border-top": "<line-width>||<line-style>||<tailwindcss-color>",
+        "border-top-color": "<tailwindcss-color>|<image-1D>",
+        "caret-color": "auto|<tailwindcss-color> [auto|<tailwindcss-color>]?",
+        "color": "<tailwindcss-color>",
+        "column-height": "auto|<tailwindcss-length [0,∞]>",
+        "contain-intrinsic-block-size": "auto? [none|<tailwindcss-length [0,∞]>]",
+        "contain-intrinsic-height": "auto? [none|<tailwindcss-length [0,∞]>]",
+        "contain-intrinsic-inline-size": "auto? [none|<tailwindcss-length [0,∞]>]",
+        "contain-intrinsic-size": "[auto? [none|<tailwindcss-length [0,∞]>]]{1,2}",
+        "contain-intrinsic-width": "auto? [none|<tailwindcss-length [0,∞]>]",
+        "float": "left|right|none|inline-start|inline-end|block-start|block-end|snap-block|snap-block( <tailwindcss-length> , [start|end|near]? )|snap-inline|snap-inline( <tailwindcss-length> , [left|right|near]? )|top|bottom|footnote",
+        "flood-color": "<tailwindcss-color>",
+        "font-smooth": "auto|never|always|<absolute-size>|<tailwindcss-length>",
+        "lighting-color": "<tailwindcss-color>",
+        "line-height-step": "<tailwindcss-length [0,∞]>",
+        "outline-offset": "<tailwindcss-length>",
+        "overflow-clip-margin": "<visual-box>||<tailwindcss-length>",
+        "perspective": "none|<tailwindcss-length [0,∞]>",
+        "scroll-margin": "<tailwindcss-length>{1,4}",
+        "scroll-margin-block": "<tailwindcss-length>{1,2}",
+        "scroll-margin-block-end": "<tailwindcss-length>",
+        "scroll-margin-block-start": "<tailwindcss-length>",
+        "scroll-margin-bottom": "<tailwindcss-length>",
+        "scroll-margin-inline": "<tailwindcss-length>{1,2}",
+        "scroll-margin-inline-end": "<tailwindcss-length>",
+        "scroll-margin-inline-start": "<tailwindcss-length>",
+        "scroll-margin-left": "<tailwindcss-length>",
+        "scroll-margin-right": "<tailwindcss-length>",
+        "scroll-margin-top": "<tailwindcss-length>",
+        "scrollbar-color": "auto|<tailwindcss-color>{2}",
+        "stroke-color": "<tailwindcss-color>#",
+        "tab-size": "<number [0,∞]>|<tailwindcss-length [0,∞]>",
+        "text-decoration-color": "<tailwindcss-color>",
+        "text-emphasis-color": "<tailwindcss-color>",
+        "text-overflow": "[clip|ellipsis|<string>|fade|fade( [<tailwindcss-length>|<percentage>] )]{1,2}",
+        "transform-origin": "[left|center|right|top|bottom|<length-percentage>]|[left|center|right|<length-percentage>] [top|center|bottom|<length-percentage>] <tailwindcss-length>?|[[center|left|right]&&[center|top|bottom]] <tailwindcss-length>?",
+        "translate": "none|<length-percentage> [<length-percentage> <tailwindcss-length>?]?",
+        "block-step-size": "none|<tailwindcss-length [0,∞]>",
+        "box-shadow-blur": "<tailwindcss-length [0,∞]>#",
+        "box-shadow-color": "<tailwindcss-color>#",
+        "box-shadow-offset": "[none|<tailwindcss-length>{1,2}]#",
+        "box-shadow-spread": "<tailwindcss-length>#",
+        "fill-color": "<tailwindcss-color>",
+        "line-padding": "<tailwindcss-length>",
+        "overflow-clip-margin-block": "<visual-box>||<tailwindcss-length>",
+        "overflow-clip-margin-block-end": "<visual-box>||<tailwindcss-length>",
+        "overflow-clip-margin-block-start": "<visual-box>||<tailwindcss-length>",
+        "overflow-clip-margin-bottom": "<visual-box>||<tailwindcss-length>",
+        "overflow-clip-margin-inline": "<visual-box>||<tailwindcss-length>",
+        "overflow-clip-margin-inline-end": "<visual-box>||<tailwindcss-length>",
+        "overflow-clip-margin-inline-start": "<visual-box>||<tailwindcss-length>",
+        "overflow-clip-margin-left": "<visual-box>||<tailwindcss-length>",
+        "overflow-clip-margin-right": "<visual-box>||<tailwindcss-length>",
+        "overflow-clip-margin-top": "<visual-box>||<tailwindcss-length>",
+        "path-length": "none|<tailwindcss-length [0,∞]>",
+        "stroke-dash-corner": "none|<tailwindcss-length>",
+        "stroke-dashcorner": "none|<tailwindcss-length>",
+        "-ms-scroll-limit": "<'-ms-scroll-limit-x-min'> <'-ms-scroll-limit-y-min'> <'-ms-scroll-limit-x-max'> <'-ms-scroll-limit-y-max'>",
+        "border-block": "<'border-block-start'>",
+        "border-block-color": "<'border-top-color'>{1,2}",
+        "border-image": "<'border-image-source'>||<'border-image-slice'> [/ <'border-image-width'>|/ <'border-image-width'>? / <'border-image-outset'>]?||<'border-image-repeat'>",
+        "border-inline": "<'border-block-start'>",
+        "border-inline-color": "<'border-top-color'>{1,2}",
+        "caret": "<'caret-color'>||<'caret-animation'>||<'caret-shape'>",
+        "columns": "[<'column-width'>||<'column-count'>] [/ <'column-height'>]?",
+        "mask-border-outset": "<'border-image-outset'>",
+        "outline-color": "auto|<'border-top-color'>",
+        "stop-color": "<'color'>",
+        "text-decoration": "<'text-decoration-line'>||<'text-decoration-style'>||<'text-decoration-color'>||<'text-decoration-thickness'>",
+        "text-emphasis": "<'text-emphasis-style'>||<'text-emphasis-color'>",
+        "block-step": "<'block-step-size'>||<'block-step-insert'>||<'block-step-align'>||<'block-step-round'>"
+      },
+      "atRules": {
+        "theme": {
+          "prelude": "inline | static"
+        },
+        "source": {
+          "prelude": "not? [ <string> | inline( <string> ) ]"
+        },
+        "utility": {
+          "prelude": "<any-value>"
+        },
+        "variant": {
+          "prelude": "<any-value>"
+        },
+        "custom-variant": {
+          "prelude": "<any-value> | <any-value> <any-value>"
+        },
+        "apply": {
+          "prelude": "<any-value>+"
+        },
+        "reference": {
+          "prelude": "<string>"
+        },
+        "font-palette-values": {
+          "prelude": "<dashed-ident>",
+          "descriptors": {
+            "base-palette": "light|dark|<integer [0,∞]>",
+            "font-family": "<font-family-name>#",
+            "override-colors": "[<integer [0,∞]> <tailwindcss-color>]#"
+          }
+        },
+        "page": {
+          "prelude": "<page-selector-list>?",
+          "descriptors": {
+            "bleed": "auto|<tailwindcss-length>",
+            "marks": "none|[crop||cross]",
+            "page-orientation": "upright|rotate-left|rotate-right",
+            "size": "<tailwindcss-length [0,∞]>{1,2}|auto|[<page-size>||[portrait|landscape]]",
+            "margin": "<'margin'>",
+            "margin-bottom": "<'margin-bottom'>",
+            "margin-left": "<'margin-left'>",
+            "margin-right": "<'margin-right'>",
+            "margin-top": "<'margin-top'>",
+            "page-margin-safety": "none|clamp|add"
+          }
+        },
+        "config": {
+          "prelude": "<string>"
+        },
+        "plugin": {
+          "prelude": "<string>"
+        }
+      }
+    }
+  },
+  "rules": {
+    "import-notation": "string",
+    "nesting-selector-no-missing-scoping-root": [
+      true,
+      {
+        "ignoreAtRules": [
+          "custom-variant",
+          "utility"
+        ]
+      }
+    ],
+    "no-invalid-position-declaration": [
+      true,
+      {
+        "ignoreAtRules": [
+          "utility"
+        ]
+      }
+    ]
+  }
+}
