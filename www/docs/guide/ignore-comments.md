@@ -144,6 +144,8 @@ A comment that names a rule configured with `reportDisables` is reported as a pr
 - Directives must be in a valid order. If a directive is out of order (for example enabling a rule that is not disabled, or disabling a rule twice), Oxstyle reports a `CssSyntaxError` for the file, matching Stylelint.
 - A custom `configurationComment` replaces the built-in `oxstyle` and `stylelint` prefixes, so files using a custom prefix must update their comments.
 
-## When to use a config override instead
+## When to use a config override or bulk suppressions instead
 
 Disable comments are tied to a file and should stay local. If a whole directory or file pattern needs different rules, use [config `overrides`](/guide/configuration) or [nested configs](/guide/nested-configs) so the behavior lives in configuration instead of comments.
+
+For existing debt across many files, use [bulk suppressions](/guide/suppressions) instead of adding comments to every line. Bulk suppressions record counts in `oxstyle-suppressions.json`, keep new violations visible, and can be cleaned up explicitly with `--prune-suppressions`.

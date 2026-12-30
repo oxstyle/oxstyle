@@ -240,6 +240,10 @@ pub struct LinterOptions {
     pub suppress_location: Option<String>,
     /// Rule names to suppress (experimental `suppressRule` option).
     pub suppress_rule: Option<Vec<String>>,
+    /// Remove stale entries from the suppressions file without recording new problems.
+    ///
+    /// @default false
+    pub prune_suppressions: Option<bool>,
 }
 
 /// Replacement text and byte range for a fixable warning.
@@ -781,6 +785,7 @@ fn run_lint(options: LinterOptions, include_report: bool) -> Result<LinterResult
             all: options.suppress_all.unwrap_or(false),
             location: options.suppress_location,
             rules: options.suppress_rule.unwrap_or_default(),
+            prune: options.prune_suppressions.unwrap_or(false),
         },
         cache: RunCache {
             location: options.cache_location,

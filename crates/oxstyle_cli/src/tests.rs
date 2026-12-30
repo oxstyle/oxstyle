@@ -1153,6 +1153,42 @@ fn rule_timings_merge_sort_and_render() {
 }
 
 #[test]
+fn missing_suppression_paths_wording_distinguishes_terminal_and_piped_stdin() {
+    assert_eq!(
+        super::missing_suppression_paths_message(
+            "The --prune-suppressions option",
+            "requires",
+            false
+        ),
+        "The --prune-suppressions option requires file paths or globs."
+    );
+    assert_eq!(
+        super::missing_suppression_paths_message(
+            "The --prune-suppressions option",
+            "requires",
+            true
+        ),
+        "The --prune-suppressions option requires file paths or globs and cannot be used with piped-in code."
+    );
+    assert_eq!(
+        super::missing_suppression_paths_message(
+            "The --suppress and --suppress=<rule> options",
+            "require",
+            false
+        ),
+        "The --suppress and --suppress=<rule> options require file paths or globs."
+    );
+    assert_eq!(
+        super::missing_suppression_paths_message(
+            "The --suppress and --suppress=<rule> options",
+            "require",
+            true
+        ),
+        "The --suppress and --suppress=<rule> options require file paths or globs and cannot be used with piped-in code."
+    );
+}
+
+#[test]
 fn report_config_issues_returns_the_config_error() {
     use oxstyle::{RunConfigIssue, diagnostic::Issue};
 

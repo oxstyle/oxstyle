@@ -68,6 +68,58 @@ fn stderr_text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// Extracts the arguments of the first backtick-quoted `oxstyle ...` command in a message.
+fn recommended_command_args(message: &str) -> Vec<String> {
+    let start = message.find('`').expect("message contains a command") + 1;
+    let rest = &message[start..];
+    let end = rest.find('`').expect("command is closed") + start;
+    let command = &message[start..end];
+    let mut args = Vec::new();
+    let mut chars = command.chars().peekable();
+    while let Some(&character) = chars.peek() {
+        if character.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        let mut arg = String::new();
+        if character == '"' {
+            chars.next();
+            while let Some(next) = chars.next() {
+                if next == '"' {
+                    break;
+                }
+                if next == '\\' && chars.peek() == Some(&'"') {
+                    chars.next();
+                    arg.push('"');
+                } else {
+                    arg.push(next);
+                }
+            }
+        } else {
+            while let Some(&next) = chars.peek() {
+                if next.is_whitespace() {
+                    break;
+                }
+                chars.next();
+                arg.push(next);
+            }
+        }
+        args.push(arg);
+    }
+    assert_eq!(
+        args.first().map(String::as_str),
+        Some("oxstyle"),
+        "{command}"
+    );
+    args.remove(0);
+    args
+}
+
+fn run_args(dir: &Path, args: &[String]) -> Output {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run(dir, &args)
+}
+
 #[test]
 fn ci_formatters_produce_valid_reports() {
     let dir = TempDir::new("formatters");
@@ -202,6 +254,512 @@ fn suppress_options_create_apply_and_validate_suppressions() {
     let saved: Value =
         serde_json::from_str(&fs::read_to_string(&default_location).unwrap()).unwrap();
     assert_eq!(saved["a.css"]["block-no-empty"]["count"], 1);
+}
+
+#[test]
+fn prune_suppressions_removes_stale_entries_and_preserves_active_counts() {
+    let dir = TempDir::new("prune-suppressions");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true,"color-no-invalid-hex":true}}"#,
+    );
+    write(dir.path(), "a.css", "a {}");
+    write(dir.path(), "clean.css", "a { color: red; }");
+    let location = dir.path().join("suppressions.json");
+    let original = r#"{
+  "a.css": {
+    "block-no-empty": { "count": 2 },
+    "color-no-invalid-hex": { "count": 1 }
+  }
+}
+"#;
+    fs::write(&location, original).unwrap();
+
+    let output = run(
+        dir.path(),
+        &[
+            &format!("--suppress-location={}", location.display()),
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let stderr = stderr_text(&output);
+    assert!(
+        stderr.contains("The suppressions feature is experimental"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Stale suppressions in 1 file"), "{stderr}");
+    assert!(stderr.contains("color-no-invalid-hex"), "{stderr}");
+    assert!(stderr.contains("--prune-suppressions"), "{stderr}");
+    assert!(!stderr.contains("block-no-empty"), "{stderr}");
+    assert_eq!(fs::read_to_string(&location).unwrap(), original);
+
+    fs::write(
+        &location,
+        r#"{
+  "a.css": {
+    "block-no-empty": { "count": 2 },
+    "color-no-invalid-hex": { "count": 1 }
+  },
+  "clean.css": {},
+  "gone.css": { "block-no-empty": { "count": 1 } }
+}"#,
+    )
+    .unwrap();
+    let args = [
+        "--prune-suppressions",
+        &format!("--suppress-location={}", location.display()),
+        "a.css",
+        "clean.css",
+    ];
+    let output = run(dir.path(), &args);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert!(
+        stderr_text(&output).contains("The suppressions feature is experimental"),
+        "{}",
+        stderr_text(&output)
+    );
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&location).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        serde_json::json!({
+            "a.css": {
+                "block-no-empty": { "count": 2 }
+            }
+        })
+    );
+    let after_first = fs::read_to_string(&location).unwrap();
+    let output = run(dir.path(), &args);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert_eq!(fs::read_to_string(&location).unwrap(), after_first);
+
+    let output = run(
+        dir.path(),
+        &[
+            &format!("--suppress-location={}", location.display()),
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert!(!stderr_text(&output).contains("--prune-suppressions"));
+    assert_eq!(fs::read_to_string(&location).unwrap(), after_first);
+
+    let directory = dir.path().join("suppressions-dir");
+    fs::create_dir_all(&directory).unwrap();
+    let directory_file = directory.join("oxstyle-suppressions.json");
+    fs::write(
+        &directory_file,
+        r#"{"clean.css":{"block-no-empty":{"count":1}}}"#,
+    )
+    .unwrap();
+    let output = run(
+        dir.path(),
+        &[
+            "--prune-suppressions",
+            &format!("--suppress-location={}", directory.display()),
+            "clean.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&directory_file).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({}));
+}
+
+#[test]
+fn prune_suppressions_reports_missing_and_malformed_files_and_conflicts() {
+    let dir = TempDir::new("prune-suppressions-errors");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(dir.path(), "a.css", "a {}");
+
+    let output = run(dir.path(), &["--prune-suppressions", "a.css"]);
+    assert_eq!(output.status.code(), Some(64), "{}", stderr_text(&output));
+    assert!(
+        stderr_text(&output).contains("suppressions file does not exist"),
+        "{}",
+        stderr_text(&output)
+    );
+    assert!(!dir.path().join("oxstyle-suppressions.json").exists());
+
+    let missing = dir.path().join("missing.json");
+    let output = run(
+        dir.path(),
+        &[
+            "--prune-suppressions",
+            &format!("--suppress-location={}", missing.display()),
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(64), "{}", stderr_text(&output));
+    assert!(
+        stderr_text(&output).contains("suppressions file does not exist"),
+        "{}",
+        stderr_text(&output)
+    );
+    assert!(!missing.exists());
+
+    let location = dir.path().join("oxstyle-suppressions.json");
+    fs::write(&location, "not json").unwrap();
+    let output = run(dir.path(), &["--prune-suppressions", "a.css"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr_text(&output));
+    assert!(
+        stderr_text(&output).contains("Failed to parse suppressions file at"),
+        "{}",
+        stderr_text(&output)
+    );
+    assert_eq!(fs::read_to_string(&location).unwrap(), "not json");
+
+    let output = run(dir.path(), &["--prune-suppressions", "--suppress", "a.css"]);
+    assert_eq!(output.status.code(), Some(64), "{}", stderr_text(&output));
+    assert!(
+        stderr_text(&output).contains("cannot be combined"),
+        "{}",
+        stderr_text(&output)
+    );
+
+    let output = run_with_stdin(dir.path(), &["--prune-suppressions"], b"a {}");
+    assert_eq!(output.status.code(), Some(64), "{}", stderr_text(&output));
+    assert!(
+        stderr_text(&output).contains("cannot be used with piped-in code"),
+        "{}",
+        stderr_text(&output)
+    );
+}
+
+#[test]
+fn stale_suppression_command_includes_targets_and_custom_location_and_prunes() {
+    let dir = TempDir::new("prune-command");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true,"color-no-invalid-hex":true}}"#,
+    );
+    write(dir.path(), "a.css", "a {}");
+    write(dir.path(), "clean.css", "a { color: red; }");
+    let location = dir.path().join("custom-suppressions.json");
+    let original = r#"{
+  "a.css": {
+    "block-no-empty": { "count": 2 },
+    "color-no-invalid-hex": { "count": 1 }
+  },
+  "clean.css": {},
+  "gone.css": { "block-no-empty": { "count": 1 } }
+}"#;
+    fs::write(&location, original).unwrap();
+
+    let output = run(
+        dir.path(),
+        &[
+            &format!("--suppress-location={}", location.display()),
+            "a.css",
+            "clean.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let stderr = stderr_text(&output);
+    assert!(stderr.contains("Stale suppressions in 3 files"), "{stderr}");
+    assert!(stderr.contains("a.css (color-no-invalid-hex)"), "{stderr}");
+    assert!(stderr.contains("clean.css (empty rule map)"), "{stderr}");
+    assert!(stderr.contains("gone.css (block-no-empty)"), "{stderr}");
+    let args = recommended_command_args(&stderr);
+    assert_eq!(
+        args[0], "--prune-suppressions",
+        "args should start with prune: {args:?}"
+    );
+    assert!(
+        args.contains(&format!("--suppress-location={}", location.display())),
+        "{args:?}"
+    );
+    assert!(args.contains(&"a.css".to_owned()), "{args:?}");
+    assert!(args.contains(&"clean.css".to_owned()), "{args:?}");
+    assert_eq!(fs::read_to_string(&location).unwrap(), original);
+
+    let pruned = run_args(dir.path(), &args);
+    assert_eq!(pruned.status.code(), Some(0), "{}", stderr_text(&pruned));
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&location).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        serde_json::json!({
+            "a.css": {
+                "block-no-empty": { "count": 2 }
+            }
+        })
+    );
+    let after_first = fs::read_to_string(&location).unwrap();
+    let rerun = run_args(dir.path(), &args);
+    assert_eq!(rerun.status.code(), Some(0), "{}", stderr_text(&rerun));
+    assert_eq!(fs::read_to_string(&location).unwrap(), after_first);
+
+    let output = run(
+        dir.path(),
+        &[
+            &format!("--suppress-location={}", location.display()),
+            "a.css",
+            "clean.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert!(!stderr_text(&output).contains("Stale suppressions"));
+}
+
+#[test]
+fn stale_diagnostics_honor_quiet_silent_deny_and_max_warnings_and_keep_json_parseable() {
+    let dir = TempDir::new("stale-machine-output");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(dir.path(), "clean.css", "a { color: red; }");
+    write(
+        dir.path(),
+        "oxstyle-suppressions.json",
+        r#"{"gone.css":{"block-no-empty":{"count":1}}}"#,
+    );
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--deny-warnings",
+            "--max-warnings",
+            "0",
+            "clean.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    let stderr = stderr_text(&output);
+    assert!(
+        !stderr.contains("The suppressions feature is experimental"),
+        "JSON output must not be preceded by prose: {stderr}"
+    );
+    let value: Value = serde_json::from_str(&stderr).unwrap();
+    let results = value.as_array().unwrap();
+    assert_eq!(results.len(), 2, "{value}");
+    let clean = results
+        .iter()
+        .find(|result| result["source"].as_str().unwrap().ends_with("clean.css"))
+        .unwrap();
+    assert_eq!(clean["warnings"].as_array().unwrap().len(), 0);
+    let maintenance = results
+        .iter()
+        .find(|result| {
+            result["source"]
+                .as_str()
+                .unwrap()
+                .ends_with("oxstyle-suppressions.json")
+        })
+        .unwrap();
+    let warnings = maintenance["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{maintenance}");
+    assert_eq!(warnings[0]["rule"], "suppressions");
+    assert_eq!(warnings[0]["severity"], "warning");
+    let message = warnings[0]["text"].as_str().unwrap();
+    assert!(message.contains("gone.css"), "{message}");
+    assert!(message.contains("clean.css"), "{message}");
+    assert!(message.contains("--prune-suppressions"), "{message}");
+
+    let output = run(dir.path(), &["--quiet", "clean.css"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert!(
+        !stderr_text(&output).contains("Stale suppressions"),
+        "{}",
+        stderr_text(&output)
+    );
+
+    let output = run(
+        dir.path(),
+        &["--silent", "--formatter", "json", "clean.css"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert!(output.stderr.is_empty(), "{}", stderr_text(&output));
+    assert!(output.stdout.is_empty());
+
+    let output = run(dir.path(), &["--silent", "clean.css"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert!(output.stderr.is_empty(), "{}", stderr_text(&output));
+
+    let quiet_dir = TempDir::new("stale-config-quiet");
+    write(
+        quiet_dir.path(),
+        ".oxstylerc.json",
+        r#"{"quiet":true,"rules":{"block-no-empty":true}}"#,
+    );
+    write(quiet_dir.path(), "clean.css", "a { color: red; }");
+    write(
+        quiet_dir.path(),
+        "oxstyle-suppressions.json",
+        r#"{"gone.css":{"block-no-empty":{"count":1}}}"#,
+    );
+    let output = run(quiet_dir.path(), &["clean.css"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert!(
+        !stderr_text(&output).contains("Stale suppressions"),
+        "{}",
+        stderr_text(&output)
+    );
+
+    let warning_dir = TempDir::new("stale-real-warning");
+    write(
+        warning_dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(warning_dir.path(), "a.css", "a {}");
+    write(
+        warning_dir.path(),
+        "oxstyle-suppressions.json",
+        r#"{"gone.css":{"block-no-empty":{"count":1}}}"#,
+    );
+    let output = run(
+        warning_dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "-W",
+            "block-no-empty",
+            "--deny-warnings",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", stderr_text(&output));
+    let value: Value = serde_json::from_str(&stderr_text(&output)).unwrap();
+    let warnings: Vec<_> = value
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|result| result["warnings"].as_array().unwrap())
+        .collect();
+    assert_eq!(warnings.len(), 2, "{value}");
+    assert!(warnings.iter().any(|w| w["rule"] == "block-no-empty"));
+    assert!(warnings.iter().any(|w| w["rule"] == "suppressions"));
+}
+
+#[test]
+fn suppression_errors_include_paths_details_and_accurate_remediation() {
+    let dir = TempDir::new("suppression-error-details");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(dir.path(), "a.css", "a {}");
+
+    let missing = dir.path().join("missing.json");
+    let output = run(
+        dir.path(),
+        &[
+            "--prune-suppressions",
+            &format!("--suppress-location={}", missing.display()),
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(64), "{}", stderr_text(&output));
+    let stderr = stderr_text(&output);
+    assert!(stderr.contains(&missing.display().to_string()), "{stderr}");
+    assert!(
+        stderr.contains("Choose an existing file or directory"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("\"{}\""), "{stderr}");
+    assert!(!stderr.contains("Please run"), "{stderr}");
+
+    let output = run(dir.path(), &["--prune-suppressions", "a.css"]);
+    assert_eq!(output.status.code(), Some(64), "{}", stderr_text(&output));
+    let stderr = stderr_text(&output);
+    assert!(
+        stderr.contains(
+            &dir.path()
+                .join("oxstyle-suppressions.json")
+                .display()
+                .to_string()
+        ),
+        "{stderr}"
+    );
+
+    let location = dir.path().join("oxstyle-suppressions.json");
+    fs::write(&location, "not json").unwrap();
+    let output = run(dir.path(), &["--prune-suppressions", "a.css"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr_text(&output));
+    let stderr = stderr_text(&output);
+    assert!(stderr.contains(&location.display().to_string()), "{stderr}");
+    assert!(stderr.contains("line 1"), "{stderr}");
+    assert!(stderr.contains("left unchanged"), "{stderr}");
+    assert_eq!(fs::read_to_string(&location).unwrap(), "not json");
+
+    let invalid = r#"{"a.css":{"block-no-empty":{"count":"many"}}}"#;
+    fs::write(&location, invalid).unwrap();
+    let output = run(dir.path(), &["--prune-suppressions", "a.css"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr_text(&output));
+    let stderr = stderr_text(&output);
+    assert!(stderr.contains(&location.display().to_string()), "{stderr}");
+    assert!(
+        stderr.contains(r#"$["a.css"]["block-no-empty"].count"#),
+        "{stderr}"
+    );
+    assert!(stderr.contains("left unchanged"), "{stderr}");
+    assert_eq!(fs::read_to_string(&location).unwrap(), invalid);
+
+    let output = run_with_stdin(dir.path(), &["--prune-suppressions"], b"a {}");
+    assert_eq!(output.status.code(), Some(64), "{}", stderr_text(&output));
+    let stderr = stderr_text(&output);
+    assert!(stderr.contains("requires file paths or globs"), "{stderr}");
+    assert!(
+        stderr.contains("cannot be used with piped-in code"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn fix_does_not_auto_prune_suppressions_and_warnings_stay_untracked() {
+    let dir = TempDir::new("prune-suppressions-fix");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"color-hex-length":"short"}}"#,
+    );
+    write(dir.path(), "a.css", "a { color: #ffffff; }");
+    let location = dir.path().join("oxstyle-suppressions.json");
+    let original = r#"{"a.css":{"color-hex-length":{"count":1}}}"#;
+    fs::write(&location, original).unwrap();
+
+    let output = run(dir.path(), &["--fix", "a.css"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.css")).unwrap(),
+        "a { color: #fff; }"
+    );
+    assert_eq!(fs::read_to_string(&location).unwrap(), original);
+    assert!(
+        stderr_text(&output).contains("--prune-suppressions"),
+        "{}",
+        stderr_text(&output)
+    );
+
+    let warning_dir = TempDir::new("suppress-warning");
+    write(
+        warning_dir.path(),
+        ".oxstylerc.json",
+        r#"{"defaultSeverity":"warning","rules":{"block-no-empty":true}}"#,
+    );
+    write(warning_dir.path(), "a.css", "a {}");
+    let output = run(warning_dir.path(), &["--suppress", "a.css"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
+    assert!(
+        stderr_text(&output).contains("block-no-empty"),
+        "{}",
+        stderr_text(&output)
+    );
+    let saved: Value = serde_json::from_str(
+        &fs::read_to_string(warning_dir.path().join("oxstyle-suppressions.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved, serde_json::json!({}));
 }
 
 #[test]

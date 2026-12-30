@@ -49,6 +49,16 @@ const EXIT_USAGE: u8 = 64;
 /// Configuration problems, including a missing config.
 const EXIT_CONFIG: u8 = 78;
 
+const SUPPRESSION_DIAGNOSTIC_RULE: &str = "suppressions";
+
+/// Whether a formatter's output is prose that can be preceded or followed by human notices.
+fn formats_prose(formatter: Formatter) -> bool {
+    matches!(
+        formatter,
+        Formatter::String | Formatter::Verbose | Formatter::Compact | Formatter::Unix
+    )
+}
+
 /// Successful run outcome: clean or lint problems found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Exit {
@@ -382,6 +392,12 @@ struct Cli {
     suppress_location: Option<String>,
 
     #[arg(
+        long,
+        help = "Remove stale entries from the suppressions file without recording new problems"
+    )]
+    prune_suppressions: bool,
+
+    #[arg(
         short = 'o',
         long,
         help = "Also write the (uncolored) report to this file"
@@ -518,6 +534,14 @@ const GLOBBY_OPTION_NAMES: [&str; 6] = [
     "ignore",
 ];
 
+fn missing_suppression_paths_message(option: &str, verb: &str, piped_stdin: bool) -> String {
+    if piped_stdin {
+        format!("{option} {verb} file paths or globs and cannot be used with piped-in code.")
+    } else {
+        format!("{option} {verb} file paths or globs.")
+    }
+}
+
 fn parse_globby_options(raw: &str) -> CliResult<oxstyle::GlobOptions> {
     let invalid = || {
         CliError::usage(format!(
@@ -617,7 +641,17 @@ fn finish(
     max_warnings: Option<usize>,
     rule_timings: &[RuleTiming],
 ) -> CliResult<Exit> {
-    let warnings = report.warning_count();
+    let warnings: usize = report
+        .results
+        .iter()
+        .map(|result| {
+            result
+                .warnings
+                .iter()
+                .filter(|warning| warning.rule.as_deref() != Some(SUPPRESSION_DIAGNOSTIC_RULE))
+                .count()
+        })
+        .sum();
 
     // Stylelint decides on colour, links and wrapping from `process.stdout`, although the
     // report itself goes to stderr.
@@ -636,7 +670,7 @@ fn finish(
             write_output_file(path, &text)?;
         }
     }
-    if !rule_timings.is_empty() {
+    if !rule_timings.is_empty() && !cli.silent && formats_prose(formatter) {
         io::stderr()
             .lock()
             .write_all(rule_timings_text(rule_timings).as_bytes())
@@ -1020,10 +1054,25 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
             "The --suppress and --suppress=<rule> options cannot be used together.",
         ));
     }
+    let piped_stdin = !io::stdin().is_terminal();
     if (suppress_all || !suppress_rules.is_empty()) && cli.paths.is_empty() {
+        return Err(CliError::usage(missing_suppression_paths_message(
+            "The --suppress and --suppress=<rule> options",
+            "require",
+            piped_stdin,
+        )));
+    }
+    if cli.prune_suppressions && (suppress_all || !suppress_rules.is_empty()) {
         return Err(CliError::usage(
-            "The --suppress and --suppress=<rule> options cannot be used with piped-in code.",
+            "The --prune-suppressions option cannot be combined with --suppress or --suppress=<rule>.",
         ));
+    }
+    if cli.prune_suppressions && cli.paths.is_empty() {
+        return Err(CliError::usage(missing_suppression_paths_message(
+            "The --prune-suppressions option",
+            "requires",
+            piped_stdin,
+        )));
     }
     if let Some(name) = cli.custom_syntax.as_deref()
         && syntax_from_name(name).is_none()
@@ -1110,6 +1159,7 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
             all: suppress_all,
             location: cli.suppress_location.take(),
             rules: suppress_rules,
+            prune: cli.prune_suppressions,
         },
         cache: RunCache {
             location: cli.cache_location.take(),
@@ -1127,13 +1177,21 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
         config_error_path,
         ..
     } = run_with_threads(&cli, request)?;
-    report_config_issues(&config_issues, config_error_path.as_deref())?;
-    if suppressions_active {
-        writeln!(
-            io::stderr(),
-            "The suppressions feature is experimental.\nSee https://oxstyle.vercel.app/guide/cli for more information."
-        )
-        .map_err(CliError::io)?;
+    let prose_output = !cli.silent && formats_prose(formatter);
+    if prose_output {
+        report_config_issues(&config_issues, config_error_path.as_deref())?;
+        if suppressions_active {
+            writeln!(
+                io::stderr(),
+                "The suppressions feature is experimental.\nSee https://oxstyle.vercel.app/guide/cli for more information."
+            )
+            .map_err(CliError::io)?;
+        }
+    } else if let Some(path) = config_error_path.as_deref() {
+        return Err(CliError::config(format!(
+            "{}: invalid configuration",
+            path.display()
+        )));
     }
     let mut code_printed = false;
     if let Some(fixed) = fixed_code {

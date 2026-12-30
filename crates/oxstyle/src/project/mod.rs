@@ -366,8 +366,74 @@ pub struct Linted {
 }
 
 const DEFAULT_SUPPRESSION_FILENAME: &str = "oxstyle-suppressions.json";
+pub(crate) const STALE_SUPPRESSION_RULE: &str = "suppressions";
 type RuleSuppressions = BTreeMap<String, u64>;
 type SuppressionMap = BTreeMap<String, RuleSuppressions>;
+
+#[derive(Debug, Default)]
+struct StaleSuppressions {
+    /// File keys with stale rules; an empty rule list marks a stale file entry.
+    files: BTreeMap<String, Vec<String>>,
+}
+
+impl StaleSuppressions {
+    fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    fn diagnostic_message(&self, command: &str) -> String {
+        let file_count = self.files.len();
+        let file_word = if file_count == 1 { "file" } else { "files" };
+        let entries = self
+            .files
+            .iter()
+            .map(|(file, rules)| {
+                if rules.is_empty() {
+                    format!("{file} (empty rule map)")
+                } else {
+                    format!("{file} ({})", rules.join(", "))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let pronoun = if file_count == 1 { "it" } else { "them" };
+        format!(
+            "Stale suppressions in {file_count} {file_word}: {entries}. Run `{command}` to remove {pronoun}. ({STALE_SUPPRESSION_RULE})"
+        )
+    }
+}
+
+fn shell_quote(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg.chars().all(|character| {
+            character.is_ascii_alphanumeric()
+                || matches!(
+                    character,
+                    '_' | '-' | '.' | '/' | '\\' | ':' | '@' | '%' | '+' | '=' | ',' | '~'
+                )
+        })
+    {
+        arg.to_owned()
+    } else {
+        format!("\"{}\"", arg.replace('"', "\\\""))
+    }
+}
+
+fn prune_command(options: &SuppressionOptions, targets: &[PathBuf]) -> String {
+    let mut parts = vec!["oxstyle".to_owned(), "--prune-suppressions".to_owned()];
+    if let Some(location) = options.location.as_deref() {
+        parts.push(shell_quote(&format!("--suppress-location={location}")));
+    }
+    if targets.is_empty() {
+        parts.push(".".to_owned());
+    } else {
+        parts.extend(targets.iter().map(|target| {
+            let target = target.to_string_lossy();
+            shell_quote(&target)
+        }));
+    }
+    parts.join(" ")
+}
 
 fn suppression_relative_path(cwd: &Path, source: &str) -> String {
     let path = Path::new(source);
@@ -407,29 +473,76 @@ fn suppression_counts(warnings: &[StylelintWarning]) -> RuleSuppressions {
     counts
 }
 
+fn suppressions_parse_error(path: &Path, detail: impl std::fmt::Display) -> ProjectError {
+    ProjectError::Lint(LintError::Suppressions(format!(
+        "Failed to parse suppressions file at {}: {detail}. The file was left unchanged.",
+        path.display()
+    )))
+}
+
+fn json_path_key(base: &str, key: &str) -> String {
+    if !key.is_empty()
+        && key
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        format!("{base}.{key}")
+    } else {
+        let quoted = serde_json::to_string(key).unwrap_or_else(|_| format!("{key:?}"));
+        format!("{base}[{quoted}]")
+    }
+}
+
 fn load_suppressions(path: &Path) -> Result<SuppressionMap, ProjectError> {
-    let invalid = || {
-        ProjectError::Lint(LintError::Suppressions(format!(
-            "Failed to parse suppressions file at {}",
-            path.display()
-        )))
-    };
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(SuppressionMap::new()),
-        Err(_) => return Err(invalid()),
+        Err(error) => {
+            return Err(ProjectError::Lint(LintError::Suppressions(format!(
+                "Failed to read suppressions file at {}: {error}. The file was left unchanged.",
+                path.display()
+            ))));
+        }
     };
-    let value: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
-    let root = value.as_object().ok_or_else(invalid)?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|error| suppressions_parse_error(path, format!("invalid JSON: {error}")))?;
+    let root = value
+        .as_object()
+        .ok_or_else(|| suppressions_parse_error(path, "expected a JSON object at schema path $"))?;
     let mut suppressions = SuppressionMap::new();
     for (file, rules) in root {
-        let rules = rules.as_object().ok_or_else(invalid)?;
+        let file_path = json_path_key("$", file);
+        let rules = rules.as_object().ok_or_else(|| {
+            suppressions_parse_error(
+                path,
+                format!("expected an object of rule counts at schema path {file_path}"),
+            )
+        })?;
         let mut parsed_rules = RuleSuppressions::new();
         for (rule, data) in rules {
+            let rule_path = json_path_key(&file_path, rule);
+            let data = data.as_object().ok_or_else(|| {
+                suppressions_parse_error(
+                    path,
+                    format!("expected an object with a \"count\" field at schema path {rule_path}"),
+                )
+            })?;
+            let count_path = format!("{rule_path}.count");
             let count = data
                 .get("count")
-                .and_then(Value::as_u64)
-                .ok_or_else(invalid)?;
+                .ok_or_else(|| {
+                    suppressions_parse_error(
+                        path,
+                        format!("missing \"count\" at schema path {count_path}"),
+                    )
+                })?
+                .as_u64()
+                .ok_or_else(|| {
+                    suppressions_parse_error(
+                        path,
+                        format!("expected a non-negative integer at schema path {count_path}"),
+                    )
+                })?;
             parsed_rules.insert(rule.clone(), count);
         }
         suppressions.insert(file.clone(), parsed_rules);
@@ -531,10 +644,156 @@ fn prune_suppressions(suppressions: &mut SuppressionMap, unused: &SuppressionMap
     }
 }
 
+fn suppression_file_exists(cwd: &Path, key: &str) -> bool {
+    let path = Path::new(key);
+    let resolved = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.join(path)
+    };
+    resolved.try_exists().unwrap_or(false)
+}
+
+fn collect_stale_suppressions(
+    files: &[RunFile],
+    cwd: &Path,
+    suppressions: &SuppressionMap,
+) -> StaleSuppressions {
+    let mut linted_counts: BTreeMap<String, RuleSuppressions> = BTreeMap::new();
+    for file in files {
+        let Some(linted) = &file.linted else {
+            continue;
+        };
+        let key = suppression_relative_path(cwd, &file.source);
+        let counts = suppression_counts(&linted.warnings);
+        let entry = linted_counts.entry(key).or_default();
+        for (rule, count) in counts {
+            *entry.entry(rule).or_default() += count;
+        }
+    }
+
+    let mut stale = StaleSuppressions::default();
+    for (file_key, rules) in suppressions {
+        if rules.is_empty() {
+            stale.files.insert(file_key.clone(), Vec::new());
+        } else if let Some(actual) = linted_counts.get(file_key) {
+            let stale_rules: Vec<String> = rules
+                .keys()
+                .filter(|rule| actual.get(*rule).copied().unwrap_or(0) == 0)
+                .cloned()
+                .collect();
+            if !stale_rules.is_empty() {
+                stale.files.insert(file_key.clone(), stale_rules);
+            }
+        } else if !suppression_file_exists(cwd, file_key) {
+            stale
+                .files
+                .insert(file_key.clone(), rules.keys().cloned().collect());
+        }
+    }
+    stale
+}
+
+fn prune_stale_suppressions(suppressions: &mut SuppressionMap, stale: &StaleSuppressions) -> bool {
+    let mut changed = false;
+    for (file, stale_rules) in &stale.files {
+        let Some(file_rules) = suppressions.get_mut(file) else {
+            continue;
+        };
+        for rule in stale_rules {
+            if file_rules.remove(rule).is_some() {
+                changed = true;
+            }
+        }
+    }
+    let empty_rule_maps = suppressions
+        .values()
+        .filter(|rules| rules.is_empty())
+        .count();
+    suppressions.retain(|_, rules| !rules.is_empty());
+    changed || empty_rule_maps > 0
+}
+
+fn push_stale_suppression_warning(linted: &mut Linted, message: String) {
+    linted.warnings.push(StylelintWarning {
+        line: 1,
+        column: 1,
+        end_line: 1,
+        end_column: 1,
+        rule: STALE_SUPPRESSION_RULE,
+        severity: "warning",
+        text: message,
+        fix: None,
+    });
+    if !linted.edit_infos.is_empty() {
+        linted.edit_infos.push(None);
+    }
+}
+
+fn attach_stale_suppression_diagnostic(
+    files: &mut Vec<RunFile>,
+    cwd: &Path,
+    path: &Path,
+    options: &SuppressionOptions,
+    targets: &[PathBuf],
+    stale: &StaleSuppressions,
+    quiet: &[bool],
+) {
+    if stale.is_empty() {
+        return;
+    }
+    let run_quiet = !quiet.is_empty() && quiet.iter().all(|quiet| *quiet);
+    if run_quiet {
+        return;
+    }
+    let command = prune_command(options, targets);
+    let message = stale.diagnostic_message(&command);
+    let mut any_linted_stale = false;
+    let mut attached = false;
+    for (index, file) in files.iter_mut().enumerate() {
+        if file.linted.is_none()
+            || !stale
+                .files
+                .contains_key(&suppression_relative_path(cwd, &file.source))
+        {
+            continue;
+        }
+        any_linted_stale = true;
+        if quiet.get(index).copied().unwrap_or(false) {
+            continue;
+        }
+        if let Some(linted) = file.linted.as_mut() {
+            push_stale_suppression_warning(linted, message.clone());
+            attached = true;
+        }
+    }
+    if attached || any_linted_stale || files.is_empty() {
+        return;
+    }
+    let mut linted = Linted {
+        warnings: Vec::new(),
+        edit_infos: Vec::new(),
+        fixed: None,
+        autofixed: false,
+        fixed_rules: Vec::new(),
+        rules: Vec::new(),
+        cached: false,
+        rule_timings: Vec::new(),
+    };
+    push_stale_suppression_warning(&mut linted, message);
+    files.push(RunFile {
+        source: path.display().to_string(),
+        linted: Some(linted),
+        invalid_option_warnings: Vec::new(),
+    });
+}
+
 pub(crate) fn apply_suppressions(
-    files: &mut [RunFile],
+    files: &mut Vec<RunFile>,
     cwd: &Path,
     options: &SuppressionOptions,
+    targets: &[PathBuf],
+    quiet: &[bool],
 ) -> Result<bool, ProjectError> {
     let raw_location = options
         .location
@@ -548,13 +807,34 @@ pub(crate) fn apply_suppressions(
         resolved
     };
     let exists = path.try_exists().unwrap_or(false);
-    if options.location.is_some() && !exists && !options.all && options.rules.is_empty() {
-        return Err(ProjectError::Usage(UsageError::SuppressionFileNotFound));
+    if options.prune && !exists {
+        return Err(ProjectError::Usage(
+            UsageError::SuppressionFileNotFoundForPrune(path),
+        ));
     }
-    if !(options.all || !options.rules.is_empty() || exists) {
+    if options.location.is_some()
+        && !exists
+        && !options.all
+        && options.rules.is_empty()
+        && !options.prune
+    {
+        return Err(ProjectError::Usage(UsageError::SuppressionFileNotFound(
+            path,
+        )));
+    }
+    if !(options.all || !options.rules.is_empty() || options.prune || exists) {
         return Ok(false);
     }
     let mut suppressions = load_suppressions(&path)?;
+    if options.prune {
+        let stale = collect_stale_suppressions(files, cwd, &suppressions);
+        let changed = prune_stale_suppressions(&mut suppressions, &stale);
+        let _ = apply_to_results(files, cwd, &suppressions);
+        if changed {
+            write_suppressions(&path, &suppressions)?;
+        }
+        return Ok(true);
+    }
     if options.all || !options.rules.is_empty() {
         let rules = (!options.rules.is_empty()).then_some(options.rules.as_slice());
         suppress_results(files, cwd, &mut suppressions, rules);
@@ -562,7 +842,9 @@ pub(crate) fn apply_suppressions(
         prune_suppressions(&mut suppressions, &unused);
         write_suppressions(&path, &suppressions)?;
     } else {
+        let stale = collect_stale_suppressions(files, cwd, &suppressions);
         let _ = apply_to_results(files, cwd, &suppressions);
+        attach_stale_suppression_diagnostic(files, cwd, &path, options, targets, &stale, quiet);
     }
     Ok(true)
 }
