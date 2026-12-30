@@ -1,32 +1,23 @@
-//! Terminal presentation primitives for the report formatters.
+//! Terminal and color detection at the frontend boundary.
+//!
+//! Frontends resolve the process environment and terminal size once per run
+//! and pass the result to report rendering as an explicit [`RenderContext`].
 
-#[cfg(test)]
-use std::borrow::Cow;
+use std::env;
+use std::io::IsTerminal;
+use std::path::Path;
 
 use cow_utils::CowUtils;
-use std::env;
+use oxstyle_report::RenderContext;
 
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
-
-use crate::formatters::trim_report_end;
-use oxstyle::strip_terminal_sequences;
-
-/// Default width for terminals with unknown reported width, and the minimum
-/// width assumed by the string formatter when wrapping.
-pub(super) const ASSUMED_COLUMNS: usize = 80;
-
-/// The terminal facts the formatters branch on.
-///
-/// Injecting them keeps `render` free of global state and lets tests pin every
-/// branch.
+/// The terminal facts the report formatters branch on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Terminal {
-    /// Whether standard output is a terminal, which gates hyperlinks, the
-    /// message wrapping and colour auto-detection.
+    /// Whether standard output is a terminal, which gates hyperlinks, message
+    /// wrapping and colour auto-detection.
     pub stdout_is_tty: bool,
     /// Terminal width in columns. The string formatter clamps narrower widths
-    /// to `ASSUMED_COLUMNS`.
+    /// to [`RenderContext::DEFAULT_COLUMNS`].
     pub columns: usize,
     /// Whether OSC 8 hyperlinks may be emitted.
     pub hyperlinks: bool,
@@ -38,7 +29,7 @@ impl Default for Terminal {
     fn default() -> Self {
         Self {
             stdout_is_tty: false,
-            columns: ASSUMED_COLUMNS,
+            columns: RenderContext::DEFAULT_COLUMNS,
             hyperlinks: false,
             unicode: true,
         }
@@ -49,19 +40,45 @@ impl Terminal {
     /// Probes the real process: standard output, the terminal size and the
     /// environment variables the two support checks read.
     ///
-    /// This is the only place in the module that touches global state
-    /// (besides colour auto-detection), and it is called once per frontend
-    /// run rather than per render.
+    /// Frontends call this once per run rather than per render.
     #[must_use]
     pub fn detect() -> Self {
-        use std::io::IsTerminal;
         let stdout_is_tty = std::io::stdout().is_terminal();
+        let reported_columns =
+            terminal_size::terminal_size().map(|(width, _)| usize::from(width.0));
+        Self::detect_with(stdout_is_tty, reported_columns, cfg!(windows), &process_env)
+    }
+
+    fn detect_with(
+        stdout_is_tty: bool,
+        reported_columns: Option<usize>,
+        is_windows: bool,
+        get: &dyn Fn(&str) -> Option<String>,
+    ) -> Self {
         Self {
             stdout_is_tty,
-            columns: terminal_size::terminal_size()
-                .map_or(ASSUMED_COLUMNS, |(width, _)| usize::from(width.0)),
-            hyperlinks: hyperlink_supported(stdout_is_tty),
-            unicode: unicode_supported(),
+            columns: reported_columns.unwrap_or(RenderContext::DEFAULT_COLUMNS),
+            hyperlinks: hyperlink_supported_with(stdout_is_tty, is_windows, get),
+            unicode: unicode_supported_with(is_windows, get),
+        }
+    }
+
+    /// Builds the explicit render context for a report render.
+    #[must_use]
+    pub fn render_context<'a>(
+        &self,
+        cwd: &'a Path,
+        process_cwd: &'a Path,
+        color: bool,
+    ) -> RenderContext<'a> {
+        RenderContext {
+            cwd,
+            process_cwd,
+            columns: self.columns,
+            stdout_is_tty: self.stdout_is_tty,
+            color,
+            unicode: self.unicode,
+            hyperlinks: self.hyperlinks,
         }
     }
 }
@@ -84,17 +101,6 @@ impl From<bool> for ColorChoice {
     }
 }
 
-/// A foreground colour or text style used by the report formatters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Ink {
-    Red,
-    Yellow,
-    Green,
-    Blue,
-    Dim,
-    Underline,
-}
-
 /// Reads an environment variable with invalid UTF-8 replaced by `U+FFFD`;
 /// `None` when the variable is absent.
 fn process_env(key: &str) -> Option<String> {
@@ -107,11 +113,12 @@ fn process_env(key: &str) -> Option<String> {
 /// even when standard output is not a terminal, and otherwise requires a
 /// terminal with colour support.
 #[must_use]
-pub(super) fn use_color(choice: ColorChoice, stdout_is_tty: bool) -> bool {
-    use_color_with(choice, stdout_is_tty, cfg!(windows), &process_env)
+pub fn color_enabled(choice: ColorChoice, terminal: &Terminal) -> bool {
+    use_color_with(choice, terminal.stdout_is_tty, cfg!(windows), &process_env)
 }
 
-/// [`use_color`] with injected platform and environment, for tests and conformance.
+/// [`color_enabled`] with injected platform and environment, for tests and
+/// conformance.
 #[must_use]
 pub(super) fn use_color_with(
     choice: ColorChoice,
@@ -273,181 +280,13 @@ fn is_teamcity_version(version: &str) -> bool {
     digits >= 2 && version.as_bytes().get(digits) == Some(&b'.')
 }
 
-/// The SGR open and close sequences for an [`Ink`].
-const fn sgr(ink: Ink) -> (&'static str, &'static str) {
-    match ink {
-        Ink::Red => ("\u{1b}[31m", "\u{1b}[39m"),
-        Ink::Yellow => ("\u{1b}[33m", "\u{1b}[39m"),
-        Ink::Green => ("\u{1b}[32m", "\u{1b}[39m"),
-        Ink::Blue => ("\u{1b}[34m", "\u{1b}[39m"),
-        Ink::Dim => ("\u{1b}[2m", "\u{1b}[22m"),
-        Ink::Underline => ("\u{1b}[4m", "\u{1b}[24m"),
-    }
-}
-
-/// Writes `text` with SGR codes for `ink` into `output`.
-pub(super) fn write_painted(output: &mut String, ink: Ink, text: &str, color: bool) {
-    write_styled(output, ink, color, |output| output.push_str(text));
-}
-
-/// Writes arbitrary content surrounded by the SGR pair for `ink`.
-pub(super) fn write_styled(
-    output: &mut String,
-    ink: Ink,
-    color: bool,
-    write: impl FnOnce(&mut String),
-) {
-    if !color {
-        write(output);
-        return;
-    }
-    let (open, close) = sgr(ink);
-    output.push_str(open);
-    write(output);
-    output.push_str(close);
-}
-
-/// Terminal columns of `text`.
-///
-/// Printable ASCII is counted by byte length. VT control sequences are stripped
-/// and the fast path is retried; the remaining text is measured with
-/// `unicode-width` using its non-CJK string width rules.
-#[must_use]
-pub(super) fn text_width(text: &str) -> usize {
-    if is_printable_ascii(text) {
-        return text.len();
-    }
-    let visible = strip_terminal_sequences(text);
-    if is_printable_ascii(&visible) {
-        return visible.len();
-    }
-    visible.width()
-}
-
-/// Whether every code point of `text` is printable ASCII: no control
-/// character (including tab and DEL) and no non-ASCII byte.
-fn is_printable_ascii(text: &str) -> bool {
-    text.bytes()
-        .all(|byte| byte.is_ascii_graphic() || byte == b' ')
-}
-
-/// Characters after which a word wider than the available width may break.
-///
-/// There is no space: `wrap_text` splits on spaces first, and a space can
-/// never appear inside the word `break_word` is given.
-const BREAK_CHARACTERS: [char; 7] = ['\\', '/', '_', '.', ',', ';', '-'];
-
-/// Whether a grapheme cluster is exactly one break character rather than
-/// merely starting with one.
-fn is_break_character(grapheme: &str) -> bool {
-    let mut chars = grapheme.chars();
-    match (chars.next(), chars.next()) {
-        (Some(character), None) => BREAK_CHARACTERS.contains(&character),
-        _ => false,
-    }
-}
-
-/// Splits `word` into a head that fits `width` and the rest.
-///
-/// The head is cut at the last break character seen so far when there is
-/// one, otherwise at the last cluster that still fit. At least one cluster
-/// is always taken, so a cluster wider than `width` returns a head wider
-/// than `width` rather than looping forever.
-fn break_word(word: &str, width: usize) -> (&str, &str) {
-    let mut head_end = 0;
-    let mut head_width = 0;
-    let mut break_end = 0;
-    for (offset, grapheme) in word.grapheme_indices(true) {
-        let cluster_width = text_width(grapheme);
-        if head_end > 0 && head_width + cluster_width > width {
-            break;
-        }
-        head_end = offset + grapheme.len();
-        head_width += cluster_width;
-        // Avoid a line of only the break character.
-        if is_break_character(grapheme) && head_end > grapheme.len() {
-            break_end = head_end;
-        }
-    }
-    let cut = if break_end > 0 { break_end } else { head_end };
-    (&word[..cut], &word[cut..])
-}
-
-/// Greedy word wrap to `width` terminal columns, streaming each line and its
-/// display width to `emit` without building an intermediate `Vec`.
-///
-/// Consumed spaces are dropped; inner runs of spaces survive because
-/// splitting on `' '` yields empty words that rejoin as `"  "`. A word
-/// wider than `width` is hard-broken by [`break_word`].
-pub(super) fn for_each_wrapped_line(
-    text: &str,
-    width: usize,
-    full_width: usize,
-    line: &mut String,
-    mut emit: impl FnMut(usize, &str, usize),
-) {
-    if full_width <= width {
-        emit(0, text, full_width);
-        return;
-    }
-    let mut index = 0usize;
-    line.clear();
-    line.reserve(text.len());
-    for word in text.split(' ') {
-        let start_len = line.len();
-        let had_line = start_len > 0;
-        if had_line {
-            line.push(' ');
-        }
-        line.push_str(word);
-        if text_width(line) <= width {
-            continue;
-        }
-        if had_line {
-            line.truncate(start_len);
-            let trimmed = trim_report_end(line);
-            emit(index, trimmed, text_width(trimmed));
-            index += 1;
-            line.clear();
-            line.push_str(word);
-        }
-        while text_width(line) > width {
-            let (head, _) = break_word(line, width);
-            let head_len = head.len();
-            emit(index, head, text_width(head));
-            index += 1;
-            line.drain(..head_len);
-        }
-    }
-    if !line.is_empty() {
-        let trimmed = trim_report_end(line);
-        emit(index, trimmed, text_width(trimmed));
-    }
-}
-
-/// Greedy word wrap to `width` terminal columns, collecting each line.
-#[cfg(test)]
-#[must_use]
-pub(super) fn wrap_text(text: &str, width: usize) -> Vec<Cow<'_, str>> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    let full_width = text_width(text);
-    for_each_wrapped_line(text, width, full_width, &mut line, |_, text_line, _| {
-        lines.push(Cow::Owned(text_line.to_owned()));
-    });
-    lines
-}
-
 /// Whether a hyperlink emits an OSC 8 sequence instead of the plain text.
 ///
 /// Non-terminals and CI never support hyperlinks. On Windows support
 /// requires Windows Terminal; elsewhere only a `dumb` terminal is refused.
 /// An unset `TERM` counts as support.
-fn hyperlink_supported(stdout_is_tty: bool) -> bool {
-    hyperlink_supported_with(stdout_is_tty, cfg!(windows), &process_env)
-}
-
-/// [`hyperlink_supported`] with injected platform and environment.
+///
+/// The platform and environment are injected for tests and conformance.
 pub(super) fn hyperlink_supported_with(
     stdout_is_tty: bool,
     is_windows: bool,
@@ -470,11 +309,7 @@ pub(super) fn hyperlink_supported_with(
 ///
 /// Windows checks nine probes in order. The first two require a non-empty
 /// value; the others compare exact values, and the last is a prefix test.
-fn unicode_supported() -> bool {
-    unicode_supported_with(cfg!(windows), &process_env)
-}
-
-/// [`unicode_supported`] with injected platform and environment.
+/// The platform and environment are injected for tests and conformance.
 pub(super) fn unicode_supported_with(
     is_windows: bool,
     get: &dyn Fn(&str) -> Option<String>,
@@ -496,6 +331,7 @@ pub(super) fn unicode_supported_with(
         || eq("TERMINAL_EMULATOR", "JetBrains-JediTerm")
         || get("TERM").is_some_and(|term| term.starts_with("rxvt-unicode")) // fork of rxvt
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,43 +346,63 @@ mod tests {
     }
 
     #[test]
-    fn text_width_strips_vt_control_sequences() {
-        assert_eq!(text_width("\u{1B}[31mfoo\u{1B}[0m"), 3, "SGR is invisible");
-        assert_eq!(
-            text_width("\u{1B}]8;;https://example.com\u{0007}link"),
-            4,
-            "an OSC hyperlink contributes only its text"
+    fn terminal_detection_uses_reported_columns_and_tty_state() {
+        let detected = Terminal::detect_with(true, Some(120), false, &env_of(&[]));
+        assert!(detected.stdout_is_tty);
+        assert_eq!(detected.columns, 120);
+        assert!(
+            detected.hyperlinks,
+            "a terminal with an unset TERM supports hyperlinks"
+        );
+        assert!(detected.unicode);
+
+        let unknown = Terminal::detect_with(true, None, false, &env_of(&[("TERM", "xterm")]));
+        assert_eq!(unknown.columns, RenderContext::DEFAULT_COLUMNS);
+        assert!(unknown.hyperlinks);
+
+        let not_tty = Terminal::detect_with(false, Some(40), false, &env_of(&[("TERM", "xterm")]));
+        assert!(!not_tty.stdout_is_tty);
+        assert_eq!(not_tty.columns, 40);
+        assert!(
+            !not_tty.hyperlinks,
+            "a non-terminal standard output disables hyperlinks"
         );
     }
 
     #[test]
-    fn paint_emits_sgr_codes() {
-        let mut output = String::new();
-        for (ink, expected) in [
-            (Ink::Red, "\u{1b}[31mx\u{1b}[39m"),
-            (Ink::Yellow, "\u{1b}[33mx\u{1b}[39m"),
-            (Ink::Green, "\u{1b}[32mx\u{1b}[39m"),
-            (Ink::Blue, "\u{1b}[34mx\u{1b}[39m"),
-            (Ink::Dim, "\u{1b}[2mx\u{1b}[22m"),
-            (Ink::Underline, "\u{1b}[4mx\u{1b}[24m"),
-        ] {
-            output.clear();
-            write_painted(&mut output, ink, "x", true);
-            assert_eq!(output, expected);
-        }
-        output.clear();
-        write_painted(&mut output, Ink::Red, "x", false);
-        assert_eq!(output, "x", "disabled colour must emit no escape at all");
+    fn terminal_render_context_carries_resolved_capabilities() {
+        let terminal = Terminal {
+            stdout_is_tty: true,
+            columns: 100,
+            hyperlinks: true,
+            unicode: false,
+        };
+        let cwd = Path::new("/work");
+        let process_cwd = Path::new("/");
+        let context = terminal.render_context(cwd, process_cwd, true);
+        assert_eq!(context.cwd, cwd);
+        assert_eq!(context.process_cwd, process_cwd);
+        assert_eq!(context.columns, 100);
+        assert!(context.stdout_is_tty);
+        assert!(context.color);
+        assert!(!context.unicode);
+        assert!(context.hyperlinks);
     }
 
     #[test]
     fn use_color_honours_an_explicit_choice() {
         assert!(
-            !use_color(ColorChoice::Never, true),
+            !color_enabled(
+                ColorChoice::Never,
+                &Terminal {
+                    stdout_is_tty: true,
+                    ..Terminal::default()
+                }
+            ),
             "an explicit off choice disables styling"
         );
         assert!(
-            use_color(ColorChoice::Always, false),
+            color_enabled(ColorChoice::Always, &Terminal::default()),
             "an explicit on choice forces styling"
         );
     }
@@ -626,62 +482,6 @@ mod tests {
             true,
             &env_of(&[("NODE_DISABLE_COLORS", "1")])
         ));
-    }
-
-    #[test]
-    fn wrap_text_breaks_by_terminal_columns() {
-        assert_eq!(wrap_text("foo bar", 7), ["foo bar"]);
-        assert_eq!(wrap_text("", 1), [""]);
-        assert_eq!(wrap_text("foo bar baz", 7), ["foo bar", "baz"]);
-        assert_eq!(wrap_text("foo bar baz", 6), ["foo", "bar", "baz"]);
-        assert_eq!(wrap_text("foo  bar", 5), ["foo", "bar"]);
-        assert_eq!(wrap_text("aaaaaaaaaa", 4), ["aaaa", "aaaa", "aa"]);
-        assert_eq!(
-            wrap_text("foo aaaaaaaaaa", 4),
-            ["foo", "aaaa", "aaaa", "aa"]
-        );
-        assert_eq!(
-            wrap_text("a/very/long/path", 7),
-            ["a/very/", "long/", "path"]
-        );
-        assert_eq!(wrap_text("/long/path", 4), ["/lon", "g/", "path"]);
-        assert_eq!(
-            wrap_text("selector-max-specificity", 10),
-            ["selector-", "max-", "specificit", "y"]
-        );
-        assert_eq!(wrap_text("简体中文简体中文", 8), ["简体中文", "简体中文"]);
-        assert_eq!(
-            wrap_text("简体中文简体中文", 7),
-            ["简体中", "文简体", "中文"]
-        );
-        assert_eq!(wrap_text("简体中文 简体中文", 8), ["简体中文", "简体中文"]);
-        assert_eq!(wrap_text("简体", 1), ["简", "体"]);
-        // `breakWord` always takes at least one cluster, so a cluster wider
-        // than the column still ends up on a line of its own rather than
-        // looping forever.
-        assert_eq!(wrap_text("简", 1), ["简"]);
-        assert_eq!(wrap_text("", 0), [""]);
-        assert_eq!(wrap_text("a", 0), ["a"]);
-        assert_eq!(wrap_text("ab", 0), ["a", "b"]);
-        assert_eq!(wrap_text("a b", 0), ["a", "b"]);
-        for character in ['\\', '/', '_', '.', ',', ';', '-'] {
-            let text = format!("aa{character}aa");
-            assert_eq!(
-                wrap_text(&text, 3),
-                [format!("aa{character}"), "aa".to_owned()],
-                "break character {character:?}"
-            );
-        }
-        assert_eq!(wrap_text("a//b", 2), ["a/", "/b"]);
-        assert_eq!(wrap_text("a--b", 2), ["a-", "-b"]);
-        assert_eq!(wrap_text("a\u{200B}b", 1), ["a\u{200B}", "b"]);
-        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
-        assert_eq!(wrap_text(&format!("{family}{family}"), 2), [family, family]);
-        let flag = "\u{1F1FA}\u{1F1F8}";
-        assert_eq!(wrap_text(&format!("{flag}{flag}"), 2), [flag, flag]);
-        let keycap = "1\u{FE0F}\u{20E3}";
-        assert_eq!(wrap_text(keycap, 2), [keycap]);
-        assert_eq!(wrap_text("foo  bar baz", 8), ["foo  bar", "baz"]);
     }
 
     #[test]

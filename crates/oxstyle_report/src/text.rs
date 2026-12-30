@@ -1,0 +1,227 @@
+//! Terminal-width text measurement, wrapping and report trimming.
+
+#[cfg(test)]
+use std::borrow::Cow;
+
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+use crate::render::RenderContext;
+use oxstyle::strip_terminal_sequences;
+
+/// Default width for terminals with unknown reported width, and the minimum
+/// width assumed by the string formatter when wrapping.
+pub(super) const ASSUMED_COLUMNS: usize = RenderContext::DEFAULT_COLUMNS;
+
+/// Terminal columns of `text`.
+///
+/// Printable ASCII is counted by byte length. VT control sequences are stripped
+/// and the fast path is retried; the remaining text is measured with
+/// `unicode-width` using its non-CJK string width rules.
+#[must_use]
+pub(super) fn text_width(text: &str) -> usize {
+    if is_printable_ascii(text) {
+        return text.len();
+    }
+    let visible = strip_terminal_sequences(text);
+    if is_printable_ascii(&visible) {
+        return visible.len();
+    }
+    visible.width()
+}
+
+/// Whether every code point of `text` is printable ASCII: no control
+/// character (including tab and DEL) and no non-ASCII byte.
+fn is_printable_ascii(text: &str) -> bool {
+    text.bytes()
+        .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+}
+
+/// Characters after which a word wider than the available width may break.
+///
+/// There is no space: `wrap_text` splits on spaces first, and a space can
+/// never appear inside the word `break_word` is given.
+const BREAK_CHARACTERS: [char; 7] = ['\\', '/', '_', '.', ',', ';', '-'];
+
+/// Whether a grapheme cluster is exactly one break character rather than
+/// merely starting with one.
+fn is_break_character(grapheme: &str) -> bool {
+    let mut chars = grapheme.chars();
+    match (chars.next(), chars.next()) {
+        (Some(character), None) => BREAK_CHARACTERS.contains(&character),
+        _ => false,
+    }
+}
+
+/// Splits `word` into a head that fits `width` and the rest.
+///
+/// The head is cut at the last break character seen so far when there is
+/// one, otherwise at the last cluster that still fit. At least one cluster
+/// is always taken, so a cluster wider than `width` returns a head wider
+/// than `width` rather than looping forever.
+fn break_word(word: &str, width: usize) -> (&str, &str) {
+    let mut head_end = 0;
+    let mut head_width = 0;
+    let mut break_end = 0;
+    for (offset, grapheme) in word.grapheme_indices(true) {
+        let cluster_width = text_width(grapheme);
+        if head_end > 0 && head_width + cluster_width > width {
+            break;
+        }
+        head_end = offset + grapheme.len();
+        head_width += cluster_width;
+        // Avoid a line of only the break character.
+        if is_break_character(grapheme) && head_end > grapheme.len() {
+            break_end = head_end;
+        }
+    }
+    let cut = if break_end > 0 { break_end } else { head_end };
+    (&word[..cut], &word[cut..])
+}
+
+/// Greedy word wrap to `width` terminal columns, streaming each line and its
+/// display width to `emit` without building an intermediate `Vec`.
+///
+/// Consumed spaces are dropped; inner runs of spaces survive because
+/// splitting on `' '` yields empty words that rejoin as `"  "`. A word
+/// wider than `width` is hard-broken by [`break_word`].
+pub(super) fn for_each_wrapped_line(
+    text: &str,
+    width: usize,
+    full_width: usize,
+    line: &mut String,
+    mut emit: impl FnMut(usize, &str, usize),
+) {
+    if full_width <= width {
+        emit(0, text, full_width);
+        return;
+    }
+    let mut index = 0usize;
+    line.clear();
+    line.reserve(text.len());
+    for word in text.split(' ') {
+        let start_len = line.len();
+        let had_line = start_len > 0;
+        if had_line {
+            line.push(' ');
+        }
+        line.push_str(word);
+        if text_width(line) <= width {
+            continue;
+        }
+        if had_line {
+            line.truncate(start_len);
+            let trimmed = trim_report_end(line);
+            emit(index, trimmed, text_width(trimmed));
+            index += 1;
+            line.clear();
+            line.push_str(word);
+        }
+        while text_width(line) > width {
+            let (head, _) = break_word(line, width);
+            let head_len = head.len();
+            emit(index, head, text_width(head));
+            index += 1;
+            line.drain(..head_len);
+        }
+    }
+    if !line.is_empty() {
+        let trimmed = trim_report_end(line);
+        emit(index, trimmed, text_width(trimmed));
+    }
+}
+
+/// Greedy word wrap to `width` terminal columns, collecting each line.
+#[cfg(test)]
+#[must_use]
+pub(super) fn wrap_text(text: &str, width: usize) -> Vec<Cow<'_, str>> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let full_width = text_width(text);
+    for_each_wrapped_line(text, width, full_width, &mut line, |_, text_line, _| {
+        lines.push(Cow::Owned(text_line.to_owned()));
+    });
+    lines
+}
+
+/// Whitespace trimmed from report fragments: Unicode whitespace plus the byte
+/// order mark, excluding next-line.
+pub(super) fn is_report_whitespace(character: char) -> bool {
+    character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
+}
+
+/// Trims [`is_report_whitespace`] from the end of `text`.
+pub(super) fn trim_report_end(text: &str) -> &str {
+    text.trim_end_matches(is_report_whitespace)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_width_strips_vt_control_sequences() {
+        assert_eq!(text_width("\u{1B}[31mfoo\u{1B}[0m"), 3, "SGR is invisible");
+        assert_eq!(
+            text_width("\u{1B}]8;;https://example.com\u{0007}link"),
+            4,
+            "an OSC hyperlink contributes only its text"
+        );
+    }
+
+    #[test]
+    fn wrap_text_breaks_by_terminal_columns() {
+        assert_eq!(wrap_text("foo bar", 7), ["foo bar"]);
+        assert_eq!(wrap_text("", 1), [""]);
+        assert_eq!(wrap_text("foo bar baz", 7), ["foo bar", "baz"]);
+        assert_eq!(wrap_text("foo bar baz", 6), ["foo", "bar", "baz"]);
+        assert_eq!(wrap_text("foo  bar", 5), ["foo", "bar"]);
+        assert_eq!(wrap_text("aaaaaaaaaa", 4), ["aaaa", "aaaa", "aa"]);
+        assert_eq!(
+            wrap_text("foo aaaaaaaaaa", 4),
+            ["foo", "aaaa", "aaaa", "aa"]
+        );
+        assert_eq!(
+            wrap_text("a/very/long/path", 7),
+            ["a/very/", "long/", "path"]
+        );
+        assert_eq!(wrap_text("/long/path", 4), ["/lon", "g/", "path"]);
+        assert_eq!(
+            wrap_text("selector-max-specificity", 10),
+            ["selector-", "max-", "specificit", "y"]
+        );
+        assert_eq!(wrap_text("简体中文简体中文", 8), ["简体中文", "简体中文"]);
+        assert_eq!(
+            wrap_text("简体中文简体中文", 7),
+            ["简体中", "文简体", "中文"]
+        );
+        assert_eq!(wrap_text("简体中文 简体中文", 8), ["简体中文", "简体中文"]);
+        assert_eq!(wrap_text("简体", 1), ["简", "体"]);
+        // `breakWord` always takes at least one cluster, so a cluster wider
+        // than the column still ends up on a line of its own rather than
+        // looping forever.
+        assert_eq!(wrap_text("简", 1), ["简"]);
+        assert_eq!(wrap_text("", 0), [""]);
+        assert_eq!(wrap_text("a", 0), ["a"]);
+        assert_eq!(wrap_text("ab", 0), ["a", "b"]);
+        assert_eq!(wrap_text("a b", 0), ["a", "b"]);
+        for character in ['\\', '/', '_', '.', ',', ';', '-'] {
+            let text = format!("aa{character}aa");
+            assert_eq!(
+                wrap_text(&text, 3),
+                [format!("aa{character}"), "aa".to_owned()],
+                "break character {character:?}"
+            );
+        }
+        assert_eq!(wrap_text("a//b", 2), ["a/", "/b"]);
+        assert_eq!(wrap_text("a--b", 2), ["a-", "-b"]);
+        assert_eq!(wrap_text("a\u{200B}b", 1), ["a\u{200B}", "b"]);
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(wrap_text(&format!("{family}{family}"), 2), [family, family]);
+        let flag = "\u{1F1FA}\u{1F1F8}";
+        assert_eq!(wrap_text(&format!("{flag}{flag}"), 2), [flag, flag]);
+        let keycap = "1\u{FE0F}\u{20E3}";
+        assert_eq!(wrap_text(keycap, 2), [keycap]);
+        assert_eq!(wrap_text("foo  bar baz", 8), ["foo  bar", "baz"]);
+    }
+}

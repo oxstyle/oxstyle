@@ -949,11 +949,13 @@ name = "oxstyle_cli"
 version = "0.3.0"
 dependencies = [
  "clap",
+ "cow-utils",
  "oxstyle",
  "oxstyle_language_server",
  "oxstyle_report",
  "rayon",
  "serde_json",
+ "terminal_size",
 ]
 
 [[package]]
@@ -975,12 +977,10 @@ dependencies = [
 name = "oxstyle_report"
 version = "0.3.0"
 dependencies = [
- "cow-utils",
  "oxstyle",
  "rustc-hash",
  "serde",
  "serde_json",
- "terminal_size",
  "unicode-segmentation",
  "unicode-width",
 ]

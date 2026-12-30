@@ -21,8 +21,9 @@ linter.
 - Machine-readable reports for coding agents, GitHub Actions annotations, GitLab Code Quality
   reports and CI dashboards.
 
-The CLI and Node-API formatter API build a `Report` from engine results and call `Report::render`
-to produce the final output.
+The CLI and Node-API formatter API build a `Report` from engine results, resolve terminal and
+color capabilities once at the frontend boundary, and call `Report::render` with an explicit
+`RenderContext`. Rendering does not probe the environment, stdout or terminal size.
 
 ## Documentation
 

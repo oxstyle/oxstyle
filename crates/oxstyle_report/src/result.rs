@@ -1,13 +1,10 @@
 //! The canonical owned result model shared by every reporting frontend.
 
-use rustc_hash::FxHashMap;
-use std::{fmt, path::Path};
+use std::fmt;
 
 use oxstyle::{Linted, RunFile, RunRule};
+use rustc_hash::FxHashMap;
 use serde::{Serialize, Serializer};
-
-use crate::format::{Context, render};
-use crate::presentation::{ColorChoice, Terminal};
 
 /// A warning severity, matching Stylelint's `Severity` union plus unknown values.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -281,62 +278,6 @@ impl Report {
             .iter()
             .map(|result| result.warnings.len())
             .sum()
-    }
-
-    /// Renders the report with the selected formatter and terminal context.
-    ///
-    /// Relative paths are resolved against the process working directory; if it cannot be
-    /// read, `cwd` is used instead.
-    ///
-    /// # Panics
-    ///
-    /// Panics for a severity other than `error` or `warning` in the `string` and
-    /// `verbose` formatters, as Stylelint throws for it.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::path::Path;
-    ///
-    /// use oxstyle_report::{
-    ///     ColorChoice, Formatter, LintResult, Report, Severity, Terminal, Warning,
-    /// };
-    ///
-    /// let report = Report::from_results(vec![LintResult {
-    ///     source: Some("a.css".into()),
-    ///     warnings: vec![Warning {
-    ///         line: Some(1),
-    ///         column: Some(2),
-    ///         rule: Some("color-no-invalid-hex".into()),
-    ///         severity: Some(Severity::Error),
-    ///         text: "Unexpected invalid hex color".to_owned(),
-    ///         ..Warning::default()
-    ///     }],
-    ///     ..LintResult::default()
-    /// }]);
-    ///
-    /// assert_eq!(
-    ///     report.render(
-    ///         Formatter::Compact,
-    ///         Path::new("."),
-    ///         Terminal::default(),
-    ///         ColorChoice::Never,
-    ///     ),
-    ///     "a.css: line 1, col 2, error - Unexpected invalid hex color\n",
-    /// );
-    /// ```
-    #[must_use]
-    pub fn render(
-        &self,
-        formatter: oxstyle::Formatter,
-        cwd: &Path,
-        terminal: Terminal,
-        color: ColorChoice,
-    ) -> String {
-        let process_cwd = std::env::current_dir().unwrap_or_else(|_| cwd.to_path_buf());
-        let mut ctx = Context::new(cwd, &process_cwd, terminal, &self.rule_metadata);
-        ctx.color = color;
-        render(formatter, &self.results, &ctx)
     }
 }
 

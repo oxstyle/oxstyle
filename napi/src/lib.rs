@@ -12,10 +12,10 @@ use oxstyle::{
     SuppressionOptions, Syntax, UsageError, absolute, file_kind::syntax_from_name, run,
     runner::FixMode,
 };
+use oxstyle_cli::terminal::{ColorChoice, Terminal, color_enabled};
 use oxstyle_report::{
-    ColorChoice, Deprecation, Fixable, FixedRule, Formatter,
-    InvalidOptionWarning as ReportInvalidOption, LintResult as ReportLintResult,
-    ParseError as ReportParseError, Report, RuleMetadata, Severity, Terminal,
+    Deprecation, Fixable, FixedRule, Formatter, InvalidOptionWarning as ReportInvalidOption,
+    LintResult as ReportLintResult, ParseError as ReportParseError, Report, RuleMetadata, Severity,
     Warning as ReportWarning, WarningFix,
 };
 use rustc_hash::FxHashMap;
@@ -637,7 +637,7 @@ fn run_lint(options: LinterOptions, include_report: bool) -> Result<LinterResult
     let process_cwd = std::env::current_dir().map_err(io_error)?;
     let cwd = match options.cwd.as_deref() {
         Some(dir) => absolute(&process_cwd, Path::new(dir)),
-        None => process_cwd,
+        None => process_cwd.clone(),
     };
 
     let config_map = match options.config {
@@ -804,12 +804,13 @@ fn run_lint(options: LinterOptions, include_report: bool) -> Result<LinterResult
     // `errored` ignores `maxWarningsExceeded`.
     let errored = report.errored();
     let report_text = if include_report {
-        report.render(
-            formatter,
-            &cwd,
-            Terminal::detect(),
+        let terminal = Terminal::detect();
+        let color = color_enabled(
             color.map_or(ColorChoice::Auto, ColorChoice::from),
-        )
+            &terminal,
+        );
+        let context = terminal.render_context(&cwd, &process_cwd, color);
+        report.render(formatter, &context)
     } else {
         String::new()
     };
@@ -1124,7 +1125,7 @@ pub fn format_lint_report(
         .map(PathBuf::from);
     let process_cwd = std::env::current_dir().map_err(io_error)?;
     let cwd_path = cwd.as_deref().unwrap_or(&process_cwd);
-    let color = return_value
+    let color_choice = return_value
         .get("color")
         .and_then(Value::as_bool)
         .map_or(ColorChoice::Auto, ColorChoice::from);
@@ -1132,7 +1133,10 @@ pub fn format_lint_report(
         results: parsed,
         rule_metadata,
     };
-    Ok(report.render(formatter, cwd_path, Terminal::detect(), color))
+    let terminal = Terminal::detect();
+    let color = color_enabled(color_choice, &terminal);
+    let context = terminal.render_context(cwd_path, &process_cwd, color);
+    Ok(report.render(formatter, &context))
 }
 
 /// Lints CSS, SCSS, Sass or Less source text or files.

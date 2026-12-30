@@ -5,12 +5,13 @@
 //! byte-compatible with Stylelint's output; `checkstyle`, `junit` and `sarif` are
 //! oxlint-style CI formats built on the same result model.
 //!
-//! Terminal probes follow Stylelint's TTY and environment behavior.
+//! Terminal capabilities come from the explicit [`RenderContext`] resolved by the
+//! frontend; formatters never probe the environment.
 //!
 //! # Documented deviations
 //!
 //! - A TTY with unknown columns yields `NaN` widths in JavaScript; this port
-//!   assumes `ASSUMED_COLUMNS`.
+//!   assumes [`RenderContext::DEFAULT_COLUMNS`].
 //! - `Severity::Info`, `Severity::Success` and `Severity::Unknown` panic where
 //!   JavaScript throws; the first two are not reachable from real Stylelint rule
 //!   output and an unknown value comes only from arbitrary formatter input.
@@ -20,61 +21,36 @@
 //!   column; this port orders totally. The two differ only on inputs Stylelint
 //!   never produces.
 use rustc_hash::FxHashMap;
-use std::path::Path;
 
 use crate::Formatter;
 use crate::formatters::{
-    Style, agent_report, checkstyle_report, compact_report, github_report, gitlab_report,
-    json_report, junit_report, sarif_report, string_report, tap_report, unix_report,
-    verbose_report,
+    agent_report, checkstyle_report, compact_report, github_report, gitlab_report, json_report,
+    junit_report, sarif_report, string_report, tap_report, unix_report, verbose_report,
 };
-use crate::presentation::use_color;
-use crate::presentation::{ColorChoice, Terminal};
+use crate::render::RenderContext;
 use crate::result::{LintResult, RuleMetadata};
+use crate::style::Style;
 
-/// Everything the formatters read from their environment.
-///
-/// `cwd` is `returnValue.cwd`; an empty path stands for "absent" and falls back
-/// to `process_cwd`, as `(returnValue && returnValue.cwd) || process.cwd()`
-/// does. `process_cwd` stands in for `process.cwd()`, which `path.relative()`
-/// resolves non-absolute paths against.
+/// The resolved render context plus the rule metadata the formatters need.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Context<'a> {
-    pub(crate) cwd: &'a Path,
-    pub(crate) process_cwd: &'a Path,
-    pub(crate) color: ColorChoice,
-    pub(crate) terminal: Terminal,
-    pub(crate) rule_metadata: &'a FxHashMap<String, RuleMetadata>,
+pub(crate) struct Context<'a, 'b> {
+    pub(crate) render: RenderContext<'a>,
+    pub(crate) rule_metadata: &'b FxHashMap<String, RuleMetadata>,
 }
 
-/// Whether colour is enabled for a terminal, honouring an explicit CLI choice.
-#[must_use]
-pub fn color_enabled(choice: ColorChoice, terminal: &Terminal) -> bool {
-    use_color(choice, terminal.stdout_is_tty)
-}
-
-impl<'a> Context<'a> {
-    /// Builds a context that lets colour be auto-detected.
-    #[must_use]
+impl<'a, 'b> Context<'a, 'b> {
     pub(crate) fn new(
-        cwd: &'a Path,
-        process_cwd: &'a Path,
-        terminal: Terminal,
-        rule_metadata: &'a FxHashMap<String, RuleMetadata>,
+        render: &RenderContext<'a>,
+        rule_metadata: &'b FxHashMap<String, RuleMetadata>,
     ) -> Self {
         Self {
-            cwd,
-            process_cwd,
-            color: ColorChoice::Auto,
-            terminal,
+            render: *render,
             rule_metadata,
         }
     }
 
     pub(crate) fn style(&self) -> Style {
-        Style {
-            color: use_color(self.color, self.terminal.stdout_is_tty),
-        }
+        Style::new(self.render.color)
     }
 }
 
@@ -85,7 +61,11 @@ impl<'a> Context<'a> {
 /// Panics for a [`Severity`](crate::Severity) other than `error` or `warning`
 /// in the `string` and `verbose` formatters, as Stylelint throws for it.
 #[must_use]
-pub(crate) fn render(formatter: Formatter, entries: &[LintResult], ctx: &Context<'_>) -> String {
+pub(crate) fn render(
+    formatter: Formatter,
+    entries: &[LintResult],
+    ctx: &Context<'_, '_>,
+) -> String {
     match formatter {
         Formatter::Agent => agent_report(entries, ctx),
         Formatter::Checkstyle => checkstyle_report(entries, ctx),
@@ -104,22 +84,15 @@ pub(crate) fn render(formatter: Formatter, entries: &[LintResult], ctx: &Context
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::formatters::*;
-    use crate::presentation::{self, ASSUMED_COLUMNS};
     use crate::result::{
         Deprecation, Fixable, FixedRule, InvalidOptionWarning, ParseError, Severity, Warning,
         WarningFix,
     };
-
-    fn terminal() -> Terminal {
-        Terminal {
-            stdout_is_tty: false,
-            columns: ASSUMED_COLUMNS,
-            hyperlinks: false,
-            unicode: true,
-        }
-    }
+    use crate::text::{ASSUMED_COLUMNS, trim_report_end};
 
     fn warning(
         line: Option<usize>,
@@ -147,17 +120,19 @@ mod tests {
         }
     }
 
-    fn context<'a>(
-        terminal: Terminal,
-        rule_metadata: &'a FxHashMap<String, RuleMetadata>,
-    ) -> Context<'a> {
+    fn context_at<'a, 'b>(
+        cwd: &'a Path,
+        process_cwd: &'a Path,
+        rule_metadata: &'b FxHashMap<String, RuleMetadata>,
+    ) -> Context<'a, 'b> {
         Context {
-            cwd: Path::new("."),
-            process_cwd: Path::new("."),
-            color: ColorChoice::Never,
-            terminal,
+            render: RenderContext::new(cwd, process_cwd),
             rule_metadata,
         }
+    }
+
+    fn context<'a>(rule_metadata: &'a FxHashMap<String, RuleMetadata>) -> Context<'static, 'a> {
+        context_at(Path::new("."), Path::new("."), rule_metadata)
     }
 
     #[test]
@@ -209,13 +184,7 @@ mod tests {
         );
         let data = entry("/work/src/app.css", vec![error, warning]);
         let metadata = FxHashMap::default();
-        let ctx = Context {
-            cwd: Path::new("/work"),
-            process_cwd: Path::new("/"),
-            color: ColorChoice::Never,
-            terminal: terminal(),
-            rule_metadata: &metadata,
-        };
+        let ctx = context_at(Path::new("/work"), Path::new("/"), &metadata);
         assert_eq!(
             agent_report(&[data], &ctx),
             concat!(
@@ -228,7 +197,7 @@ mod tests {
     #[test]
     fn agent_report_handles_missing_rules_positions_and_empty_input() {
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         assert_eq!(agent_report(&[], &ctx), "");
         assert_eq!(agent_report(&[entry("clean.css", Vec::new())], &ctx), "");
         let mut warning = warning(None, None, "r", Severity::Error, "Bad\tmessage");
@@ -243,7 +212,7 @@ mod tests {
     #[test]
     fn agent_report_folds_parse_errors_into_warnings() {
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         let mut data = entry("a.css", Vec::new());
         data.parse_errors.push(ParseError {
             line: Some(1),
@@ -260,13 +229,7 @@ mod tests {
     #[test]
     fn github_report_prints_annotations_and_summary() {
         let metadata = FxHashMap::default();
-        let ctx = Context {
-            cwd: Path::new("/work"),
-            process_cwd: Path::new("/"),
-            color: ColorChoice::Never,
-            terminal: terminal(),
-            rule_metadata: &metadata,
-        };
+        let ctx = context_at(Path::new("/work"), Path::new("/"), &metadata);
         let mut error = warning(
             Some(1),
             Some(2),
@@ -289,7 +252,7 @@ mod tests {
     #[test]
     fn github_report_handles_fileless_warnings_and_empty_results() {
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         assert_eq!(github_report(&[], &ctx), "Found 0 warnings and 0 errors.\n");
         let fileless = warning(
             None,
@@ -325,7 +288,7 @@ mod tests {
     #[test]
     fn gitlab_report_prints_code_quality_json() {
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         assert_eq!(gitlab_report(&[], &ctx), "[]");
         let mut error = warning(
             Some(1),
@@ -367,7 +330,7 @@ mod tests {
     #[test]
     fn gitlab_report_maps_severities_and_keeps_distinct_fingerprints() {
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         let data = entry(
             "a.css",
             vec![
@@ -451,13 +414,7 @@ mod tests {
     #[test]
     fn checkstyle_report_groups_files_and_escapes_xml() {
         let metadata = FxHashMap::default();
-        let ctx = Context {
-            cwd: Path::new("/work"),
-            process_cwd: Path::new("/"),
-            color: ColorChoice::Never,
-            terminal: terminal(),
-            rule_metadata: &metadata,
-        };
+        let ctx = context_at(Path::new("/work"), Path::new("/"), &metadata);
         assert_eq!(
             checkstyle_report(&[], &ctx),
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<checkstyle version=\"4.3\">\n</checkstyle>\n"
@@ -502,13 +459,7 @@ mod tests {
     #[test]
     fn junit_report_groups_files_and_folds_parse_errors() {
         let metadata = FxHashMap::default();
-        let ctx = Context {
-            cwd: Path::new("/work"),
-            process_cwd: Path::new("/"),
-            color: ColorChoice::Never,
-            terminal: terminal(),
-            rule_metadata: &metadata,
-        };
+        let ctx = context_at(Path::new("/work"), Path::new("/"), &metadata);
         let mut data = entry(
             "/work/a.css",
             vec![
@@ -568,13 +519,7 @@ mod tests {
     #[test]
     fn sarif_report_includes_tool_rules_artifacts_and_utf16_locations() {
         let metadata = FxHashMap::default();
-        let ctx = Context {
-            cwd: Path::new("/work"),
-            process_cwd: Path::new("/"),
-            color: ColorChoice::Never,
-            terminal: terminal(),
-            rule_metadata: &metadata,
-        };
+        let ctx = context_at(Path::new("/work"), Path::new("/"), &metadata);
         let mut error = warning(
             Some(1),
             Some(2),
@@ -647,13 +592,7 @@ mod tests {
         std::fs::create_dir_all(&subdir).expect("create temp dirs");
         std::fs::create_dir_all(repo.join(".git")).expect("create fake git dir");
         let metadata = FxHashMap::default();
-        let ctx = Context {
-            cwd: &subdir,
-            process_cwd: Path::new("/"),
-            color: ColorChoice::Never,
-            terminal: terminal(),
-            rule_metadata: &metadata,
-        };
+        let ctx = context_at(&subdir, Path::new("/"), &metadata);
         let source = subdir.join("a.css").display().to_string();
         let data = entry(
             &source,
@@ -831,7 +770,7 @@ mod tests {
     #[test]
     fn verbose_report_skips_zero_fixed_counts() {
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         let report = verbose_report(
             &[LintResult {
                 source: Some("a.css".into()),
@@ -859,7 +798,7 @@ mod tests {
     #[test]
     fn verbose_report_sums_fixed_counts_across_sources() {
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         let report = verbose_report(
             &[
                 LintResult {
@@ -972,12 +911,12 @@ mod tests {
             rule: 5,
         };
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         assert_eq!(message_width(&widths, &ctx), 50, "a non-TTY never wraps");
 
-        let mut tty_ctx = context(terminal(), &metadata);
-        tty_ctx.terminal.stdout_is_tty = true;
-        tty_ctx.terminal.columns = 200;
+        let mut tty_ctx = context(&metadata);
+        tty_ctx.render.stdout_is_tty = true;
+        tty_ctx.render.columns = 200;
         assert_eq!(
             message_width(&widths, &tty_ctx),
             50,
@@ -992,7 +931,7 @@ mod tests {
             text: 300,
             rule: 100,
         };
-        tty_ctx.terminal.columns = 0;
+        tty_ctx.render.columns = 0;
         assert_eq!(
             message_width(&clamped, &tty_ctx),
             1,
@@ -1016,7 +955,7 @@ mod tests {
         assert_eq!(trim_report_end("x\u{85}"), "x\u{85}");
 
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         let report = |source: &str| {
             string_report(
                 &[entry(
@@ -1041,9 +980,9 @@ mod tests {
     #[test]
     fn log_from_falls_back_to_the_process_directory_for_an_empty_cwd() {
         let metadata = FxHashMap::default();
-        let mut ctx = context(terminal(), &metadata);
-        ctx.cwd = Path::new("");
-        ctx.process_cwd = Path::new("/work");
+        let mut ctx = context(&metadata);
+        ctx.render.cwd = Path::new("");
+        ctx.render.process_cwd = Path::new("/work");
         let report = |source: &str| {
             string_report(
                 &[entry(
@@ -1066,264 +1005,9 @@ mod tests {
     }
 
     #[test]
-    fn the_formatters_match_the_output_of_stylelint_for_every_case() {
-        use std::collections::BTreeMap;
-
-        use serde_json::Value;
-
-        // Expected outputs rendered by Stylelint for fixed inputs.
-        const FORMATTERS: &str =
-            include_str!("../../../tasks/conformance/snapshots/formatters.snap");
-
-        struct Prepared {
-            entries: Vec<LintResult>,
-            metadata: FxHashMap<String, RuleMetadata>,
-        }
-
-        fn optional_number(value: &Value, key: &str) -> Option<usize> {
-            value
-                .get(key)
-                .and_then(Value::as_u64)
-                .and_then(|number| usize::try_from(number).ok())
-        }
-
-        fn clip(text: &str) -> String {
-            format!("{:?}", text.chars().take(400).collect::<String>())
-        }
-
-        fn js_truthy(value: &Value) -> bool {
-            match value {
-                Value::Null => false,
-                Value::Bool(value) => *value,
-                Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-                Value::String(text) => !text.is_empty(),
-                Value::Array(_) | Value::Object(_) => true,
-            }
-        }
-
-        fn prepare(case: &Value) -> Prepared {
-            let mut prepared = Prepared {
-                entries: Vec::new(),
-                metadata: FxHashMap::default(),
-            };
-            for result in case["results"].as_array().expect("results") {
-                let warnings = result["warnings"]
-                    .as_array()
-                    .expect("warnings")
-                    .iter()
-                    .map(|warning| Warning {
-                        line: optional_number(warning, "line"),
-                        column: optional_number(warning, "column"),
-                        end_line: optional_number(warning, "endLine"),
-                        end_column: optional_number(warning, "endColumn"),
-                        fix: warning.get("fix").and_then(|fix| {
-                            let range = fix.get("range")?.as_array()?;
-                            Some(WarningFix {
-                                range: [
-                                    u32::try_from(range.first()?.as_u64()?).ok()?,
-                                    u32::try_from(range.get(1)?.as_u64()?).ok()?,
-                                ],
-                                text: fix.get("text")?.as_str()?.to_owned(),
-                            })
-                        }),
-                        rule: warning
-                            .get("rule")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        severity: warning
-                            .get("severity")
-                            .and_then(Value::as_str)
-                            .map(Severity::from_name),
-                        text: warning
-                            .get("text")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        url: warning
-                            .get("url")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                    })
-                    .collect();
-                let deprecations = result["deprecations"]
-                    .as_array()
-                    .expect("deprecations")
-                    .iter()
-                    .map(|deprecation| Deprecation {
-                        text: deprecation["text"].as_str().expect("text").to_owned(),
-                        reference: deprecation["reference"].as_str().map(str::to_owned),
-                    })
-                    .collect();
-                let parse_errors = result["parseErrors"]
-                    .as_array()
-                    .expect("parseErrors")
-                    .iter()
-                    .map(|error| ParseError {
-                        line: optional_number(error, "line"),
-                        column: optional_number(error, "column"),
-                        stylelint_type: error["stylelintType"]
-                            .as_str()
-                            .expect("stylelintType")
-                            .to_owned(),
-                        text: error["text"].as_str().expect("text").to_owned(),
-                    })
-                    .collect();
-                let invalid_option_warnings = result["invalidOptionWarnings"]
-                    .as_array()
-                    .expect("invalidOptionWarnings")
-                    .iter()
-                    .map(|warning| InvalidOptionWarning {
-                        text: warning["text"].as_str().expect("text").to_owned(),
-                    })
-                    .collect();
-                prepared.entries.push(LintResult {
-                    source: result["source"].as_str().map(str::to_owned),
-                    errored: result["errored"].as_bool().expect("errored"),
-                    warnings,
-                    parse_errors,
-                    deprecations,
-                    invalid_option_warnings,
-                    ignored: result["ignored"].as_bool().unwrap_or(false),
-                    autofixed: result["autofixed"].as_bool().unwrap_or(false),
-                    ..LintResult::default()
-                });
-            }
-            for (name, meta) in case["ruleMetadata"].as_object().expect("ruleMetadata") {
-                let fixable = if meta["fixable"] == Value::Bool(true) {
-                    Fixable::Yes
-                } else if js_truthy(&meta["fixable"]) {
-                    Fixable::TruthyOnly
-                } else {
-                    Fixable::No
-                };
-                prepared.metadata.insert(
-                    name.clone(),
-                    RuleMetadata {
-                        url: meta["url"].as_str().map(str::to_owned),
-                        deprecated: js_truthy(&meta["deprecated"]),
-                        fixable,
-                    },
-                );
-            }
-            prepared
-        }
-
-        let recorded: Value = serde_json::from_str(FORMATTERS).expect("valid formatters JSON");
-        let cwd = Path::new(recorded["cwd"].as_str().expect("cwd"));
-        let cases = recorded["cases"].as_array().expect("cases");
-        let variants = recorded["variants"].as_array().expect("variants");
-        let outputs = recorded["outputs"].as_array().expect("outputs");
-        assert_eq!(outputs.len(), cases.len() * variants.len() * 6);
-
-        let prepared: FxHashMap<&str, Prepared> = cases
-            .iter()
-            .map(|case| (case["name"].as_str().expect("case name"), prepare(case)))
-            .collect();
-
-        let mut mismatches = Vec::new();
-        let mut tally: BTreeMap<&str, usize> = BTreeMap::new();
-        for output in outputs {
-            let case = output["case"].as_str().expect("case");
-            let name = output["formatter"].as_str().expect("formatter");
-            let variant = &output["variant"];
-            let platform = variant["platform"].as_str().expect("platform");
-            let env: FxHashMap<&str, &str> = variant["env"]
-                .as_object()
-                .expect("env")
-                .iter()
-                .map(|(key, value)| (key.as_str(), value.as_str().expect("env value")))
-                .collect();
-            let lookup = |key: &str| env.get(key).map(|value| (*value).to_owned());
-            let is_windows = platform == "win32";
-            let unicode = presentation::unicode_supported_with(is_windows, &lookup);
-            let data = &prepared[case];
-            let color = presentation::use_color_with(ColorChoice::Auto, false, is_windows, &lookup);
-            let hyperlinks = presentation::hyperlink_supported_with(false, is_windows, &lookup);
-            let ctx = Context {
-                cwd,
-                process_cwd: Path::new("/"),
-                color: ColorChoice::from(color),
-                terminal: Terminal {
-                    stdout_is_tty: false,
-                    columns: ASSUMED_COLUMNS,
-                    hyperlinks,
-                    unicode,
-                },
-                rule_metadata: &data.metadata,
-            };
-            let formatter = Formatter::from_name(name).expect("known formatter");
-            let actual = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                render(formatter, &data.entries, &ctx)
-            }));
-            let expected = output.get("expected").and_then(Value::as_str);
-            let thrown = output.get("thrown").and_then(Value::as_str);
-            let mismatch = match (expected, thrown, actual) {
-                (Some(expected), None, Ok(actual)) => (actual != expected).then(|| {
-                    format!(
-                        "{case} / {name} / {platform} {}\n  expected {}\n  actual   {}",
-                        variant["env"],
-                        clip(expected),
-                        clip(&actual),
-                    )
-                }),
-                (None, Some(thrown), Err(payload)) => {
-                    let message = payload
-                        .downcast_ref::<String>()
-                        .map(String::as_str)
-                        .or_else(|| payload.downcast_ref::<&str>().copied())
-                        .unwrap_or_default();
-                    (message != thrown).then(|| {
-                        format!(
-                            "{case} / {name} / {platform} {}\n  expected throw {}\n  actual throw   {}",
-                            variant["env"],
-                            clip(thrown),
-                            clip(message),
-                        )
-                    })
-                }
-                (Some(expected), None, Err(payload)) => {
-                    let message = payload
-                        .downcast_ref::<String>()
-                        .map(String::as_str)
-                        .or_else(|| payload.downcast_ref::<&str>().copied())
-                        .unwrap_or_default();
-                    Some(format!(
-                        "{case} / {name} / {platform} {} panicked unexpectedly (expected {expected}): {message}",
-                        variant["env"],
-                    ))
-                }
-                (None, Some(thrown), Ok(actual)) => Some(format!(
-                    "{case} / {name} / {platform} {} did not panic (Stylelint threw {thrown}): {}",
-                    variant["env"],
-                    clip(&actual),
-                )),
-                _ => Some(format!(
-                    "{case} / {name} / {platform} {} has no expected output or thrown error",
-                    variant["env"],
-                )),
-            };
-            if let Some(mismatch) = mismatch {
-                *tally.entry(name).or_default() += 1;
-                mismatches.push(mismatch);
-            }
-        }
-        assert!(
-            mismatches.is_empty(),
-            "{} of {} outputs differ, by formatter {tally:?}\n{}",
-            mismatches.len(),
-            outputs.len(),
-            mismatches
-                .iter()
-                .take(24)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
-    }
-    #[test]
     fn non_error_warning_severities_panic_differs_from_stylelint_they_throw() {
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         for severity in [
             Severity::Info,
             Severity::Success,
@@ -1359,11 +1043,11 @@ mod tests {
             rule: 5,
         };
         let metadata = FxHashMap::default();
-        let mut ctx = context(terminal(), &metadata);
-        ctx.terminal.stdout_is_tty = true;
-        ctx.terminal.columns = 0;
+        let mut ctx = context(&metadata);
+        ctx.render.stdout_is_tty = true;
+        ctx.render.columns = 0;
         assert_eq!(message_width(&widths, &ctx), 63);
-        ctx.terminal.columns = ASSUMED_COLUMNS;
+        ctx.render.columns = ASSUMED_COLUMNS;
         assert_eq!(message_width(&widths, &ctx), 63);
     }
 
@@ -1544,19 +1228,9 @@ mod tests {
                 fixable: Fixable::No,
             },
         );
-        let hyperlink_terminal = Terminal {
-            stdout_is_tty: true,
-            columns: ASSUMED_COLUMNS,
-            hyperlinks: true,
-            unicode: true,
-        };
-        let ctx = Context {
-            cwd: Path::new("/work"),
-            process_cwd: Path::new("/"),
-            color: ColorChoice::Never,
-            terminal: hyperlink_terminal,
-            rule_metadata: &metadata,
-        };
+        let mut ctx = context_at(Path::new("/work"), Path::new("/"), &metadata);
+        ctx.render.stdout_is_tty = true;
+        ctx.render.hyperlinks = true;
         let data = entry(
             "/work/a.css",
             vec![warning(Some(1), Some(1), "r", Severity::Error, "Oops")],
@@ -1577,13 +1251,8 @@ mod tests {
             "{verbose:?}",
         );
 
-        let plain_ctx = Context {
-            terminal: Terminal {
-                hyperlinks: false,
-                ..hyperlink_terminal
-            },
-            ..ctx
-        };
+        let mut plain_ctx = ctx;
+        plain_ctx.render.hyperlinks = false;
         let plain_string = string_report(std::slice::from_ref(&data), &plain_ctx);
         assert!(plain_string.starts_with("\na.css\n"), "{plain_string:?}");
         assert!(!plain_string.contains("\u{1b}]8;;"), "{plain_string:?}");
@@ -1605,7 +1274,7 @@ mod tests {
             )
         };
         let metadata = FxHashMap::default();
-        let ctx = context(terminal(), &metadata);
+        let ctx = context(&metadata);
         let panic_text = |result: std::thread::Result<String>| {
             let payload = result.expect_err("expected a panic");
             payload
@@ -1740,8 +1409,8 @@ mod tests {
     #[test]
     fn verbose_report_colours_an_ignored_file_with_warnings_yellow() {
         let metadata = FxHashMap::default();
-        let mut ctx = context(terminal(), &metadata);
-        ctx.color = ColorChoice::Always;
+        let mut ctx = context(&metadata);
+        ctx.render.color = true;
         let mut ignored = entry(
             "a.css",
             vec![warning(
