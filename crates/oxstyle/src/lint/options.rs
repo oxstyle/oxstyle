@@ -286,6 +286,17 @@ impl LanguageOptions {
         !at_rules.is_empty() && at_rules.contains_key(&*lower(name.trim_start_matches('@')))
     }
 
+    /// Whether `name` (with or without a leading `@`) is a custom at-rule with at
+    /// least one declared descriptor.
+    #[must_use]
+    pub fn is_custom_at_rule_with_descriptors(&self, name: &str) -> bool {
+        let at_rules = &self.syntax.at_rules;
+        !at_rules.is_empty()
+            && at_rules
+                .get(&*lower(name.trim_start_matches('@')))
+                .is_some_and(|at| !at.descriptors.is_empty())
+    }
+
     /// Whether `descriptor` is declared for the custom at-rule `at_rule`.
     #[must_use]
     pub fn is_custom_at_rule_descriptor(&self, at_rule: &str, descriptor: &str) -> bool {
@@ -603,6 +614,9 @@ mod language_tests {
         assert!(lang.is_custom_at_rule_descriptor("@ONE", "alpha"));
         assert!(!lang.is_custom_at_rule_descriptor("two", "alpha"));
         assert!(!lang.is_custom_at_rule_descriptor("missing", "alpha"));
+        assert!(lang.is_custom_at_rule_with_descriptors("@ONE"));
+        assert!(!lang.is_custom_at_rule_with_descriptors("two"));
+        assert!(!lang.is_custom_at_rule_with_descriptors("missing"));
     }
 
     #[test]
@@ -670,6 +684,7 @@ mod language_tests {
         let lang = LanguageOptions::default();
         assert!(!lang.is_custom_unit("px"));
         assert!(!lang.is_custom_at_rule("@x"));
+        assert!(!lang.is_custom_at_rule_with_descriptors("@x"));
         assert!(!lang.is_custom_at_rule_descriptor("x", "y"));
         assert!(!lang.is_custom_css_wide_keyword("initial"));
         assert!(!lang.is_custom_property_name("--x"));

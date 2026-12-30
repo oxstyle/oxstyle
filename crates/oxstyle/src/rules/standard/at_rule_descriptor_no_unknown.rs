@@ -3,10 +3,12 @@
 //! # Checked Constructs
 //!
 //! 1. Standard-syntax declarations inside any enclosing at-rule that does not support
-//!    general selector nesting (`NESTING_SUPPORTED_AT_KEYWORDS`) and has a defined
-//!    descriptor set in `at_rule_descriptors` (such as `@font-face`, `@property`,
-//!    `@counter-style`, `@page`, `@view-transition`, `@position-try`,
-//!    `@font-palette-values`, `@color-profile`, and `@font-feature-values`).
+//!    general selector nesting (`NESTING_SUPPORTED_AT_KEYWORDS`) and either has a
+//!    defined descriptor set in `at_rule_descriptors` (such as `@font-face`,
+//!    `@property`, `@counter-style`, `@page`, `@view-transition`, `@position-try`,
+//!    `@font-palette-values`, `@color-profile`, and `@font-feature-values`) or is a
+//!    custom at-rule from `languageOptions.syntax.atRules` with at least one declared
+//!    descriptor. Prelude-only custom at-rules are skipped.
 //! 2. Inside `@page`, page-context properties (`PAGE_CONTEXT_PROPERTIES`) are permitted in
 //!    addition to `@page` descriptors.
 //! 3. Inside a `@page` margin at-rule (`PAGE_MARGIN_AT_KEYWORDS`), margin-context
@@ -92,7 +94,9 @@ impl CssRule for AtRuleDescriptorNoUnknown {
         for_each_at_rule_descriptor_declaration_in(source, syntax, stylesheet, |decl| {
             let builtin_descriptors = decl.descriptors;
             let language = ctx.language();
-            if builtin_descriptors.is_none() && !language.is_custom_at_rule(decl.at_rule_name) {
+            if builtin_descriptors.is_none()
+                && !language.is_custom_at_rule_with_descriptors(decl.at_rule_name)
+            {
                 return;
             }
             if is_page_context_property_in_page_at_rule(decl.at_rule_name, decl.prop) {
@@ -321,6 +325,89 @@ mod tests {
             (1, 25, 1, 28),
         )];
         Tester::new(AtRuleDescriptorNoUnknown::NAME, json!(true), pass, &fail)
+            .with_language_options(language)
+            .test();
+    }
+
+    #[test]
+    fn prelude_only_custom_at_rules_accept_ordinary_declarations_and_nested_rules() {
+        let language = json!({
+            "syntax": {
+                "atRules": {
+                    "theme": { "prelude": "inline | static" },
+                    "utility": { "prelude": "<any-value>" },
+                    "variant": { "prelude": "<any-value>" }
+                }
+            }
+        });
+        let pass = [
+            "@theme {\n  --color-brand: red;\n}\n\n@utility tab {\n  tab-size: 4;\n}\n\n@variant dark {\n  .card {\n    color: var(--color-brand);\n  }\n}\n",
+            "@theme { color: red; }",
+            "@utility tab { color: red; }",
+        ];
+        Tester::new(AtRuleDescriptorNoUnknown::NAME, json!(true), pass, &[])
+            .with_language_options(language)
+            .test();
+    }
+
+    #[test]
+    fn empty_custom_at_rule_descriptor_map_accepts_ordinary_declarations() {
+        let language = json!({
+            "syntax": {
+                "atRules": {
+                    "empty": { "prelude": "<any-value>", "descriptors": {} }
+                }
+            }
+        });
+        let pass = ["@empty { color: red; }", "@empty { --custom: red; }"];
+        Tester::new(AtRuleDescriptorNoUnknown::NAME, json!(true), pass, &[])
+            .with_language_options(language)
+            .test();
+    }
+
+    #[test]
+    fn builtin_descriptor_checks_are_unchanged_with_prelude_only_custom_at_rules() {
+        let language = json!({
+            "syntax": {
+                "atRules": {
+                    "theme": { "prelude": "inline | static" }
+                }
+            }
+        });
+        let pass = &[
+            "@font-face { font-family: 'Inter'; src: url('inter.woff2'); }",
+            "@property --foo { syntax: \"<integer>\"; inherits: false; }",
+            "@counter-style foo { system: cyclic; }",
+            "@page { size: landscape; }",
+            "@theme { color: red; }",
+        ];
+        let fail = &[
+            reject(
+                "@font-face { foo: normal; }",
+                None,
+                rejected_message("font-face", "foo"),
+                (1, 14, 1, 17),
+            ),
+            reject(
+                "@property --foo { bar: 0; }",
+                None,
+                rejected_message("property", "bar"),
+                (1, 19, 1, 22),
+            ),
+            reject(
+                "@counter-style foo { bar: 0; }",
+                None,
+                rejected_message("counter-style", "bar"),
+                (1, 22, 1, 25),
+            ),
+            reject(
+                "@page { bar: 0; }",
+                None,
+                rejected_message("page", "bar"),
+                (1, 9, 1, 12),
+            ),
+        ];
+        Tester::new(AtRuleDescriptorNoUnknown::NAME, json!(true), pass, fail)
             .with_language_options(language)
             .test();
     }

@@ -946,6 +946,204 @@ mod tests {
     }
 
     #[test]
+    fn custom_at_rule_descriptor_rules_cover_supported_file_kinds() {
+        let dir = TempDir::new("custom-descriptors");
+        let config = json!({
+            "rules": {
+                "at-rule-descriptor-no-unknown": true,
+                "at-rule-descriptor-value-no-unknown": true
+            },
+            "languageOptions": {
+                "syntax": {
+                    "atRules": {
+                        "theme": { "prelude": "inline | static" },
+                        "utility": { "prelude": "<any-value>" },
+                        "variant": { "prelude": "<any-value>" },
+                        "example": {
+                            "prelude": "<any-value>",
+                            "descriptors": { "known": "<number>" }
+                        }
+                    }
+                }
+            }
+        });
+        let css = r#"@theme {
+  --color-brand: red;
+}
+
+@utility tab {
+  tab-size: 4;
+}
+
+@variant dark {
+  .card {
+    color: var(--color-brand);
+  }
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url(inter.woff2);
+}
+
+@counter-style foo {
+  system: cyclic;
+  symbols: url(bar.svg);
+}
+
+@property --foo {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@page {
+  size: landscape;
+  color: red;
+}
+
+@page {
+  @top-center {
+    content: "foo";
+  }
+}
+"#;
+        let indented_sass = r#"@theme
+  --color-brand: red
+
+@utility tab
+  tab-size: 4
+
+@variant dark
+  .card
+    color: var(--color-brand)
+
+@font-face
+  font-family: "Inter"
+  src: url(inter.woff2)
+
+@counter-style foo
+  system: cyclic
+  symbols: url(bar.svg)
+
+@property --foo
+  syntax: "<integer>"
+  inherits: false
+  initial-value: 0
+
+@page
+  size: landscape
+  color: red
+"#;
+        let bad_css = format!(
+            "{css}\n@example foo {{\n  unknown: 0;\n}}\n\n@font-face {{\n  unknown-descriptor: 0;\n}}\n\n@counter-style bad {{\n  system: bogus;\n}}\n"
+        );
+        let bad_indented_sass = format!(
+            "{indented_sass}\n@example foo\n  unknown: 0\n\n@font-face\n  unknown-descriptor: 0\n\n@counter-style bad\n  system: bogus\n"
+        );
+        let embedded = |css: &str| {
+            format!("<template><div class=\"card\"></div></template>\n<style>\n{css}</style>\n")
+        };
+        let lint = |name: &str, text: &str, custom_syntax: Option<&str>| {
+            let mut config = config.clone();
+            if let Some(syntax) = custom_syntax {
+                config["customSyntax"] = json!(syntax);
+            }
+            let output = run(request(
+                dir.path(),
+                RunInput::Code {
+                    text: text.into(),
+                    filename: Some(dir.path().join(name)),
+                },
+                RunConfig::Inline {
+                    value: config,
+                    basedir: Some(dir.path().to_path_buf()),
+                },
+            ))
+            .unwrap();
+            output.files[0].linted.as_ref().unwrap().warnings.clone()
+        };
+
+        for name in ["fixture.css", "fixture.scss", "fixture.less"] {
+            let warnings = lint(name, css, None);
+            assert!(warnings.is_empty(), "{name}: {warnings:?}");
+        }
+        for alias in [
+            "css",
+            "postcss",
+            "postcss-safe-parser",
+            "scss",
+            "postcss-scss",
+            "less",
+            "postcss-less",
+        ] {
+            let warnings = lint("fixture.css", css, Some(alias));
+            assert!(warnings.is_empty(), "{alias}: {warnings:?}");
+        }
+        for alias in ["sass", "sugarss", "postcss-sass"] {
+            let warnings = lint("fixture.css", indented_sass, Some(alias));
+            assert!(warnings.is_empty(), "{alias}: {warnings:?}");
+        }
+        for name in ["fixture.sass", "fixture.sss", "fixture.sugarss"] {
+            let warnings = lint(name, indented_sass, None);
+            assert!(warnings.is_empty(), "{name}: {warnings:?}");
+        }
+        for name in [
+            "fixture.vue",
+            "fixture.svelte",
+            "fixture.astro",
+            "fixture.html",
+        ] {
+            let warnings = lint(name, &embedded(css), None);
+            assert!(warnings.is_empty(), "{name}: {warnings:?}");
+        }
+
+        let assert_bad = |label: &str, warnings: &[crate::diagnostic::StylelintWarning]| {
+            let rules: Vec<&str> = warnings.iter().map(|warning| warning.rule).collect();
+            assert_eq!(
+                rules
+                    .iter()
+                    .filter(|&&rule| rule == "at-rule-descriptor-no-unknown")
+                    .count(),
+                2,
+                "{label}: {warnings:?}"
+            );
+            assert_eq!(
+                rules
+                    .iter()
+                    .filter(|&&rule| rule == "at-rule-descriptor-value-no-unknown")
+                    .count(),
+                1,
+                "{label}: {warnings:?}"
+            );
+            assert_eq!(warnings.len(), 3, "{label}: {warnings:?}");
+        };
+        for name in ["bad.css", "bad.scss", "bad.less"] {
+            assert_bad(name, &lint(name, &bad_css, None));
+        }
+        for alias in [
+            "css",
+            "postcss",
+            "postcss-safe-parser",
+            "scss",
+            "postcss-scss",
+            "less",
+            "postcss-less",
+        ] {
+            assert_bad(alias, &lint("bad.css", &bad_css, Some(alias)));
+        }
+        for alias in ["sass", "sugarss", "postcss-sass"] {
+            assert_bad(alias, &lint("bad.css", &bad_indented_sass, Some(alias)));
+        }
+        for name in ["bad.sass", "bad.sss", "bad.sugarss"] {
+            assert_bad(name, &lint(name, &bad_indented_sass, None));
+        }
+        for name in ["bad.vue", "bad.svelte", "bad.astro", "bad.html"] {
+            assert_bad(name, &lint(name, &embedded(&bad_css), None));
+        }
+    }
+
+    #[test]
     fn indented_sass_at_rule_rules_work_across_file_kinds() {
         let dir = TempDir::new("sass-at-rules");
         let config = json!({
