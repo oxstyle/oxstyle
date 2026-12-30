@@ -120,8 +120,9 @@ test('extracts CSS-in-JS tagged templates through the Node API', async () => {
     [['color-no-hex', 4, 10, 4, 14]],
   )
 
+  const sourceToFix = source.replace('color: #fff;', 'color: #ffffff;')
   const fixed = await lint({
-    code: source,
+    code: sourceToFix,
     codeFilename: 'Button.tsx',
     config: {
       cssInJs: { callees: ['styled.*'] },
