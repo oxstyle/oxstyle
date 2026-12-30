@@ -11,12 +11,12 @@
 
 use cow_utils::CowUtils;
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
 use super::{load, presets};
-use crate::{config::model::ConfigError, diagnostic::Issue};
+use crate::{config::model::ConfigError, diagnostic::Issue, utils::path::normalize_lexical};
 
 /// A raw config node after resolving its `extends` targets.
 pub(super) struct RawNode {
@@ -347,25 +347,4 @@ fn relative_path(base: &Path, target: &Path) -> String {
     } else {
         text
     }
-}
-
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match out.components().next_back() {
-                Some(Component::Normal(_)) => {
-                    out.pop();
-                }
-                Some(Component::RootDir | Component::Prefix(_)) => {}
-                _ => out.push(Component::ParentDir),
-            },
-            other => out.push(other.as_os_str()),
-        }
-    }
-    if out.as_os_str().is_empty() {
-        out.push(".");
-    }
-    out
 }

@@ -9,6 +9,7 @@
 //! - [`mod@disables`]: `oxstyle-disable` (and compatible `stylelint-disable`) comments and
 //!   the ranges they cover.
 //! - [`mod@rule_options`]: validating and matching rule options.
+//! - [`path`]: lexical path normalization without filesystem access.
 //!
 //! The public items of `ast`, `options`, `reference`, `scan`, `syntax` and `text`
 //! are also re-exported here. The other modules are reached through their own paths.
@@ -22,6 +23,7 @@ use serde::{Deserialize, Deserializer};
 pub mod ast;
 pub mod disables;
 pub mod options;
+pub mod path;
 pub mod reference;
 pub mod rule_options;
 pub mod scan;
