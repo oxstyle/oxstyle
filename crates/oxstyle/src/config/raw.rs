@@ -727,26 +727,26 @@ impl Scope {
                 Issue::error("", message).with_code(DiagnosticCode::ConfigLanguageOptions),
             );
         }
-        if !shape_ok {
-            return None;
-        }
-        let options: LanguageOptions = match serde_json::from_value(value) {
-            Ok(options) => options,
-            Err(_) => {
-                self.push_at(
-                    "languageOptions",
-                    Issue::error("", "must be an object")
-                        .with_code(DiagnosticCode::ConfigLanguageOptions),
-                );
-                return None;
-            }
-        };
-        if let Some(message) = directionality_error(&options) {
+        let options: Option<LanguageOptions> = serde_json::from_value(value).ok();
+        if let Some(options) = &options
+            && let Some(message) = directionality_error(options)
+        {
             self.push_at(
                 "languageOptions.directionality",
                 Issue::error("", message).with_code(DiagnosticCode::ConfigLanguageOptions),
             );
         }
+        if !shape_ok {
+            return None;
+        }
+        let Some(options) = options else {
+            self.push_at(
+                "languageOptions",
+                Issue::error("", "must be an object")
+                    .with_code(DiagnosticCode::ConfigLanguageOptions),
+            );
+            return None;
+        };
         Some(options)
     }
 
