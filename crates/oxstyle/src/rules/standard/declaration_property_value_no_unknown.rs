@@ -2791,9 +2791,9 @@ mod tests {
                 (1, 12, 1, 16),
             ),
             reject(
-                "a { color: --alph(red); }",
+                "a { color: --beta(red); }",
                 None,
-                rejected_message("color", "--alph(red)", &[], None),
+                rejected_message("color", "--beta(red)", &[], None),
                 (1, 12, 1, 23),
             ),
             reject(
@@ -2866,9 +2866,9 @@ mod tests {
                 (1, 10, 1, 17),
             ),
             reject(
-                "a { top: --alph(red); }",
+                "a { top: --beta(red); }",
                 None,
-                rejected_message("top", "--alph(red)", &[], None),
+                rejected_message("top", "--beta(red)", &[], None),
                 (1, 10, 1, 21),
             ),
         ];
