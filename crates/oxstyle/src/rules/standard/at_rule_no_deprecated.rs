@@ -244,7 +244,7 @@ mod tests {
                 (rejected_message("@viewport"), (3, 1, 3, 10)),
             ],
         )];
-        Tester::new(RULE_NAME, json!(true), &pass, &fail)
+        Tester::new(RULE_NAME, json!(true), pass, fail)
             .with_custom_syntax("sugarss")
             .test();
     }

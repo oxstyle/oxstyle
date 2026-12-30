@@ -353,7 +353,7 @@ mod tests {
             rejected_message("ghost"),
             (2, 19, 2, 24),
         )];
-        Tester::new("no-unknown-animations", json!(true), &pass, &fail)
+        Tester::new("no-unknown-animations", json!(true), pass, fail)
             .with_custom_syntax("postcss-sass")
             .test();
     }
