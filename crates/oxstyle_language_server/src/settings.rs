@@ -10,6 +10,12 @@ use serde_json::Value;
 use tower_lsp_server::gen_lsp_types::DiagnosticSeverity;
 
 const DEFAULT_LANGUAGE_IDS: &[&str] = &["css", "postcss"];
+const SCRIPT_LANGUAGE_IDS: &[&str] = &[
+    "javascript",
+    "javascriptreact",
+    "typescript",
+    "typescriptreact",
+];
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -107,11 +113,15 @@ impl Settings {
         Settings::deserialize(settings)
     }
 
-    /// Whether diagnostics are produced for `language_id`; defaults to CSS/PostCSS.
+    /// Whether diagnostics are produced for `language_id`; defaults to CSS/PostCSS plus
+    /// JS/TS documents (which only report when `cssInJs` is configured).
     pub(crate) fn validates(&self, language_id: &str) -> bool {
         match &self.validate {
             Some(ids) => contains_id(ids, language_id),
-            None => DEFAULT_LANGUAGE_IDS.contains(&language_id),
+            None => {
+                DEFAULT_LANGUAGE_IDS.contains(&language_id)
+                    || SCRIPT_LANGUAGE_IDS.contains(&language_id)
+            }
         }
     }
 

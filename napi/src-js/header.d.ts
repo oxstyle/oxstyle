@@ -286,6 +286,28 @@ export interface StylelintConfig {
   languageOptions?: LanguageOptions;
 
   /**
+   * Opt-in extraction of CSS from tagged template literals in `.js`, `.jsx`, `.ts`,
+   * and `.tsx` files.
+   *
+   * Each matching tagged template is parsed as a CSS fragment by the Rust CSS parser;
+   * `${...}` expressions become opaque placeholders and are never evaluated, edited,
+   * or included in fixes. Callee patterns are static dot-separated chains: a segment
+   * matches an identifier or non-computed member access exactly, `*` as a whole
+   * segment matches any one segment, and a call-wrapped tag such as `styled(Button)`
+   * matches the callee chain of the call. Files without a matching template produce
+   * no diagnostics, and no Node runtime or custom syntax module is loaded.
+   *
+   * @example
+   * ```json
+   * {
+   *   "cssInJs": { "callees": ["css", "styled", "styled.*"] },
+   *   "rules": { "color-no-hex": true }
+   * }
+   * ```
+   */
+  cssInJs?: CssInJsConfig;
+
+  /**
    * Succeed when the configured input matches no files.
    *
    * @default false
@@ -461,6 +483,22 @@ export interface LanguageOptions {
 }
 
 /** A `referenceFiles` entry with an explicit `files` glob. */
+/**
+ * Opt-in CSS-in-JS extraction settings.
+ *
+ * Callee patterns are static dot-separated chains (`css`, `styled.button`,
+ * `styled.*`). `*` as a whole segment matches any one segment.
+ */
+export interface CssInJsConfig {
+  /**
+   * Tagged-template callee patterns to extract CSS from.
+   *
+   * Matching is static: the tag must be an identifier or a non-computed member chain
+   * (or a call whose callee is one), matched segment by segment against a pattern.
+   */
+  callees: OneOrMany<string>;
+}
+
 export interface ReferenceFilesEntry {
   /** Glob or list of globs of files to read reference information from. */
   files: OneOrMany<string>;

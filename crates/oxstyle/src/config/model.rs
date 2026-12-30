@@ -35,6 +35,77 @@ pub(crate) enum ReferenceLoader {
     Unsupported,
 }
 
+/// Opt-in CSS-in-JS extraction from JS/JSX/TS/TSX tagged templates.
+///
+/// A callee pattern is a dot-separated chain matched against static identifier or
+/// non-computed member chains (`css`, `styled.button`, `styled.*`), including the
+/// callee chain of a call-wrapped tag such as `styled(Button)`. `*` as a whole
+/// segment matches exactly one segment; every other segment is an exact match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CssInJsConfig {
+    callees: Vec<CalleePattern>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CalleePattern {
+    Segments(Vec<CalleeSegment>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CalleeSegment {
+    Literal(String),
+    Any,
+}
+
+impl CssInJsConfig {
+    /// Builds a pattern set from the configured callee strings. Invalid patterns are
+    /// rejected by the configuration parser before this is called.
+    pub(crate) fn from_patterns(patterns: impl IntoIterator<Item = String>) -> Self {
+        let callees = patterns
+            .into_iter()
+            .map(|pattern| {
+                CalleePattern::Segments(
+                    pattern
+                        .split('.')
+                        .map(|segment| {
+                            if segment == "*" {
+                                CalleeSegment::Any
+                            } else {
+                                CalleeSegment::Literal(segment.to_owned())
+                            }
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        Self { callees }
+    }
+
+    /// Whether `callee` (root identifier followed by static member names) matches any
+    /// configured pattern.
+    #[must_use]
+    pub fn matches(&self, callee: &[&str]) -> bool {
+        self.callees.iter().any(|pattern| match pattern {
+            CalleePattern::Segments(segments) => {
+                segments.len() == callee.len()
+                    && segments
+                        .iter()
+                        .zip(callee)
+                        .all(|(segment, part)| match segment {
+                            CalleeSegment::Literal(literal) => literal == part,
+                            CalleeSegment::Any => true,
+                        })
+            }
+        })
+    }
+
+    /// Whether any callee pattern is configured.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.callees.is_empty()
+    }
+}
+
 /// A parsed configuration: the enabled rules and the names of the rules set to `null`,
 /// everything already validated and split into fields.
 pub struct Config {
@@ -50,6 +121,8 @@ pub struct Config {
     pub(super) reference_files: Vec<ReferenceFileEntry>,
     /// Built-in syntax selected by `customSyntax`.
     pub(super) custom_syntax: Option<Syntax>,
+    /// Opt-in CSS-in-JS template extraction settings.
+    pub(super) css_in_js: Option<CssInJsConfig>,
     /// The `defaultSeverity` of the config; `None` when it sets none.
     pub(super) default_severity: Option<Severity>,
     /// Global Stylelint options that can also come from a config file.
@@ -75,6 +148,7 @@ pub(super) struct ConfigFragment {
     pub(super) reference_files: Option<Vec<ReferenceFileEntry>>,
     pub(super) ignore_files: Option<Vec<String>>,
     pub(super) custom_syntax: Option<Syntax>,
+    pub(super) css_in_js: Option<CssInJsConfig>,
     pub(super) lint: LintPatch,
     pub(super) default_severity: Option<Severity>,
 }
@@ -100,6 +174,9 @@ impl ConfigFragment {
         if higher.custom_syntax.is_some() {
             self.custom_syntax = higher.custom_syntax;
         }
+        if higher.css_in_js.is_some() {
+            self.css_in_js.clone_from(&higher.css_in_js);
+        }
         if higher.default_severity.is_some() {
             self.default_severity = higher.default_severity;
         }
@@ -118,6 +195,7 @@ impl ConfigFragment {
             reference_files: entry.reference_files.clone(),
             ignore_files: entry.ignore_files.clone(),
             custom_syntax: entry.custom_syntax,
+            css_in_js: entry.css_in_js.clone(),
             lint: entry.lint.clone(),
             default_severity: entry.default_severity,
         }
@@ -234,6 +312,7 @@ pub(super) struct ConfigOverride {
     pub(super) reference_files: Option<Vec<ReferenceFileEntry>>,
     pub(super) ignore_files: Option<Vec<String>>,
     pub(super) custom_syntax: Option<Syntax>,
+    pub(super) css_in_js: Option<CssInJsConfig>,
     pub(super) lint: LintPatch,
     /// The `defaultSeverity` of this override; `None` when it sets none.
     pub(super) default_severity: Option<Severity>,
@@ -259,6 +338,7 @@ impl Config {
             lint: LintOptions::default(),
             reference_files: Vec::new(),
             custom_syntax: None,
+            css_in_js: None,
             default_severity: None,
             formatter: None,
             max_warnings: None,
@@ -597,6 +677,7 @@ impl fmt::Debug for Config {
             .field("base_dir", &self.base_dir)
             .field("reference_files", &self.reference_files)
             .field("custom_syntax", &self.custom_syntax)
+            .field("css_in_js", &self.css_in_js)
             .finish_non_exhaustive()
     }
 }

@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use oxc_css_parser::{
-    Allocator, ParserBuilder, Syntax,
+    Allocator, ParserBuilder, ParserOptions, Syntax, TemplatePlaceholder,
     ast::Stylesheet,
     error::{Error as ParseError, ErrorKind},
     token::Comment,
@@ -2031,7 +2031,13 @@ fn lax_mask_parse_error(source: &str, error: &ParseError) -> Option<String> {
 
 /// Everything one lint run needs besides the text.
 struct Run<'r> {
+    /// Syntax exposed to rules (`ctx.syntax`).
     syntax: Syntax,
+    /// Syntax used by the CSS parser. Usually the same as `syntax`; CSS-in-JS fragments
+    /// parse with SCSS so template placeholders tokenize while rules stay in CSS mode.
+    parse_syntax: Syntax,
+    /// Enable template placeholder tokens and block-contents parsing.
+    css_in_js: bool,
     rules: &'r RuleSet,
     quiet: bool,
     options: &'r LintOptions,
@@ -2050,8 +2056,17 @@ impl Run<'_> {
         path: Option<&'a Path>,
     ) -> Result<LintPass, ParseFailure> {
         let allocator = Allocator::default();
+        let options = if self.css_in_js {
+            ParserOptions {
+                template_placeholder: Some(TemplatePlaceholder { prefix: "oxstyle_" }),
+                block_contents: true,
+            }
+        } else {
+            ParserOptions::default()
+        };
         let mut parser = ParserBuilder::new(&allocator, parse_source)
-            .syntax(self.syntax)
+            .syntax(self.parse_syntax)
+            .options(options)
             .comments()
             .build();
         let stylesheet = parser_attempt(|| parser.parse::<Stylesheet>())?;
@@ -2110,6 +2125,7 @@ impl Run<'_> {
         .with_language(&self.options.language)
         .with_reference_roots(self.options.reference_roots.as_deref())
         .with_embedded(self.options.embedded.as_ref())
+        .with_css_in_js_root(self.css_in_js)
         .with_path(path)
         .with_configured_rules(std::sync::Arc::clone(self.rules.configured_rules()))
         .with_nodes(semantic.nodes())
@@ -2264,8 +2280,66 @@ fn lint_once_with_path_mode<'a>(
     collect_fixes: bool,
     allow_lax_fallback: bool,
 ) -> LintPass {
+    lint_once_with_parser_mode(
+        input,
+        syntax,
+        syntax,
+        false,
+        rules,
+        quiet,
+        options,
+        scope,
+        path,
+        collect_fixes,
+        allow_lax_fallback,
+    )
+}
+
+/// Lints one extracted CSS-in-JS template. Rules see CSS syntax; the parser runs in
+/// SCSS mode with template placeholders and block-content roots enabled.
+pub(crate) fn lint_css_in_js_fragment<'a>(
+    input: &'a str,
+    rules: &RuleSet,
+    quiet: bool,
+    options: &LintOptions,
+    scope: &DisableScope,
+    path: Option<&'a Path>,
+    collect_fixes: bool,
+    allow_lax_fallback: bool,
+) -> LintPass {
+    lint_once_with_parser_mode(
+        input,
+        Syntax::Css,
+        Syntax::Scss,
+        true,
+        rules,
+        quiet,
+        options,
+        scope,
+        path,
+        collect_fixes,
+        allow_lax_fallback,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lint_once_with_parser_mode<'a>(
+    input: &'a str,
+    syntax: Syntax,
+    parse_syntax: Syntax,
+    css_in_js: bool,
+    rules: &RuleSet,
+    quiet: bool,
+    options: &LintOptions,
+    scope: &DisableScope,
+    path: Option<&'a Path>,
+    collect_fixes: bool,
+    allow_lax_fallback: bool,
+) -> LintPass {
     let run = Run {
         syntax,
+        parse_syntax,
+        css_in_js,
         rules,
         quiet,
         options,
@@ -2338,7 +2412,7 @@ fn lint_once_with_path_mode<'a>(
         return pass;
     }
     // Retry with constructs PostCSS accepts but the parser rejects neutralized in place.
-    let (mut candidate, mut current_error) = match sanitize_parser_rejects(base, syntax) {
+    let (mut candidate, mut current_error) = match sanitize_parser_rejects(base, parse_syntax) {
         Some(sanitized) => match run.parse_and_lint(input, &sanitized, path) {
             Ok(pass) => return pass,
             Err(error) => (sanitized, error),

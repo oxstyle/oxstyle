@@ -114,7 +114,8 @@ pub fn has_tpl_interpolation(s: &str) -> bool {
     has_delimited(s, b"{", b'}')
 }
 
-/// Returns `true` if `s` contains any supported preprocessor or template interpolation.
+/// Returns `true` if `s` contains any supported preprocessor, template or
+/// CSS-in-JS placeholder interpolation.
 ///
 /// These are delimiter checks, not a parser: they look for a closing delimiter
 /// starting one byte after the end of the first opening delimiter of each form.
@@ -122,9 +123,12 @@ pub fn has_tpl_interpolation(s: &str) -> bool {
 /// are.
 #[must_use]
 pub fn has_interpolation(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if has_template_placeholder(s) {
+        return true;
+    }
     // Every form needs a `{` or a `(`; most identifiers and values have neither,
     // so one vectorised scan rejects them before the four delimiter checks.
-    let bytes = s.as_bytes();
     if memchr::memchr2(b'{', b'(', bytes).is_none() {
         return false;
     }
@@ -137,6 +141,31 @@ pub fn has_interpolation(s: &str) -> bool {
         || has_scss_interpolation(s)
         || has_psv_interpolation(s)
         || has_tpl_interpolation(s)
+}
+
+/// Whether `s` contains an opaque CSS-in-JS placeholder token emitted by the
+/// JS/TS extractor (`\`oxstyle_0\``).
+fn has_template_placeholder(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if memchr::memchr(b'`', bytes).is_none() {
+        return false;
+    }
+    let mut from = 0usize;
+    while let Some(relative) = memchr::memchr(b'`', &bytes[from..]) {
+        let start = from + relative;
+        let rest = &bytes[start + 1..];
+        if let Some(after_prefix) = rest.strip_prefix(b"oxstyle_") {
+            let digits = after_prefix
+                .iter()
+                .take_while(|byte| byte.is_ascii_digit())
+                .count();
+            if digits > 0 && after_prefix.get(digits) == Some(&b'`') {
+                return true;
+            }
+        }
+        from = start + 1;
+    }
+    false
 }
 
 fn has_delimited(s: &str, open: &[u8], close: u8) -> bool {
@@ -1111,6 +1140,22 @@ mod tests {
 
     fn combos(v: &[Combo]) -> Vec<(usize, usize, String)> {
         v.iter().map(|&(s, e, c)| (s, e, c.to_owned())).collect()
+    }
+
+    #[test]
+    fn template_placeholders_count_as_interpolation() {
+        check(
+            has_interpolation,
+            &[
+                ("`oxstyle_0`", true),
+                ("padding: `oxstyle_12`px", true),
+                ("color: `oxstyle_0`red", true),
+                ("`oxstyle_`", false),
+                ("`oxstyle_x`", false),
+                ("`oxother_0`", false),
+                ("plain", false),
+            ],
+        );
     }
 
     #[test]

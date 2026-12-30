@@ -3,6 +3,7 @@ import oxstyle, { defineConfig, formatters, lint, resolveConfig } from "../src-j
 import type {
   CacheStrategy,
   ConfigOverride,
+  CssInJsConfig,
   DisableSettings,
   FixMode,
   FixOption,
@@ -129,6 +130,11 @@ const languageOptions: LanguageOptions = {
 };
 void languageOptions;
 
+const cssInJs: CssInJsConfig = {
+  callees: ["css", "styled.*"],
+};
+void cssInJs;
+
 const referenceFiles: ReferenceFiles = { files: ["src/**/*.css"] };
 const referenceFilesForms: ReferenceFiles[] = [
   "src/tokens.css",
@@ -178,6 +184,7 @@ const fullConfig: StylelintConfig = {
   formatter: "json",
   maxWarnings: 10,
   customSyntax: "scss",
+  cssInJs,
   processors: [],
   referenceFiles,
   languageOptions,

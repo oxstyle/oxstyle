@@ -17,7 +17,9 @@ use serde_json::{Map, Value};
 
 use super::{
     extend::{RawNode, RawOverride},
-    model::{Config, ConfigFragment, ConfigNode, ConfigOverride, ReferenceFileEntry},
+    model::{
+        Config, ConfigFragment, ConfigNode, ConfigOverride, CssInJsConfig, ReferenceFileEntry,
+    },
     overrides::{MAX_OVERRIDES, compile},
 };
 use crate::{
@@ -106,6 +108,7 @@ pub(super) fn build_node(raw: RawNode, base_dir: PathBuf) -> (Config, Vec<Issue>
         lint,
         reference_files: base.fragment.reference_files.unwrap_or_default(),
         custom_syntax: base.fragment.custom_syntax,
+        css_in_js: base.fragment.css_in_js,
         default_severity: base.fragment.default_severity,
         formatter: base.formatter,
         max_warnings: base.max_warnings,
@@ -903,6 +906,7 @@ impl Scope {
         let language_options = self.language_options(&mut table);
         let reference_files = self.reference_files(&mut table, base_dir);
         let custom_syntax = self.custom_syntax(&mut table);
+        let css_in_js = self.css_in_js(&mut table);
         let lint = self.lint_patch(&mut table);
         let formatter = self.string(&mut table, "formatter");
         let max_warnings = self.non_negative_integer(&mut table, "maxWarnings");
@@ -918,6 +922,7 @@ impl Scope {
                 reference_files,
                 ignore_files: ignore_files.clone(),
                 custom_syntax,
+                css_in_js,
                 lint,
                 default_severity,
             },
@@ -990,6 +995,7 @@ impl Scope {
         let reference_files = self.reference_files(&mut table, base_dir);
         let ignore_files = self.string_list(&mut table, "ignoreFiles");
         let custom_syntax = self.custom_syntax(&mut table);
+        let css_in_js = self.css_in_js(&mut table);
         let lint = self.lint_patch(&mut table);
         self.plugins(table.remove("plugins"));
         if table.remove("processors").is_some() {
@@ -1029,11 +1035,42 @@ impl Scope {
             reference_files,
             ignore_files,
             custom_syntax,
+            css_in_js,
             lint,
             default_severity: own_severity,
             extends,
             print,
         })
+    }
+
+    fn css_in_js(&mut self, table: &mut Table) -> Option<CssInJsConfig> {
+        let value = table.remove("cssInJs")?;
+        if value.is_null() {
+            return None;
+        }
+        let Value::Object(mut object) = value else {
+            self.error("cssInJs", "must be an object");
+            return None;
+        };
+        let callees = match object.remove("callees") {
+            None => {
+                self.error("cssInJs.callees", "is required");
+                Vec::new()
+            }
+            Some(value) => self.strings(value, "cssInJs.callees").unwrap_or_default(),
+        };
+        for key in sorted_keys(object) {
+            self.error(&format!("cssInJs.{key}"), "Unknown option");
+        }
+        for (index, pattern) in callees.iter().enumerate() {
+            let path = format!("cssInJs.callees[{index}]");
+            if pattern.is_empty() {
+                self.error(&path, "must not be empty");
+            } else if pattern.split('.').any(str::is_empty) {
+                self.error(&path, "must not contain empty segments");
+            }
+        }
+        Some(CssInJsConfig::from_patterns(callees))
     }
 
     fn custom_syntax(&mut self, table: &mut Table) -> Option<crate::Syntax> {

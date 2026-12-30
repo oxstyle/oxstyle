@@ -52,6 +52,8 @@ pub struct LintContext<'a> {
     language: Option<&'a LanguageOptions>,
     reference_roots: Option<&'a crate::lint::ReferenceRoots>,
     embedded: Option<&'a EmbeddedInfo>,
+    /// The stylesheet is a CSS-in-JS template fragment whose root holds declarations.
+    css_in_js_root: bool,
     path: Option<&'a Path>,
     nodes: Option<&'a AstNodes<'a>>,
     current_flags: NodeFlags,
@@ -92,6 +94,7 @@ impl<'a> LintContext<'a> {
             language: None,
             reference_roots: None,
             embedded: None,
+            css_in_js_root: false,
             path: None,
             nodes: None,
             current_flags: NodeFlags::EMPTY,
@@ -221,11 +224,19 @@ impl<'a> LintContext<'a> {
         self.embedded
     }
 
-    /// Whether this stylesheet is the root of an inline `style` attribute.
+    /// Marks the root as a declaration list (inline style attribute or CSS-in-JS fragment).
+    #[must_use]
+    pub(crate) fn with_css_in_js_root(mut self, css_in_js_root: bool) -> Self {
+        self.css_in_js_root = css_in_js_root;
+        self
+    }
+
+    /// Whether this stylesheet is the root of an inline `style` attribute or a
+    /// CSS-in-JS template fragment.
     #[inline]
     #[must_use]
     pub(crate) fn inline_style_root(&self) -> bool {
-        self.embedded.is_some_and(|info| info.inline)
+        self.css_in_js_root || self.embedded.is_some_and(|info| info.inline)
     }
 
     /// Attaches the active rules' configured primary options, for neighbor-aware fixes.
@@ -587,6 +598,7 @@ impl<'a> LintContext<'a> {
             language: self.language,
             reference_roots: self.reference_roots,
             embedded: self.embedded,
+            css_in_js_root: self.css_in_js_root,
             path: self.path,
             nodes: self.nodes,
             current_flags: NodeFlags::EMPTY,

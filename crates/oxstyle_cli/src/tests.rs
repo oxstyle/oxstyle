@@ -762,6 +762,34 @@ fn custom_syntax_overrides_the_extension() {
 }
 
 #[test]
+fn css_in_js_config_lints_and_fixes_typescript_files() {
+    let config = loaded(json!({
+        "cssInJs": { "callees": ["styled", "styled.*"] },
+        "rules": { "color-no-hex": true }
+    }));
+    let cli = Cli::try_parse_from(["oxstyle"]).unwrap();
+    let source = "const Button = styled.button`\n  color: #fff;\n  padding: ${x}px;\n`;";
+    let (report, _) = lint_source(source, Some(Path::new("Button.tsx")), &config, &cli);
+    let warnings = &report.results[0].warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].rule.as_deref(), Some("color-no-hex"));
+    assert_eq!((warnings[0].line, warnings[0].column), (Some(2), Some(10)));
+
+    let fix_cli = Cli::try_parse_from(["oxstyle", "--fix"]).unwrap();
+    let fix_config = loaded(json!({
+        "cssInJs": { "callees": ["styled.*"] },
+        "rules": { "color-hex-length": "short" }
+    }));
+    let source = "const Button = styled.button`\n  color: #ffffff;\n  padding: ${x}px;\n`;";
+    let (report, fixed) = lint_source(source, Some(Path::new("Button.tsx")), &fix_config, &fix_cli);
+    assert!(report.results[0].autofixed);
+    assert_eq!(
+        fixed.as_deref(),
+        Some("const Button = styled.button`\n  color: #fff;\n  padding: ${x}px;\n`;")
+    );
+}
+
+#[test]
 fn rule_filters_preserve_order_and_override_rules() {
     let cli = Cli::try_parse_from([
         "oxstyle",

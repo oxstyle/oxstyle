@@ -201,6 +201,12 @@ impl LoadedConfig {
     pub fn is_ignored(&self, path: &Path) -> bool {
         self.store.resolve(Some(path)).is_ignored(path)
     }
+
+    /// Whether CSS-in-JS extraction is enabled for `path`, including overrides.
+    #[must_use]
+    pub fn uses_css_in_js(&self, path: &Path) -> bool {
+        self.store.resolve(Some(path)).css_in_js.is_some()
+    }
 }
 
 fn config_ignore_matcher(config: &Config) -> Result<Gitignore, String> {

@@ -35,6 +35,7 @@ JavaScript and TypeScript configs must export the config object as their default
 | `overrides` | array | none | File-specific configuration overrides. |
 | `customSyntax` | built-in syntax name | extension detection | Syntax used to parse every file: `css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less` or `postcss-less`. CLI/API `customSyntax` takes precedence. |
 | `languageOptions` | object | none | Custom syntax definitions and directionality. |
+| `cssInJs` | `{ callees: string \| string[] }` | none | Opt-in CSS-in-JS extraction from `.js`, `.jsx`, `.ts` and `.tsx` tagged templates. |
 | `referenceFiles` | string, string[], object, or array of those | none | Files whose declarations and values rules read as reference information, resolved relative to the config directory. |
 | `$import` | string or string[] | none | Additional config files to merge before this config. |
 | `$schema` | string | none | Editor schema URL; ignored at runtime. |
@@ -162,6 +163,7 @@ Missing packages and circular `extends` chains are configuration errors.
 | `customSyntax` | no | Replaces the syntax used to parse matching files. |
 | `ignoreFiles` | no | Replaces the base `ignoreFiles` for matching files. |
 | `languageOptions` | no | Merges syntax additions into the base `languageOptions` for matching files. |
+| `cssInJs` | no | Replaces the base CSS-in-JS extraction settings for matching files. |
 | `referenceFiles` | no | Replaces reference files for matching files. |
 | `plugins` | no | Built-in plugin entries accepted as in the base config. |
 | `defaultSeverity` | no | Severity override for matching files. |
@@ -176,6 +178,23 @@ A string or array of gitignore-style patterns. Relative patterns resolve against
 ## `customSyntax`
 
 A built-in syntax name used instead of extension detection for every linted file: `css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less` or `postcss-less`. It can be set at the root, inside an override, or through the `customSyntax` linter option; the linter option wins over the config. JavaScript custom syntax modules are not supported (D2). An unsupported name reports the supported built-in names and a remediation; for `postcss-html`, remove the override and rely on native embedded-style support for HTML, Vue, Svelte and Astro files.
+
+## `cssInJs`
+
+Opt-in extraction of CSS from tagged template literals in `.js`, `.jsx`, `.ts` and `.tsx` files. The configuration key is an oxstyle extension and is absent by default, so script files are not treated as stylesheets unless enabled.
+
+```json
+{
+  "cssInJs": {
+    "callees": ["css", "keyframes", "createGlobalStyle", "styled", "styled.*"]
+  },
+  "rules": {
+    "color-no-hex": true
+  }
+}
+```
+
+`callees` accepts a string or array of strings. Each pattern is a dot-separated chain matched statically against identifier and non-computed member-access tags: literal segments match exactly, and `*` as a whole segment matches exactly one segment (`styled.*` matches `styled.button`, not `styled` or `styled.div.attrs`). A call-wrapped tag such as `styled(Button)` matches the callee chain of the call (`styled`). Computed access, imports and runtime values are not resolved. Each matching template's raw quasi text is parsed as a CSS fragment using the Rust parser; `${...}` expressions become opaque placeholders whose spans are never edited, and diagnostics, fixes and edit info map to the original JS/TS file. See [Syntaxes & embedded styles](/guide/syntaxes#css-in-js-templates).
 
 ## `languageOptions`
 

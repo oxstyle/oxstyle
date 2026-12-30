@@ -94,6 +94,54 @@ test('uses codeFilename and customSyntax for syntax and rule overrides', async (
   assert.deepEqual(overridden.results[0].warnings, [])
 })
 
+test('extracts CSS-in-JS tagged templates through the Node API', async () => {
+  const source = [
+    'import styled from "styled-components"',
+    '',
+    'const Button = styled.button`',
+    '  color: #fff;',
+    '  padding: ${({ size }) => size ?? 8}px;',
+    '`;',
+  ].join('\n')
+  const config = {
+    cssInJs: { callees: ['styled', 'styled.*'] },
+    rules: { 'color-no-hex': true },
+  }
+  const result = await lint({ code: source, codeFilename: 'Button.tsx', config })
+  assert.equal(result.errored, true)
+  assert.deepEqual(
+    result.results[0].warnings.map((warning) => [
+      warning.rule,
+      warning.line,
+      warning.column,
+      warning.endLine,
+      warning.endColumn,
+    ]),
+    [['color-no-hex', 4, 10, 4, 14]],
+  )
+
+  const sourceToFix = source.replace('color: #fff;', 'color: #ffffff;')
+  const fixed = await lint({
+    code: sourceToFix,
+    codeFilename: 'Button.tsx',
+    config: {
+      cssInJs: { callees: ['styled.*'] },
+      rules: { 'color-hex-length': 'short' },
+    },
+    fix: true,
+  })
+  assert.equal(fixed.results[0].autofixed, true)
+  assert.ok(fixed.code.includes('color: #fff;'))
+  assert.ok(fixed.code.includes('${({ size }) => size ?? 8}px'))
+
+  const notOptedIn = await lint({
+    code: source,
+    codeFilename: 'Button.tsx',
+    config: { rules: { 'color-no-hex': true } },
+  })
+  assert.deepEqual(notOptedIn.results[0].warnings, [])
+})
+
 test('reports syntax errors, invalidOptionWarnings, and rejects bad options', async () => {
   const syntaxErr = await lint({ code: 'a { color }', config })
   assert.equal(syntaxErr.errored, true)

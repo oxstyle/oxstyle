@@ -24,10 +24,13 @@ test('ships a documented config schema for all built-in rules', () => {
     'rules',
     'overrides',
     'languageOptions',
+    'cssInJs',
     'referenceFiles',
   ]) {
     assert.ok(schema.properties[key], key)
   }
+  assert.equal(schema.properties.cssInJs.$ref, '#/definitions/CssInJsConfig')
+  assert.deepEqual(schema.definitions.CssInJsConfig.required, ['callees'])
 
   const rules = schema.definitions.Rules
   assert.equal(Object.keys(rules.properties).length, 320)
