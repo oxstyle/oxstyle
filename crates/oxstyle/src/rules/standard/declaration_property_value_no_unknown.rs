@@ -1431,16 +1431,16 @@ fn process_statement(
 }
 
 /// A parsed `var(...)` call within a declaration value.
-#[derive(Debug, Clone)]
-struct VarCall {
+#[derive(Debug, Clone, Copy)]
+struct VarCall<'a> {
     start: usize,
     end: usize,
-    name: String,
-    resolved_value: String,
+    name: &'a str,
+    resolved_value: &'a str,
 }
 
 /// Finds all top-level `var(...)` calls in `value`.
-fn find_var_calls(value: &str) -> Vec<(usize, usize, String)> {
+fn find_var_calls(value: &str) -> Vec<(usize, usize, &str)> {
     let bytes = value.as_bytes();
     let len = bytes.len();
     let mut calls = Vec::new();
@@ -1465,7 +1465,7 @@ fn find_var_calls(value: &str) -> Vec<(usize, usize, String)> {
                     if close_paren < len {
                         let inner = &value[open_paren + 1..close_paren];
                         let first_arg = inner.split(',').next().unwrap_or("").trim();
-                        calls.push((start, close_paren + 1, first_arg.to_string()));
+                        calls.push((start, close_paren + 1, first_arg));
                         i = close_paren + 1;
                     } else {
                         i = len;
@@ -1480,22 +1480,22 @@ fn find_var_calls(value: &str) -> Vec<(usize, usize, String)> {
 
 /// Resolves a custom property's values transitively (expanding nested `var(...)` calls),
 /// returning `None` if cyclic or unresolvable.
-fn resolve_custom_property_values(
-    name: &str,
-    substitutable: &FxHashMap<String, Vec<String>>,
-    visited: &mut FxHashSet<String>,
-) -> Option<Vec<String>> {
-    if !visited.insert(name.to_string()) {
+fn resolve_custom_property_values<'a>(
+    name: &'a str,
+    substitutable: &'a FxHashMap<String, Vec<String>>,
+    visited: &mut FxHashSet<&'a str>,
+) -> Option<Vec<&'a str>> {
+    if !visited.insert(name) {
         return None;
     }
     let raw_values = substitutable.get(name)?;
-    let mut resolved = Vec::new();
+    let mut resolved: Vec<&'a str> = Vec::new();
     for raw in raw_values {
         let calls = find_var_calls(raw);
         if calls.is_empty() {
-            resolved.push(raw.clone());
+            resolved.push(raw);
         } else if calls.len() == 1 && calls[0].0 == 0 && calls[0].1 == raw.len() {
-            let nested = resolve_custom_property_values(&calls[0].2, substitutable, visited)?;
+            let nested = resolve_custom_property_values(calls[0].2, substitutable, visited)?;
             resolved.extend(nested);
         } else {
             return None;
@@ -1508,7 +1508,7 @@ fn resolve_custom_property_values(
 /// Reconstructs the slice `value[start..end]` with `substitutions` applied.
 fn get_substituted_value(
     value: &str,
-    substitutions: &[VarCall],
+    substitutions: &[VarCall<'_>],
     start: usize,
     end: usize,
     represented_syntaxes: Option<&FxHashMap<String, String>>,
@@ -1522,10 +1522,10 @@ fn get_substituted_value(
         if sub.start > cursor {
             out.push_str(&value[cursor..sub.start]);
         }
-        if let Some(syntax) = represented_syntaxes.and_then(|m| m.get(&sub.name)) {
+        if let Some(syntax) = represented_syntaxes.and_then(|m| m.get(sub.name)) {
             out.push_str(syntax);
         } else {
-            out.push_str(&sub.resolved_value);
+            out.push_str(sub.resolved_value);
         }
         cursor = sub.end;
     }
@@ -1676,7 +1676,7 @@ fn check_var_substitutions<'a>(
         return None;
     }
     // Resolve each referenced custom property's list of candidate values.
-    let mut call_candidates: Vec<(usize, usize, String, Vec<String>)> =
+    let mut call_candidates: Vec<(usize, usize, &str, Vec<&str>)> =
         Vec::with_capacity(raw_calls.len());
     for (start, end, name) in raw_calls {
         if !name.starts_with("--") || name.len() <= 2 {
@@ -1684,11 +1684,11 @@ fn check_var_substitutions<'a>(
         }
         let mut visited = FxHashSet::default();
         let candidates =
-            resolve_custom_property_values(&name, &custom_props.substitutable, &mut visited)?;
+            resolve_custom_property_values(name, &custom_props.substitutable, &mut visited)?;
         call_candidates.push((start, end, name, candidates));
     }
     // Generate Cartesian product of candidate values across the var() calls.
-    let mut combinations: Vec<Vec<VarCall>> = vec![Vec::new()];
+    let mut combinations: Vec<Vec<VarCall<'_>>> = vec![Vec::new()];
     for (start, end, name, candidates) in &call_candidates {
         let mut next = Vec::with_capacity(combinations.len() * candidates.len());
         for combo in &combinations {
@@ -1697,8 +1697,8 @@ fn check_var_substitutions<'a>(
                 extended.push(VarCall {
                     start: *start,
                     end: *end,
-                    name: name.clone(),
-                    resolved_value: cand.clone(),
+                    name,
+                    resolved_value: cand,
                 });
                 next.push(extended);
             }
@@ -1728,7 +1728,7 @@ fn check_var_substitutions<'a>(
                 ));
             }
             let sub_start = token_separated.len();
-            token_separated.push_str(&sub.resolved_value);
+            token_separated.push_str(sub.resolved_value);
             let sub_end = token_separated.len();
             token_map.push(((sub_start, sub_end), (sub.start, sub.end), true));
             if sub.end < value.len() && value.as_bytes()[sub.end].is_ascii_alphabetic() {
@@ -1768,7 +1768,7 @@ fn check_var_substitutions<'a>(
                 start = enclosing.0;
                 end = enclosing.1;
             }
-            let subs_in_range: Vec<VarCall> = substitutions
+            let subs_in_range: Vec<VarCall<'_>> = substitutions
                 .iter()
                 .filter(|s| s.start >= start && s.end <= end)
                 .cloned()

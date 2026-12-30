@@ -84,6 +84,8 @@ type DisableSettings =
 
 With reporting enabled, `except` excludes matching rules from the report. With the tuple form `[false, { except }]`, reporting is enabled only for the rules matched by `except`.
 
+The report `severity` overrides `defaultSeverity` for that check; without it the config's `defaultSeverity` applies, then `error`. On the CLI, `--report-disable-severity error|warning` overrides the severity of every enabled report check for that run while keeping each configured `enabled` state and `except` list. It does not enable a check on its own, and a CLI `--report-*` flag still replaces that check's configured setting as a whole. See [Disable report severity](/guide/cli#disable-report-severity).
+
 ## Rule settings
 
 Each entry in `rules` maps a rule name to its setting:
