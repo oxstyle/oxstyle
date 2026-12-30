@@ -4,47 +4,12 @@
 //! [`Diagnostic`]s that the engine turns into [`StylelintWarning`]s.
 
 use std::fmt;
-use std::time::Duration;
 
 use memchr::memchr_iter;
 use oxc_css_parser::Span;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Severity {
-    #[default]
-    Error,
-    Warning,
-}
-
-impl Severity {
-    #[inline]
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Error => "error",
-            Self::Warning => "warning",
-        }
-    }
-}
-
-/// Accumulated execution time for one rule across the linted files.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RuleTiming {
-    pub rule: String,
-    pub duration: Duration,
-    pub calls: usize,
-}
-
-/// `EditInfo` attached to a warning when `computeEditInfo` is enabled.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EditInfo {
-    /// Half-open UTF-16 code unit range `[start, end]`.
-    pub range: [u32; 2],
-    /// Replacement text for the range.
-    pub text: String,
-}
+pub use oxstyle_diagnostics::{EditInfo, RuleSeverity as Severity, RuleTiming, RunRule};
 
 /// Kind of a fix. `--fix` applies only `Safe` fixes; `Suggestion` fixes are
 /// visible only through edit info.
@@ -277,31 +242,9 @@ pub struct Diagnostic {
     pub(crate) position: Option<(usize, usize, usize, usize)>,
 }
 
-/// A rule that ran on a text, as Stylelint lists it in `ruleMetadata`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RunRule {
-    /// The rule name.
-    pub name: String,
-    /// Whether Stylelint declares the rule `fixable`.
-    pub fixable: bool,
-    /// The `url` secondary option of the rule, which Stylelint puts on the warnings of that rule.
-    pub url: Option<std::sync::Arc<str>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct StylelintWarning {
-    pub line: usize,
-    pub column: usize,
-    #[serde(rename = "endLine")]
-    pub end_line: usize,
-    #[serde(rename = "endColumn")]
-    pub end_column: usize,
-    pub rule: &'static str,
-    pub severity: &'static str,
-    pub text: String,
-    #[serde(skip)]
-    pub fix: Option<Fix>,
-}
+pub type StylelintWarning = oxstyle_diagnostics::StylelintWarning<Fix>;
+pub type Linted = oxstyle_diagnostics::Linted<Fix>;
+pub type RunFile = oxstyle_diagnostics::RunFile<Fix>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StylelintResult<'a> {

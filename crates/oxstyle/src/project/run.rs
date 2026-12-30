@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::{
-    FileCache, GlobOptions, Ignores, LintError, LintSettings, Linted, ProjectError, UsageError,
+    FileCache, GlobOptions, Ignores, LintError, LintSettings, ProjectError, RunFile, UsageError,
     absolute, apply_suppressions, error::INVALID_FORMATTER_OPTION_MESSAGE, lint_files_cached,
     try_lint_source,
 };
@@ -188,17 +188,6 @@ pub struct RunConfigIssue {
     /// `None` for inline or preset configs.
     pub config_path: Option<PathBuf>,
     pub issue: Issue,
-}
-
-/// One file's lint result.
-#[derive(Debug)]
-pub struct RunFile {
-    /// The display label the result and formatters use as `source`.
-    pub source: String,
-    /// `None` when the config's `ignoreFiles` exclude the file.
-    pub linted: Option<Linted>,
-    /// Config issues reported as `invalidOptionWarnings` when validation is enabled.
-    pub invalid_option_warnings: Vec<String>,
 }
 
 /// Summary of the effective `maxWarnings` check.

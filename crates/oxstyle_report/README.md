@@ -12,8 +12,8 @@ Shared result model and report formatters for
 [Oxstyle](https://github.com/oxstyle/oxstyle), a Stylelint-compatible CSS, SCSS, Sass and Less
 linter.
 
-- `Report`, `LintResult`, `Warning`, `Severity` and `RuleMetadata` types shared by the CLI and
-  Node API.
+- `Report` plus re-exported `LintResult`, `Warning`, `Severity` and `RuleMetadata` model types
+  from `oxstyle_diagnostics`, shared by the CLI and Node API.
 - Formatters `agent`, `checkstyle`, `compact`, `github`, `gitlab`, `json`, `junit`, `sarif`,
   `string`, `tap`, `unix` and `verbose`.
 - Stylelint-compatible output for the built-in formats, including terminal colors, wrapping and

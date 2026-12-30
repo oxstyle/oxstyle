@@ -21,8 +21,8 @@ pub mod walk;
 pub use self::{
     error::{CacheError, ConfigFailure, ErrorKind, IoError, LintError, ProjectError, UsageError},
     run::{
-        Formatter, MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunFile, RunIgnores,
-        RunInput, RunOutput, RunOverrides, RunRequest, SuppressionOptions, UnknownFormatter, run,
+        Formatter, MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunIgnores, RunInput,
+        RunOutput, RunOverrides, RunRequest, SuppressionOptions, UnknownFormatter, run,
     },
     walk::GlobOptions,
 };
@@ -42,10 +42,12 @@ use std::{
 use rayon::prelude::*;
 use serde_json::{Map, Value};
 
+pub use crate::diagnostic::{Linted, RunFile, RunRule};
+
 use crate::{
     Syntax,
     config::LoadedConfig,
-    diagnostic::{EditInfo, RuleTiming, StylelintWarning},
+    diagnostic::StylelintWarning,
     lint::{DisableReportSetting, LintPatch},
 };
 
@@ -330,8 +332,6 @@ impl Default for LintSettings {
     }
 }
 
-pub use crate::diagnostic::RunRule;
-
 /// The custom `url` of the rule that reported a warning, like `customUrls` in Stylelint.
 /// Only a rule that ran has one: the warnings of `CssSyntaxError` and of disable comments
 /// never get a `url`.
@@ -341,25 +341,6 @@ pub fn custom_url<'a>(rules: &'a [RunRule], rule: &str) -> Option<&'a str> {
         .iter()
         .find(|run| run.name == rule)
         .and_then(|run| run.url.as_deref())
-}
-
-/// The result of linting one text.
-#[derive(Debug)]
-pub struct Linted {
-    pub warnings: Vec<StylelintWarning>,
-    /// Parallel to `warnings`; empty unless edit info was requested and is meaningful.
-    pub edit_infos: Vec<Option<EditInfo>>,
-    /// The final text; `Some` only when fixing.
-    pub fixed: Option<String>,
-    pub autofixed: bool,
-    /// Rules that applied at least one fix, with the number of applied fixes.
-    pub fixed_rules: Vec<(String, usize)>,
-    /// The rules that ran; empty when the text does not parse, as in Stylelint.
-    pub rules: Vec<RunRule>,
-    /// True for a clean result reused from the file cache.
-    pub cached: bool,
-    /// Per-rule execution timings, empty unless timings were requested.
-    pub rule_timings: Vec<RuleTiming>,
 }
 
 const DEFAULT_SUPPRESSION_FILENAME: &str = "oxstyle-suppressions.json";
@@ -562,24 +543,6 @@ pub(crate) fn apply_suppressions(
         let _ = apply_to_results(files, cwd, &suppressions);
     }
     Ok(true)
-}
-
-/// The empty result Stylelint returns for a file that has not changed since the last run.
-impl Linted {
-    /// The empty result Stylelint returns for a file that has not changed since the last run.
-    #[must_use]
-    pub fn cached() -> Self {
-        Self {
-            warnings: Vec::new(),
-            edit_infos: Vec::new(),
-            fixed: None,
-            autofixed: false,
-            fixed_rules: Vec::new(),
-            rules: Vec::new(),
-            cached: true,
-            rule_timings: Vec::new(),
-        }
-    }
 }
 
 /// Lints one text.

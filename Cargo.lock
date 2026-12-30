@@ -898,6 +898,7 @@ dependencies = [
  "indexmap",
  "memchr",
  "oxc-css-parser",
+ "oxstyle_diagnostics",
  "rayon",
  "regex",
  "regress",
@@ -959,6 +960,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxstyle_diagnostics"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oxstyle_language_server"
 version = "0.3.0"
 dependencies = [
@@ -978,6 +987,7 @@ name = "oxstyle_report"
 version = "0.3.0"
 dependencies = [
  "oxstyle",
+ "oxstyle_diagnostics",
  "rustc-hash",
  "serde",
  "serde_json",

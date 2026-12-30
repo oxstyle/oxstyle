@@ -1,0 +1,22 @@
+[package]
+name = "oxstyle_diagnostics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+license.workspace = true
+description = "Shared diagnostic, result and rule-metadata model for oxstyle"
+readme = "README.md"
+keywords = ["css", "scss", "lint", "stylelint", "diagnostics"]
+categories = ["development-tools", "web-programming"]
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

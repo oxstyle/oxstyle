@@ -259,7 +259,7 @@ jobs:
           persist-credentials: false
       - name: Package crates
         shell: bash
-        run: cargo package --locked --no-verify -p oxstyle -p oxstyle_report -p oxstyle_language_server -p oxstyle_cli
+        run: cargo package --locked --no-verify -p oxstyle -p oxstyle_diagnostics -p oxstyle_report -p oxstyle_language_server -p oxstyle_cli
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: crates
@@ -310,7 +310,7 @@ jobs:
           }
 
           # Publish in dependency order so dependents can resolve the new versions.
-          for crate in oxstyle oxstyle_report oxstyle_language_server oxstyle_cli; do
+          for crate in oxstyle_diagnostics oxstyle oxstyle_report oxstyle_language_server oxstyle_cli; do
             publish_crate "$crate"
           done
 
