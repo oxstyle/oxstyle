@@ -28,8 +28,8 @@ use serde_json::Value;
 use crate::{
     context::LintContext,
     rules::CssRule,
-    rules::standard::declaration_property_value_no_unknown::matches_custom_grammar,
     utils::{
+        grammar::GrammarResolver,
         has_interpolation,
         options::{OptionMatcher, options_matches, parse_option_matchers},
         reference::is_css_wide_keyword,
@@ -106,14 +106,16 @@ impl CssRule for AtRulePreludeNoInvalid {
         let stylesheet = ctx.stylesheet;
         for_each_standard_at_rule_in(source, syntax, stylesheet, |at_rule| {
             let at_key = at_rule.name.cow_to_ascii_lowercase();
-            let custom_prelude = ctx
+            let has_custom_prelude = ctx
                 .language()
                 .syntax
+                .compiled
                 .at_rules
                 .get(at_key.as_ref())
-                .and_then(|definition| definition.prelude.as_deref());
+                .and_then(|definition| definition.prelude.as_ref())
+                .is_some();
             let builtin_grammar = grammar_for(at_rule.name);
-            if custom_prelude.is_none() && builtin_grammar.is_none() {
+            if !has_custom_prelude && builtin_grammar.is_none() {
                 return;
             }
             if has_interpolation(at_rule.prelude) {
@@ -125,11 +127,22 @@ impl CssRule for AtRulePreludeNoInvalid {
             if cleaned.is_empty() {
                 return;
             }
-            let valid = match custom_prelude {
-                Some(grammar) => {
-                    matches_custom_grammar(grammar, cleaned, &ctx.language().syntax.types)
-                }
-                None => builtin_grammar.is_some_and(|grammar| grammar.accepts(cleaned)),
+            let valid = if has_custom_prelude {
+                let language = ctx.language();
+                let grammar = language
+                    .syntax
+                    .compiled
+                    .at_rules
+                    .get(at_key.as_ref())
+                    .and_then(|definition| definition.prelude.as_ref());
+                let resolver = GrammarResolver {
+                    types: Some(&language.syntax.compiled.types),
+                    custom_units: Some(&language.syntax.all_custom_units),
+                    ..GrammarResolver::default()
+                };
+                grammar.is_some_and(|grammar| grammar.matches(cleaned, &resolver))
+            } else {
+                builtin_grammar.is_some_and(|grammar| grammar.accepts(cleaned))
             };
             if valid {
                 return;
@@ -501,6 +514,65 @@ mod tests {
             rejected_message("@example", "123"),
             (1, 10, 1, 13),
         )];
+        Tester::new(RULE_NAME, json!(true), pass, &fail)
+            .with_language_options(language)
+            .test();
+    }
+
+    #[test]
+    fn custom_at_rule_grammar_features_from_language_options() {
+        let language = json!({
+            "syntax": {
+                "types": {
+                    "--alpha()": "--alpha( <color> / <percentage> )",
+                    "tailwindcss-color": "<color> | <--alpha()>"
+                },
+                "atRules": {
+                    "source": { "prelude": "not? [ <string> | inline( <string> ) ]" },
+                    "apply": { "prelude": "<any-value>+" }
+                }
+            }
+        });
+        let pass = [
+            "@source \"../src\";",
+            "@source not \"../src\";",
+            "@source inline(\"../src\");",
+            "@source not inline(\"../src\");",
+            "@apply px-4;",
+            "@apply px-4 text-red;",
+        ];
+        let fail = [
+            reject(
+                "@source \"a\" \"b\";",
+                None,
+                rejected_message("@source", "\"a\" \"b\""),
+                (1, 9, 1, 16),
+            ),
+            reject(
+                "@source inline();",
+                None,
+                rejected_message("@source", "inline()"),
+                (1, 9, 1, 17),
+            ),
+            reject(
+                "@source inline(foo);",
+                None,
+                rejected_message("@source", "inline(foo)"),
+                (1, 9, 1, 20),
+            ),
+            reject(
+                "@source not;",
+                None,
+                rejected_message("@source", "not"),
+                (1, 9, 1, 12),
+            ),
+            reject(
+                "@source 123;",
+                None,
+                rejected_message("@source", "123"),
+                (1, 9, 1, 12),
+            ),
+        ];
         Tester::new(RULE_NAME, json!(true), pass, &fail)
             .with_language_options(language)
             .test();

@@ -22,12 +22,12 @@
 use cow_utils::CowUtils;
 use serde_json::Value;
 
-use crate::rules::standard::declaration_property_value_no_unknown::matches_custom_grammar;
 use crate::{
     context::LintContext,
     rules::CssRule,
     utils::{
         LENGTH_UNITS, PAGE_CONTEXT_PROPERTIES, for_each_at_rule_descriptor_declaration_in,
+        grammar::GrammarResolver,
         in_set_ignore_case,
         text::{skip_comment, skip_quoted},
     },
@@ -153,6 +153,7 @@ impl CssRule for AtRuleDescriptorValueNoUnknown {
             let prop_key = decl.prop.cow_to_ascii_lowercase();
             let custom_grammar = language
                 .syntax
+                .compiled
                 .at_rules
                 .get(at_key.as_ref())
                 .and_then(|at_rule| at_rule.descriptors.get(prop_key.as_ref()));
@@ -166,7 +167,12 @@ impl CssRule for AtRuleDescriptorValueNoUnknown {
             let valid = if contains_var_or_env_function(decl.value) {
                 accepts_var_function(decl.at_rule_name, decl.prop)
             } else if let Some(grammar) = custom_grammar {
-                matches_custom_grammar(grammar, decl.value, &language.syntax.types)
+                let resolver = GrammarResolver {
+                    types: Some(&language.syntax.compiled.types),
+                    custom_units: Some(&language.syntax.all_custom_units),
+                    ..GrammarResolver::default()
+                };
+                grammar.matches(decl.value, &resolver)
             } else {
                 is_valid_descriptor_value(decl.at_rule_name, decl.prop, decl.value)
             };
@@ -619,6 +625,58 @@ mod tests {
         )
         .with_language_options(language)
         .test();
+    }
+
+    #[test]
+    fn custom_at_rule_descriptor_grammars_support_sequences_groups_and_aliases() {
+        let language = json!({
+            "syntax": {
+                "types": {
+                    "descriptor-color": "<color> | none",
+                    "pos()": "pos( <number> <length>? )"
+                },
+                "atRules": {
+                    "example": {
+                        "prelude": "<any-value>",
+                        "descriptors": {
+                            "paint": "<descriptor-color>",
+                            "pos": "<pos()>",
+                            "any": "<any-value>"
+                        }
+                    }
+                }
+            }
+        });
+        let pass = [
+            "@example foo { paint: red; }",
+            "@example foo { paint: none; }",
+            "@example foo { pos: pos(1 2px); }",
+            "@example foo { pos: pos(1); }",
+            "@example foo { any: 1px solid red; }",
+        ];
+        let fail = [
+            reject(
+                "@example foo { paint: 1px; }",
+                None,
+                rejected_message("paint", "1px"),
+                (1, 23, 1, 26),
+            ),
+            reject(
+                "@example foo { pos: pos(); }",
+                None,
+                rejected_message("pos", "pos()"),
+                (1, 21, 1, 26),
+            ),
+            reject(
+                "@example foo { pos: pos(red); }",
+                None,
+                rejected_message("pos", "pos(red)"),
+                (1, 21, 1, 29),
+            ),
+        ];
+        Tester::new(NAME, json!(true), pass, &fail)
+            .with_language_options(language)
+            .test();
     }
 
     #[test]

@@ -21,6 +21,7 @@ use serde::{Deserialize, Deserializer};
 
 pub mod ast;
 pub mod disables;
+pub mod grammar;
 pub mod options;
 pub mod reference;
 pub mod rule_options;

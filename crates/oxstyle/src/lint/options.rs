@@ -9,12 +9,12 @@ use std::sync::Arc;
 
 use cow_utils::CowUtils;
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de::Error as _};
 
 use super::reference::ReferenceRoots;
 use crate::{
     diagnostic::Severity,
-    utils::{OneOrMany, rule_options::Matcher},
+    utils::{OneOrMany, grammar::Grammar, rule_options::Matcher},
 };
 
 /// Stylelint's `DisableSettings`: `boolean | [boolean, { except?, severity? }]`, used by
@@ -127,6 +127,22 @@ pub struct AtRuleSyntaxDescriptor {
     pub descriptors: FxHashMap<String, String>,
 }
 
+/// Compiled at-rule syntax definitions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CompiledAtRuleSyntax {
+    pub(crate) prelude: Option<Grammar>,
+    pub(crate) descriptors: FxHashMap<String, Grammar>,
+}
+
+/// Validated, compiled forms of the raw `languageOptions.syntax` grammars.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CompiledSyntax {
+    pub(crate) types: FxHashMap<String, Grammar>,
+    pub(crate) properties: FxHashMap<String, Grammar>,
+    pub(crate) extending_properties: FxHashSet<String>,
+    pub(crate) at_rules: FxHashMap<String, CompiledAtRuleSyntax>,
+}
+
 /// `languageOptions.syntax`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyntaxOptions {
@@ -142,6 +158,8 @@ pub struct SyntaxOptions {
     pub units: FxHashMap<String, Vec<String>>,
     /// Union of all categories, for O(1) lookup.
     pub all_custom_units: FxHashSet<String>,
+    /// Compiled and validated grammar definitions.
+    pub(crate) compiled: CompiledSyntax,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -200,8 +218,46 @@ impl<'de> Deserialize<'de> for SyntaxOptions {
             out.units
                 .insert(category.cow_to_ascii_lowercase().into_owned(), normalized);
         }
+        out.compiled = compile_syntax_options(&out).map_err(D::Error::custom)?;
         Ok(out)
     }
+}
+
+fn compile_syntax_options(options: &SyntaxOptions) -> Result<CompiledSyntax, String> {
+    let mut compiled = CompiledSyntax::default();
+    for (name, grammar) in &options.types {
+        let parsed = Grammar::parse(grammar).map_err(|error| {
+            format!("invalid languageOptions.syntax.types.{name} grammar: {error}")
+        })?;
+        compiled.types.insert(name.clone(), parsed);
+    }
+    for (property, grammar) in &options.properties {
+        let (parsed, extends) = Grammar::parse_property(grammar).map_err(|error| {
+            format!("invalid languageOptions.syntax.properties.{property} grammar: {error}")
+        })?;
+        compiled.properties.insert(property.clone(), parsed);
+        if extends {
+            compiled.extending_properties.insert(property.clone());
+        }
+    }
+    for (at_rule, descriptor) in &options.at_rules {
+        let mut compiled_rule = CompiledAtRuleSyntax::default();
+        if let Some(prelude) = &descriptor.prelude {
+            compiled_rule.prelude = Some(Grammar::parse(prelude).map_err(|error| {
+                format!("invalid languageOptions.syntax.atRules.{at_rule}.prelude grammar: {error}")
+            })?);
+        }
+        for (name, grammar) in &descriptor.descriptors {
+            let parsed = Grammar::parse(grammar).map_err(|error| {
+                format!(
+                    "invalid languageOptions.syntax.atRules.{at_rule}.descriptors.{name} grammar: {error}"
+                )
+            })?;
+            compiled_rule.descriptors.insert(name.clone(), parsed);
+        }
+        compiled.at_rules.insert(at_rule.clone(), compiled_rule);
+    }
+    Ok(compiled)
 }
 
 /// `languageOptions.directionality`.
@@ -264,6 +320,20 @@ impl LanguageOptions {
             .properties
             .get(&*lower(property))
             .map(String::as_str)
+    }
+
+    /// The compiled custom grammar for `property` and whether it extends the
+    /// default property grammar.
+    #[must_use]
+    pub(crate) fn compiled_property_grammar(&self, property: &str) -> Option<(&Grammar, bool)> {
+        let key = lower(property);
+        let grammar = self.syntax.compiled.properties.get(key.as_ref())?;
+        let extends = self
+            .syntax
+            .compiled
+            .extending_properties
+            .contains(key.as_ref());
+        Some((grammar, extends))
     }
 
     /// Whether `unit` is a custom unit of any category.
@@ -603,6 +673,64 @@ mod language_tests {
         assert!(!lang.is_custom_at_rule_descriptor("x", "y"));
         assert!(!lang.is_custom_css_wide_keyword("initial"));
         assert!(!lang.is_custom_property_name("--x"));
+    }
+
+    #[test]
+    fn compiles_valid_and_rejects_malformed_grammar_definitions() {
+        let lang = parse(json!({"syntax": {
+            "types": {
+                "--alpha()": "--alpha( <color> / <percentage> )",
+                "tailwindcss-color": "<color> | <--alpha()>"
+            },
+            "properties": {
+                "color": "<tailwindcss-color>",
+                "top": "| <--alpha()>"
+            },
+            "atRules": {
+                "source": { "prelude": "not? [ <string> | inline( <string> ) ]" },
+                "apply": {
+                    "prelude": "<any-value>+",
+                    "descriptors": { "foo": "<number> <length>?" }
+                }
+            }
+        }}));
+        assert!(lang.syntax.compiled.types.contains_key("tailwindcss-color"));
+        assert!(lang.syntax.compiled.properties.contains_key("color"));
+        assert!(lang.syntax.compiled.extending_properties.contains("top"));
+        assert!(
+            lang.syntax
+                .compiled
+                .at_rules
+                .get("source")
+                .is_some_and(|at_rule| at_rule.prelude.is_some())
+        );
+
+        for (syntax, expected) in [
+            (
+                json!({"types": {"broken": "<color"}}),
+                "languageOptions.syntax.types.broken",
+            ),
+            (
+                json!({"properties": {"color": "red |"}}),
+                "languageOptions.syntax.properties.color",
+            ),
+            (
+                json!({"properties": {"color": "|"}}),
+                "languageOptions.syntax.properties.color",
+            ),
+            (
+                json!({"atRules": {"source": {"prelude": "[ <string>"}}}),
+                "languageOptions.syntax.atRules.source.prelude",
+            ),
+            (
+                json!({"atRules": {"source": {"descriptors": {"foo": "a {1,2}"}}}}),
+                "languageOptions.syntax.atRules.source.descriptors.foo",
+            ),
+        ] {
+            let result = serde_json::from_value::<LanguageOptions>(json!({"syntax": syntax}));
+            let error = result.expect_err("malformed grammar must fail").to_string();
+            assert!(error.contains(expected), "{error}");
+        }
     }
 }
 

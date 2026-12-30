@@ -180,6 +180,7 @@ pub struct Tester<'a> {
     fix: bool,
     compute_edit_info: bool,
     language: Option<LanguageOptions>,
+    language_json: Option<Value>,
 }
 
 impl<'a> Tester<'a> {
@@ -199,6 +200,7 @@ impl<'a> Tester<'a> {
             fix: false,
             compute_edit_info: false,
             language: None,
+            language_json: None,
         }
     }
 
@@ -227,8 +229,10 @@ impl<'a> Tester<'a> {
     /// A `with_fix` run uses the same options.
     pub fn with_language_options(mut self, language_options: Value) -> Self {
         self.language = Some(
-            serde_json::from_value(language_options).expect("languageOptions must deserialize"),
+            serde_json::from_value(language_options.clone())
+                .expect("languageOptions must deserialize"),
         );
+        self.language_json = Some(language_options);
         self
     }
 
@@ -244,6 +248,9 @@ impl<'a> Tester<'a> {
         }
         let mut root = serde_json::Map::new();
         root.insert("rules".to_owned(), Value::Object(rules));
+        if let Some(language_options) = &self.language_json {
+            root.insert("languageOptions".to_owned(), language_options.clone());
+        }
         let config_text =
             serde_json::to_string(&Value::Object(root)).expect("valid test config JSON");
         let config = crate::config::Config::from_json_str(&config_text).expect("valid test config");
