@@ -12,9 +12,9 @@ mod result;
 mod style;
 mod text;
 
-pub use oxstyle::Formatter;
+pub use oxstyle_diagnostics::Formatter;
 pub use render::RenderContext;
 pub use result::{
     Deprecation, Fixable, FixedRule, InvalidOptionWarning, LintResult, ParseError, Report,
-    RuleMetadata, Severity, Warning, WarningFix,
+    RuleDescriptor, RuleMetadata, Severity, Warning, WarningFix,
 };

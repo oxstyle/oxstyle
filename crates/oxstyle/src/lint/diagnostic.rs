@@ -9,7 +9,9 @@ use memchr::memchr_iter;
 use oxc_css_parser::Span;
 use serde::Serialize;
 
-pub use oxstyle_diagnostics::{EditInfo, RuleSeverity as Severity, RuleTiming, RunRule};
+pub use oxstyle_diagnostics::{
+    EditInfo, RuleDescriptor, RuleSeverity as Severity, RuleTiming, RunRule,
+};
 
 /// Kind of a fix. `--fix` applies only `Safe` fixes; `Suggestion` fixes are
 /// visible only through edit info.

@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::Formatter;
 use crate::format::{Context, render};
 use crate::result::Report;
 
@@ -88,7 +89,7 @@ impl Report {
     /// );
     /// ```
     #[must_use]
-    pub fn render(&self, formatter: oxstyle::Formatter, context: &RenderContext<'_>) -> String {
+    pub fn render(&self, formatter: Formatter, context: &RenderContext<'_>) -> String {
         let ctx = Context::new(context, &self.rule_metadata);
         render(formatter, &self.results, &ctx)
     }

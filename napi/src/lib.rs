@@ -15,8 +15,8 @@ use oxstyle::{
 use oxstyle_cli::terminal::{ColorChoice, Terminal, color_enabled};
 use oxstyle_report::{
     Deprecation, Fixable, FixedRule, Formatter, InvalidOptionWarning as ReportInvalidOption,
-    LintResult as ReportLintResult, ParseError as ReportParseError, Report, RuleMetadata, Severity,
-    Warning as ReportWarning, WarningFix,
+    LintResult as ReportLintResult, ParseError as ReportParseError, Report, RuleDescriptor,
+    RuleMetadata, Severity, Warning as ReportWarning, WarningFix,
 };
 use rustc_hash::FxHashMap;
 use serde_json::Value;
@@ -617,6 +617,17 @@ fn napi_result(result: ReportLintResult) -> LintResult {
     }
 }
 
+fn built_in_descriptor(name: &str) -> Option<RuleDescriptor> {
+    oxstyle::rules::all_rules()
+        .iter()
+        .find(|rule| rule.name == name)
+        .map(|rule| RuleDescriptor {
+            description: rule.description,
+            category: rule.category.as_str(),
+            fix: rule.fix.as_str(),
+        })
+}
+
 fn napi_rule_metadata(metadata: FxHashMap<String, RuleMetadata>) -> BTreeMap<String, RuleMeta> {
     metadata
         .into_iter()
@@ -1077,7 +1088,7 @@ pub fn format_lint_report(
         });
     }
 
-    let rule_metadata: FxHashMap<String, RuleMetadata> = return_value
+    let mut rule_metadata: FxHashMap<String, RuleMetadata> = return_value
         .get("ruleMetadata")
         .and_then(Value::as_object)
         .map(|metadata| {
@@ -1103,6 +1114,7 @@ pub fn format_lint_report(
                         }
                         Some(Value::Array(_) | Value::Object(_)) => Fixable::TruthyOnly,
                     };
+                    let descriptor = built_in_descriptor(name);
                     (
                         name.clone(),
                         RuleMetadata {
@@ -1112,12 +1124,41 @@ pub fn format_lint_report(
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false),
                             fixable,
+                            descriptor,
                         },
                     )
                 })
                 .collect()
         })
         .unwrap_or_default();
+    for result in &parsed {
+        let rule_names = result
+            .warnings
+            .iter()
+            .filter_map(|warning| warning.rule.as_deref())
+            .chain(
+                result
+                    .parse_errors
+                    .iter()
+                    .map(|error| error.stylelint_type.as_str()),
+            );
+        for rule in rule_names {
+            if rule_metadata.contains_key(rule) {
+                continue;
+            }
+            if let Some(descriptor) = built_in_descriptor(rule) {
+                rule_metadata.insert(
+                    rule.to_owned(),
+                    RuleMetadata {
+                        url: None,
+                        deprecated: false,
+                        fixable: Fixable::No,
+                        descriptor: Some(descriptor),
+                    },
+                );
+            }
+        }
+    }
     let cwd = return_value
         .get("cwd")
         .and_then(Value::as_str)

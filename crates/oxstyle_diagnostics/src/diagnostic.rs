@@ -41,6 +41,17 @@ pub struct EditInfo {
     pub text: String,
 }
 
+/// Static catalogue metadata for a built-in rule, used by report descriptors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuleDescriptor {
+    /// Optional one-line rule summary, empty when the rule has none.
+    pub description: &'static str,
+    /// Rule category name (`correctness`, `suspicious`, `style` or `restriction`).
+    pub category: &'static str,
+    /// Auto-fix capability name (`none`, `fixable` or `conditional`).
+    pub fix: &'static str,
+}
+
 /// A rule that ran on a text, as Stylelint lists it in `ruleMetadata`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunRule {
@@ -50,6 +61,8 @@ pub struct RunRule {
     pub fixable: bool,
     /// The `url` secondary option of the rule, which Stylelint puts on the warnings of that rule.
     pub url: Option<Arc<str>>,
+    /// Static catalogue metadata when the rule is a built-in rule.
+    pub descriptor: Option<RuleDescriptor>,
 }
 
 /// One Stylelint warning record.

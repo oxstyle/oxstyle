@@ -986,7 +986,6 @@ dependencies = [
 name = "oxstyle_report"
 version = "0.3.0"
 dependencies = [
- "oxstyle",
  "oxstyle_diagnostics",
  "rustc-hash",
  "serde",

@@ -21,11 +21,12 @@ pub mod walk;
 pub use self::{
     error::{CacheError, ConfigFailure, ErrorKind, IoError, LintError, ProjectError, UsageError},
     run::{
-        Formatter, MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunIgnores, RunInput,
-        RunOutput, RunOverrides, RunRequest, SuppressionOptions, UnknownFormatter, run,
+        MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunIgnores, RunInput, RunOutput,
+        RunOverrides, RunRequest, SuppressionOptions, run,
     },
     walk::GlobOptions,
 };
+pub use oxstyle_diagnostics::{Formatter, UnknownFormatter};
 
 use self::{
     file_kind::FileKind,

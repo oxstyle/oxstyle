@@ -108,6 +108,10 @@ fn ci_formatters_produce_valid_reports() {
     assert_eq!(run["results"][0]["ruleId"], "block-no-empty");
     assert_eq!(run["results"][0]["level"], "error");
     assert_eq!(run["columnKind"], "utf16CodeUnits");
+    let rule = &run["tool"]["driver"]["rules"][0];
+    assert_eq!(rule["shortDescription"]["text"], "Disallow empty blocks.");
+    assert_eq!(rule["properties"]["category"], "suspicious");
+    assert_eq!(rule["properties"]["fix"], "none");
 }
 
 #[test]
