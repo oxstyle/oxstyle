@@ -931,13 +931,9 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticAspectRatioNotation;
-    use crate::tester::{FailCase, Tester, reject, reject_warnings};
+    use crate::tester::{FailCase, Tester, expected, reject, reject_warnings};
 
     const NAME: &str = StylisticAspectRatioNotation::NAME;
-
-    fn expected(actual: &str, expected_value: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected_value}\"")
-    }
 
     #[test]
     fn ratio_notation_writes_both_numbers() {

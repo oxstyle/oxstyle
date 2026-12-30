@@ -112,14 +112,10 @@ mod tests {
     use super::StylisticAtRuleNameCase;
     use crate::{
         rules::{CssRule, stylistic::common::CHARSET_RULE_MESSAGE},
-        tester::{Tester, reject},
+        tester::{Tester, expected, reject},
     };
 
     const NAME: &str = StylisticAtRuleNameCase::NAME;
-
-    fn expected(actual: &str, expected: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected}\"")
-    }
 
     #[test]
     fn stylelint_lower_css() {

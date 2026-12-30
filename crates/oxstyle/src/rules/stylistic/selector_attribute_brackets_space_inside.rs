@@ -552,7 +552,7 @@ crate::impl_rule_runner!(StylisticSelectorAttributeBracketsSpaceInside, run_once
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject_start};
+    use crate::tester::{Tester, reject_start, reject_warnings_start as reject_starts};
 
     const NAME: &str = "@stylistic/selector-attribute-brackets-space-inside";
     const SCSS_NAME: &str = "@stylistic/scss/selector-attribute-brackets-space-inside";
@@ -561,26 +561,6 @@ mod tests {
     const REJECTED_OPENING: &str = "Unexpected whitespace after \"[\"";
     const EXPECTED_CLOSING: &str = "Expected single space before \"]\"";
     const REJECTED_CLOSING: &str = "Unexpected whitespace before \"]\"";
-
-    fn reject_starts<'a, M: Into<String>>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: Vec<(M, (usize, usize))>,
-    ) -> FailCase<'a> {
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .into_iter()
-                .map(|(message, (line, column))| ExpectedWarning {
-                    message: message.into(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
 
     #[test]
     fn stylelint_always() {

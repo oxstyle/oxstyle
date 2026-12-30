@@ -203,7 +203,7 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticMediaQueryListCommaNewlineBefore;
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject_start};
+    use crate::tester::{Tester, reject_start, reject_warnings_start as reject_starts};
 
     const NAME: &str = StylisticMediaQueryListCommaNewlineBefore::NAME;
     const LESS_NAME: &str = "@stylistic/less/media-query-list-comma-newline-before";
@@ -213,27 +213,6 @@ mod tests {
         "Unexpected whitespace before \",\" in a multi-line list";
 
     /// Builds a reject case asserting only start line/column for each warning, like the upstream fixtures.
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let fixed = fixed.into();
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .iter()
-                .map(|&(message, (line, column))| ExpectedWarning {
-                    message: message.to_owned(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
-
     #[test]
     fn stylelint_always() {
         let pass = [
@@ -321,7 +300,7 @@ mod tests {
             reject_starts(
                 "@media tv,tv,tv,print {}",
                 Some("@media tv\n,tv\n,tv\n,print {}"),
-                &[
+                [
                     (EXPECTED_BEFORE, (1, 10)),
                     (EXPECTED_BEFORE, (1, 13)),
                     (EXPECTED_BEFORE, (1, 16)),
@@ -433,7 +412,7 @@ mod tests {
             reject_starts(
                 "@media\n,a\n,b {}",
                 Some("@media ,a,b {}"),
-                &[
+                [
                     (REJECTED_BEFORE_MULTI_LINE, (2, 1)),
                     (REJECTED_BEFORE_MULTI_LINE, (3, 1)),
                 ],
@@ -441,7 +420,7 @@ mod tests {
             reject_starts(
                 "@media\n, url a (y\n,z)(b\"c)d\") { b { c: \"d\" } }",
                 None,
-                &[
+                [
                     (REJECTED_BEFORE_MULTI_LINE, (2, 1)),
                     (REJECTED_BEFORE_MULTI_LINE, (3, 1)),
                 ],

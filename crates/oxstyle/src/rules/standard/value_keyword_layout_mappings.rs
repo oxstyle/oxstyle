@@ -249,7 +249,7 @@ impl ValueKeywordLayoutMappings {
 #[cfg(test)]
 mod tests {
     use super::ValueKeywordLayoutMappings;
-    use crate::tester::{Tester, reject, reject_warnings};
+    use crate::tester::{Tester, expected, reject, reject_warnings};
     use serde_json::json;
 
     const NAME: &str = ValueKeywordLayoutMappings::NAME;
@@ -400,10 +400,6 @@ mod tests {
         Tester::new(NAME, json!(["flow-relative"]), [], fail)
             .with_language_options(json!({ "directionality": {} }))
             .test();
-    }
-
-    fn expected(actual: &str, expected: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected}\"")
     }
 
     #[test]

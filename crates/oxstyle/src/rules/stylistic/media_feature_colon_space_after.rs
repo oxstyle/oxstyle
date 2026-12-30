@@ -1569,32 +1569,9 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticMediaFeatureColonSpaceAfter;
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject, reject_start};
+    use crate::tester::{Tester, reject, reject_start, reject_warnings_start as reject_starts};
 
     const NAME: &str = StylisticMediaFeatureColonSpaceAfter::NAME;
-
-    fn reject_starts<'a, M: Into<String>>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: Vec<(M, (usize, usize))>,
-    ) -> FailCase<'a> {
-        let fixed = fixed.into();
-        let unfixable = fixed.is_none() || fixed == Some(code);
-        let fixed = if fixed == Some(code) { None } else { fixed };
-        FailCase {
-            code,
-            fixed,
-            unfixable,
-            warnings: warnings
-                .into_iter()
-                .map(|(message, (line, column))| ExpectedWarning {
-                    message: message.into(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
 
     #[test]
     fn stylelint_always() {
