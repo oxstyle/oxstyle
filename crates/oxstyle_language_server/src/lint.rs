@@ -15,7 +15,7 @@ use oxstyle::{
     lint_source,
     runner::FixMode,
 };
-use oxstyle_report::{Fixable, RuleMetadata, WarningFix};
+use oxstyle_diagnostics::{Fixable, RuleMetadata, WarningFix};
 use rustc_hash::FxHashMap;
 use tower_lsp_server::gen_lsp_types::{
     Code, CodeDescription, Diagnostic, DiagnosticSeverity, Message, Range, Uri,
@@ -747,6 +747,7 @@ mod tests {
             cwd: folder.clone(),
             config: None,
             config_basedir: None,
+            disable_nested_config: false,
             patch: oxstyle::LintPatch::default(),
             custom_syntax: None,
             quiet: false,
@@ -851,6 +852,7 @@ mod tests {
             cwd: dir.clone(),
             config: None,
             config_basedir: None,
+            disable_nested_config: false,
             patch: oxstyle::LintPatch::default(),
             custom_syntax: None,
             quiet: false,

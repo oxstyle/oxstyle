@@ -5,16 +5,16 @@ use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 
-use oxstyle::rules::all_rules;
 use serde::Serialize;
 
 use crate::format::Context;
-use crate::presentation::{
-    ASSUMED_COLUMNS, Ink, for_each_wrapped_line, text_width, write_painted, write_styled,
-};
 use crate::result::{
     Deprecation, Fixable, InvalidOptionWarning, LintResult, ParseError, RuleMetadata, Severity,
     Warning,
+};
+use crate::style::{Ink, Style, write_hyperlink, write_painted};
+use crate::text::{
+    ASSUMED_COLUMNS, for_each_wrapped_line, is_report_whitespace, text_width, trim_report_end,
 };
 
 const INDENT: &str = "  ";
@@ -150,7 +150,7 @@ fn is_false(value: &bool) -> bool {
 /// Panics for [`Severity::Info`], [`Severity::Success`] or
 /// [`Severity::Unknown`], as Stylelint throws `Unknown severity` for them.
 #[must_use]
-pub(super) fn string_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
+pub(super) fn string_report(entries: &[LintResult], ctx: &Context<'_, '_>) -> String {
     let prepared = collect_prepared_warnings(entries);
     let style = ctx.style();
     string_report_prepared(entries, &prepared, ctx, style, 0)
@@ -168,7 +168,7 @@ pub(super) fn string_report(entries: &[LintResult], ctx: &Context<'_>) -> String
 /// Panics for [`Severity::Info`], [`Severity::Success`] or
 /// [`Severity::Unknown`], as Stylelint throws `Unknown severity` for them.
 #[must_use]
-pub(super) fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
+pub(super) fn verbose_report(entries: &[LintResult], ctx: &Context<'_, '_>) -> String {
     let style = ctx.style();
     let prepared = collect_prepared_warnings(entries);
     let extra_capacity = entries.len() * 96 + 512;
@@ -303,7 +303,7 @@ pub(super) fn verbose_report(entries: &[LintResult], ctx: &Context<'_>) -> Strin
 fn string_report_prepared<'p>(
     entries: &[LintResult],
     prepared: &'p PreparedEntries<'_>,
-    ctx: &Context<'_>,
+    ctx: &Context<'_, '_>,
     style: Style,
     extra_capacity: usize,
 ) -> String {
@@ -319,7 +319,7 @@ fn string_report_prepared<'p>(
             .max()
             .unwrap_or(0),
     );
-    let mut wrap_line = if ctx.terminal.stdout_is_tty {
+    let mut wrap_line = if ctx.render.stdout_is_tty {
         String::with_capacity(
             prepared
                 .warnings
@@ -380,7 +380,7 @@ fn string_report_prepared<'p>(
         } else {
             Severity::Warning
         };
-        write_symbol(&mut output, &severity, ctx.terminal.unicode, style);
+        write_symbol(&mut output, &severity, ctx.render.unicode, style);
         output.push(' ');
         push_usize(&mut output, total);
         output.push(' ');
@@ -675,20 +675,20 @@ fn generic_warning_message<'a>(rule: Option<&str>, text: &'a str) -> &'a str {
     }
 }
 
-fn effective_cwd<'a>(ctx: &'a Context<'_>) -> &'a Path {
-    if ctx.cwd.as_os_str().is_empty() {
-        ctx.process_cwd
+fn effective_cwd<'a>(ctx: &'a Context<'_, '_>) -> &'a Path {
+    if ctx.render.cwd.as_os_str().is_empty() {
+        ctx.render.process_cwd
     } else {
-        ctx.cwd
+        ctx.render.cwd
     }
 }
 
-fn absolute_context_cwd(ctx: &Context<'_>) -> PathBuf {
+fn absolute_context_cwd(ctx: &Context<'_, '_>) -> PathBuf {
     let cwd = effective_cwd(ctx);
     if cwd.is_absolute() {
         cwd.to_path_buf()
     } else {
-        ctx.process_cwd.join(cwd)
+        ctx.render.process_cwd.join(cwd)
     }
 }
 
@@ -701,7 +701,7 @@ fn resolve_against_base(path: &Path, base: &Path) -> PathBuf {
 }
 
 /// A source path relative to the working directory, used by the CI formats.
-fn display_source(source: Option<&str>, ctx: &Context<'_>) -> String {
+fn display_source(source: Option<&str>, ctx: &Context<'_, '_>) -> String {
     let Some(source) = source.filter(|source| !source.is_empty()) else {
         return String::new();
     };
@@ -711,12 +711,12 @@ fn display_source(source: Option<&str>, ctx: &Context<'_>) -> String {
     let cwd = absolute_context_cwd(ctx);
     let path = resolve_against_base(Path::new(source), &cwd);
     let mut output = String::new();
-    write_relative_path(&mut output, &cwd, &path, ctx.process_cwd);
+    write_relative_path(&mut output, &cwd, &path, ctx.render.process_cwd);
     output
 }
 
 /// Outputs one compact line per problem for consumption by AI agents and similar tools.
-pub(super) fn agent_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
+pub(super) fn agent_report(entries: &[LintResult], ctx: &Context<'_, '_>) -> String {
     let mut output = String::new();
     let mut prepared = Vec::with_capacity(max_entry_warnings(entries));
     for entry in entries {
@@ -817,7 +817,7 @@ fn github_severity(severity: &Severity) -> &'static str {
 }
 
 /// Outputs GitHub Actions annotations and a result summary.
-pub(super) fn github_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
+pub(super) fn github_report(entries: &[LintResult], ctx: &Context<'_, '_>) -> String {
     let mut output = String::new();
     let mut warnings_count = 0usize;
     let mut errors_count = 0usize;
@@ -912,7 +912,7 @@ fn forward_slashes(path: &Path) -> String {
 
 fn gitlab_source_path(
     source: Option<&str>,
-    ctx: &Context<'_>,
+    ctx: &Context<'_, '_>,
     cwd: &Path,
     git_root: Option<&Path>,
 ) -> String {
@@ -931,7 +931,7 @@ fn gitlab_source_path(
     }
     if path.is_absolute() {
         let mut output = String::new();
-        write_relative_path(&mut output, cwd, &absolute, ctx.process_cwd);
+        write_relative_path(&mut output, cwd, &absolute, ctx.render.process_cwd);
         return output;
     }
     forward_slashes(path)
@@ -992,7 +992,7 @@ fn gitlab_fingerprint(
 }
 
 /// Outputs a GitLab Code Quality report.
-pub(super) fn gitlab_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
+pub(super) fn gitlab_report(entries: &[LintResult], ctx: &Context<'_, '_>) -> String {
     let cwd = absolute_context_cwd(ctx);
     let git_root = find_git_root(&cwd);
     let mut issues = Vec::new();
@@ -1052,7 +1052,7 @@ fn xml_severity(severity: &Severity) -> &'static str {
 }
 
 /// Outputs a Checkstyle XML report.
-pub(super) fn checkstyle_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
+pub(super) fn checkstyle_report(entries: &[LintResult], ctx: &Context<'_, '_>) -> String {
     let mut output =
         String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<checkstyle version=\"4.3\">\n");
     let mut prepared = Vec::new();
@@ -1084,7 +1084,7 @@ pub(super) fn checkstyle_report(entries: &[LintResult], ctx: &Context<'_>) -> St
 }
 
 /// Outputs a JUnit XML report.
-pub(super) fn junit_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
+pub(super) fn junit_report(entries: &[LintResult], ctx: &Context<'_, '_>) -> String {
     let mut suites = String::new();
     let mut total_errors = 0usize;
     let mut total_failures = 0usize;
@@ -1283,12 +1283,12 @@ impl SarifBuilder {
         }
     }
 
-    fn get_rule_index(&mut self, rule_id: &str, ctx: &Context<'_>) -> usize {
+    fn get_rule_index(&mut self, rule_id: &str, ctx: &Context<'_, '_>) -> usize {
         if let Some(&index) = self.rule_indices.get(rule_id) {
             return index;
         }
         let metadata = ctx.rule_metadata.get(rule_id);
-        let info = all_rules().iter().find(|rule| rule.name == rule_id);
+        let info = metadata.and_then(|metadata| metadata.descriptor);
         let descriptor = SarifReportingDescriptor {
             id: rule_id.to_owned(),
             name: rule_id.to_owned(),
@@ -1299,8 +1299,8 @@ impl SarifBuilder {
                 }),
             help_uri: metadata.and_then(|metadata| metadata.url.clone()),
             properties: info.map(|rule| SarifRuleProperties {
-                category: rule.category.as_str(),
-                fix: rule.fix.as_str(),
+                category: rule.category,
+                fix: rule.fix,
             }),
         };
         let index = self.rules.len();
@@ -1338,7 +1338,7 @@ impl SarifBuilder {
         })
     }
 
-    fn add_warning(&mut self, warning: &PreparedWarning<'_>, source: &str, ctx: &Context<'_>) {
+    fn add_warning(&mut self, warning: &PreparedWarning<'_>, source: &str, ctx: &Context<'_, '_>) {
         let rule = warning
             .rule
             .filter(|rule| !rule.is_empty())
@@ -1382,7 +1382,7 @@ impl SarifBuilder {
 }
 
 /// Outputs a SARIF 2.1.0 report.
-pub(super) fn sarif_report(entries: &[LintResult], ctx: &Context<'_>) -> String {
+pub(super) fn sarif_report(entries: &[LintResult], ctx: &Context<'_, '_>) -> String {
     let mut builder = SarifBuilder::new();
     let mut prepared = Vec::new();
     for entry in entries {
@@ -1766,17 +1766,6 @@ impl SeverityCounts {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Style {
-    pub(super) color: bool,
-}
-
-impl Style {
-    fn write(self, ink: Ink, output: &mut String, write: impl FnOnce(&mut String)) {
-        write_styled(output, ink, self.color, write);
-    }
-}
-
 fn push_pluralized(output: &mut String, word: &str, count: usize) {
     output.push_str(word);
     output.push_str(plural(count));
@@ -1837,7 +1826,7 @@ fn write_deprecations(entries: &[LintResult], style: Style, output: &mut String)
 fn formatter_block<'p>(
     source: Option<&str>,
     warnings: &'p [PreparedWarning<'_>],
-    ctx: &Context<'_>,
+    ctx: &Context<'_, '_>,
     style: Style,
     output: &mut String,
     rows: &mut Vec<Row<'p>>,
@@ -1856,7 +1845,7 @@ fn formatter_block<'p>(
     rows.extend(
         warnings
             .iter()
-            .map(|warning| create_row(warning, ctx.terminal.unicode)),
+            .map(|warning| create_row(warning, ctx.render.unicode)),
     );
     let widths = Widths::of(rows);
     let message_width = message_width(&widths, ctx);
@@ -1901,11 +1890,11 @@ fn create_row<'w>(warning: &'w PreparedWarning<'_>, unicode: bool) -> Row<'w> {
     }
 }
 
-pub(super) fn message_width(widths: &Widths, ctx: &Context<'_>) -> usize {
-    if !ctx.terminal.stdout_is_tty {
+pub(super) fn message_width(widths: &Widths, ctx: &Context<'_, '_>) -> usize {
+    if !ctx.render.stdout_is_tty {
         return widths.text;
     }
-    let available = ctx.terminal.columns.max(ASSUMED_COLUMNS);
+    let available = ctx.render.columns.max(ASSUMED_COLUMNS);
     if available > widths.full() + MARGIN_WIDTHS {
         return widths.text;
     }
@@ -2083,60 +2072,63 @@ fn write_rule_link(
     output: &mut String,
     rule: Option<&str>,
     metadata: Option<&RuleMetadata>,
-    ctx: &Context<'_>,
+    ctx: &Context<'_, '_>,
 ) {
     let name = rule.unwrap_or("undefined");
-    match metadata.and_then(|metadata| metadata.url.as_deref()) {
-        Some(url) if !url.is_empty() && ctx.terminal.hyperlinks => {
-            output.push_str("\u{1b}]8;;");
-            output.push_str(url);
-            output.push('\u{7}');
-            output.push_str(name);
-            output.push_str("\u{1b}]8;;\u{7}");
-        }
-        _ => output.push_str(name),
-    }
+    let Some(url) = metadata
+        .and_then(|metadata| metadata.url.as_deref())
+        .filter(|url| !url.is_empty())
+    else {
+        output.push_str(name);
+        return;
+    };
+    write_hyperlink(
+        output,
+        ctx.render.hyperlinks,
+        |output| output.push_str(url),
+        |output| output.push_str(name),
+    );
 }
 
-fn write_source(output: &mut String, source: Option<&str>, ctx: &Context<'_>) {
+fn write_source(output: &mut String, source: Option<&str>, ctx: &Context<'_, '_>) {
     match source {
         Some(source) if !source.is_empty() && !source.starts_with('<') => {
-            if ctx.terminal.hyperlinks {
-                output.push_str("\u{1b}]8;;file://");
-                output.push_str(source);
-                output.push('\u{7}');
-                output.push_str(source);
-                output.push_str("\u{1b}]8;;\u{7}");
-            } else {
-                output.push_str(source);
-            }
+            write_hyperlink(
+                output,
+                ctx.render.hyperlinks,
+                |output| {
+                    output.push_str("file://");
+                    output.push_str(source);
+                },
+                |output| output.push_str(source),
+            );
         }
         Some(source) => output.push_str(source),
         None => output.push_str("undefined"),
     }
 }
 
-fn write_log_from(output: &mut String, source: &str, ctx: &Context<'_>, style: Style) {
+fn write_log_from(output: &mut String, source: &str, ctx: &Context<'_, '_>, style: Style) {
     if source.starts_with('<') {
         style.write(Ink::Underline, output, |output| output.push_str(source));
         return;
     }
     // `(returnValue && returnValue.cwd) || process.cwd()`: an empty `cwd`
     // is falsy and falls back to the process directory.
-    let cwd = if ctx.cwd.as_os_str().is_empty() {
-        ctx.process_cwd
+    let cwd = if ctx.render.cwd.as_os_str().is_empty() {
+        ctx.render.process_cwd
     } else {
-        ctx.cwd
+        ctx.render.cwd
     };
-    if ctx.terminal.hyperlinks {
-        output.push_str("\u{1b}]8;;file://");
-        output.push_str(source);
-        output.push('\u{7}');
-        write_relative_path(output, cwd, Path::new(source), ctx.process_cwd);
-        output.push_str("\u{1b}]8;;\u{7}");
-    } else {
-        write_relative_path(output, cwd, Path::new(source), ctx.process_cwd);
-    }
+    write_hyperlink(
+        output,
+        ctx.render.hyperlinks,
+        |output| {
+            output.push_str("file://");
+            output.push_str(source);
+        },
+        |output| write_relative_path(output, cwd, Path::new(source), ctx.render.process_cwd),
+    );
 }
 
 pub(super) fn fixed_rules<'a>(entries: &'a [LintResult]) -> Vec<(&'a str, usize)> {
@@ -2159,16 +2151,6 @@ pub(super) fn fixed_rules<'a>(entries: &'a [LintResult]) -> Vec<(&'a str, usize)
         }
     }
     rules
-}
-
-/// Whitespace trimmed from report fragments: Unicode whitespace plus the byte
-/// order mark, excluding next-line.
-fn is_report_whitespace(character: char) -> bool {
-    character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
-}
-
-pub(super) fn trim_report_end(text: &str) -> &str {
-    text.trim_end_matches(is_report_whitespace)
 }
 
 const fn plural(count: usize) -> &'static str {

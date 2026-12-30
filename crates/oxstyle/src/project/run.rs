@@ -11,85 +11,18 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::{
-    FileCache, GlobOptions, Ignores, LintError, LintSettings, Linted, ProjectError,
-    STALE_SUPPRESSION_RULE, UsageError, absolute, apply_suppressions,
-    error::INVALID_FORMATTER_OPTION_MESSAGE, file_kind::FileKind, lint_files_cached,
-    try_lint_source,
+    FileCache, Formatter, GlobOptions, Ignores, LintError, LintSettings, ProjectError, RunFile,
+    STALE_SUPPRESSION_RULE, UsageError, absolute, apply_suppressions, file_kind::FileKind,
+    lint_files_cached, try_lint_source,
 };
+pub use crate::diagnostic::RunConfigIssue;
 use crate::{
     config::{ConfigPool, LoadedConfig},
-    diagnostic::Issue,
     lint::LintPatch,
 };
 
 const DEFAULT_CACHE_STRATEGY: &str = "metadata";
 const DEFAULT_CODE_LABEL: &str = "<input css 1>";
-
-/// The built-in report formatter selected by a run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Formatter {
-    Agent,
-    Checkstyle,
-    Compact,
-    Github,
-    Gitlab,
-    Json,
-    Junit,
-    Sarif,
-    String,
-    Tap,
-    Unix,
-    Verbose,
-}
-
-impl Formatter {
-    /// Resolves a `--formatter` value.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "agent" => Some(Self::Agent),
-            "checkstyle" => Some(Self::Checkstyle),
-            "compact" => Some(Self::Compact),
-            "github" => Some(Self::Github),
-            "gitlab" => Some(Self::Gitlab),
-            "json" => Some(Self::Json),
-            "junit" => Some(Self::Junit),
-            "sarif" => Some(Self::Sarif),
-            "string" => Some(Self::String),
-            "tap" => Some(Self::Tap),
-            "unix" => Some(Self::Unix),
-            "verbose" => Some(Self::Verbose),
-            _ => None,
-        }
-    }
-
-    /// The message reported when `--formatter` names nothing known. The CLI prints it
-    /// without Node's stack trace (D21).
-    #[must_use]
-    pub fn invalid_option_message() -> &'static str {
-        INVALID_FORMATTER_OPTION_MESSAGE
-    }
-}
-
-impl std::str::FromStr for Formatter {
-    type Err = UnknownFormatter;
-
-    fn from_str(name: &str) -> Result<Self, Self::Err> {
-        Self::from_name(name).ok_or(UnknownFormatter)
-    }
-}
-
-/// The error returned when a formatter name is not one of the built-ins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnknownFormatter;
-
-impl std::fmt::Display for UnknownFormatter {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(Formatter::invalid_option_message())
-    }
-}
-
-impl std::error::Error for UnknownFormatter {}
 
 /// What a run lints.
 #[derive(Debug)]
@@ -186,39 +119,6 @@ pub struct RunRequest {
     /// Abort before linting (and before fixing) when an error config issue is found
     /// and validation is enabled. The CLI uses this; the Node API reports issues per file.
     pub abort_on_config_error: bool,
-}
-
-/// One config issue with the config file it came from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunConfigIssue {
-    /// `None` for inline or preset configs.
-    pub config_path: Option<PathBuf>,
-    pub issue: Issue,
-}
-
-impl RunConfigIssue {
-    /// Structured native diagnostic including the config file path.
-    #[must_use]
-    pub fn diagnostic(&self) -> crate::diagnostic::NativeDiagnostic {
-        self.issue.to_native(self.config_path.as_deref())
-    }
-
-    /// Rendered native diagnostic text including the config file path.
-    #[must_use]
-    pub fn text(&self) -> String {
-        self.diagnostic().render()
-    }
-}
-
-/// One file's lint result.
-#[derive(Debug)]
-pub struct RunFile {
-    /// The display label the result and formatters use as `source`.
-    pub source: String,
-    /// `None` when the config's `ignoreFiles` exclude the file.
-    pub linted: Option<Linted>,
-    /// Config issues reported as `invalidOptionWarnings` when validation is enabled.
-    pub invalid_option_warnings: Vec<RunConfigIssue>,
 }
 
 /// Summary of the effective `maxWarnings` check.

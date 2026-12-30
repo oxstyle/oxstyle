@@ -302,29 +302,11 @@ mod tests {
 
     use super::StylisticDeclarationBangSpaceAfter;
     use crate::rules::CssRule;
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject, reject_start};
+    use crate::tester::{
+        Tester, reject, reject_start, reject_warnings_start as reject_start_warnings,
+    };
 
     const NAME: &str = StylisticDeclarationBangSpaceAfter::NAME;
-
-    fn reject_start_warnings<'a, M: Into<String>>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: Vec<(M, (usize, usize))>,
-    ) -> FailCase<'a> {
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .into_iter()
-                .map(|(message, (line, column))| ExpectedWarning {
-                    message: message.into(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
 
     fn expected_after() -> String {
         "Expected single space after \"!\"".to_owned()

@@ -140,14 +140,10 @@ mod tests {
     use super::StylisticSelectorPseudoElementCase;
     use crate::{
         rules::CssRule,
-        tester::{Tester, reject},
+        tester::{Tester, expected, reject},
     };
 
     const NAME: &str = StylisticSelectorPseudoElementCase::NAME;
-
-    fn expected(actual: &str, expected: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected}\"")
-    }
 
     #[test]
     fn stylelint_lower_css() {

@@ -401,12 +401,8 @@ impl ValueKeywordCase {
 #[cfg(test)]
 mod tests {
     use super::NAME;
-    use crate::tester::{Tester, reject_message, reject_messages, reject_start};
+    use crate::tester::{Tester, expected, reject_message, reject_messages, reject_start};
     use serde_json::json;
-
-    fn expected(actual: &str, expected: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected}\"")
-    }
 
     #[test]
     fn fixes_every_keyword_in_a_declaration() {

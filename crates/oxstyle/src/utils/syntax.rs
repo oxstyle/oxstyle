@@ -7,7 +7,7 @@
 
 use cow_utils::CowUtils;
 
-use crate::utils::scan::{ValueToken, ValueTokenKind, tokenize_value};
+use crate::utils::scan::{ValueToken, ValueTokenKind, is_css_ident_char, tokenize_value};
 use crate::utils::text::{skip_comment, skip_quoted};
 use std::borrow::Cow;
 
@@ -112,6 +112,27 @@ pub fn has_psv_interpolation(s: &str) -> bool {
 #[must_use]
 pub fn has_tpl_interpolation(s: &str) -> bool {
     has_delimited(s, b"{", b'}')
+}
+
+/// Returns `true` if `s` contains the opening delimiter of SCSS (`#{`) or Less
+/// (`@{`) interpolation, without requiring a closing `}`.
+#[inline]
+#[must_use]
+pub fn has_scss_or_less_interpolation_opener(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    find_delimiter(bytes, b"#{").is_some() || find_delimiter(bytes, b"@{").is_some()
+}
+
+/// Returns `true` if `s` contains an interpolation opening delimiter (`#{`,
+/// `@{`, `${`, or `$(`), without requiring a closing delimiter.
+#[inline]
+#[must_use]
+pub fn has_interpolation_opener(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    find_delimiter(bytes, b"#{").is_some()
+        || find_delimiter(bytes, b"@{").is_some()
+        || find_delimiter(bytes, b"${").is_some()
+        || find_delimiter(bytes, b"$(").is_some()
 }
 
 /// Returns `true` if `s` contains any supported preprocessor, template or
@@ -748,12 +769,6 @@ fn to_span_end(len: usize) -> u32 {
     u32::try_from(len).unwrap_or(u32::MAX)
 }
 
-/// Bytes that can continue a CSS identifier (non-ASCII bytes always count).
-#[inline]
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b >= 0x80
-}
-
 fn find_closing_paren(bytes: &[u8], open: usize) -> Option<usize> {
     let mut i = open + 1;
     let mut depth = 1usize;
@@ -848,7 +863,7 @@ fn is_url_call(bytes: &[u8], open: usize) -> bool {
     bytes[name_start..open].eq_ignore_ascii_case(URL_FUNCTION_NAME)
         && name_start
             .checked_sub(1)
-            .is_none_or(|before| !is_ident_byte(bytes[before]))
+            .is_none_or(|before| !is_css_ident_char(bytes[before]))
 }
 
 /// Returns `(start, end)` byte ranges (relative to `params`) of media feature
@@ -881,7 +896,7 @@ fn for_each_media_group<'a>(params: &'a str, mut f: impl FnMut(usize, &[ValueTok
     let bytes = params.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] != b'(' || (i > 0 && is_ident_byte(bytes[i - 1])) {
+        if bytes[i] != b'(' || (i > 0 && is_css_ident_char(bytes[i - 1])) {
             i += 1;
             continue;
         }
@@ -1103,7 +1118,7 @@ fn pseudo_name_end(bytes: &[u8], from: usize) -> usize {
         let c = bytes[j];
         if c == b'\\' {
             j = (j + 2).min(len);
-        } else if is_ident_byte(c) {
+        } else if is_css_ident_char(c) {
             j += 1;
         } else {
             break;
@@ -1178,6 +1193,39 @@ mod tests {
                 ("@less-variable + 'foo'", false),
                 ("${value}", true),
                 ("${\nvalue\n}", true),
+            ],
+        );
+    }
+
+    #[test]
+    fn interpolation_openers_accept_unclosed_delimiters() {
+        check(
+            has_scss_or_less_interpolation_opener,
+            &[
+                ("#{a}", true),
+                ("@{a}", true),
+                ("#{", true),
+                ("@{", true),
+                ("#{}", true),
+                ("${a}", false),
+                ("#a", false),
+                ("", false),
+            ],
+        );
+        check(
+            has_interpolation_opener,
+            &[
+                ("#{a}", true),
+                ("@{a}", true),
+                ("${a}", true),
+                ("$(a)", true),
+                ("#{", true),
+                ("@{", true),
+                ("${", true),
+                ("$(", true),
+                ("{a}", false),
+                ("$a", false),
+                ("", false),
             ],
         );
     }
@@ -2121,11 +2169,13 @@ mod tests {
         '-',
     ];
 
-    const PREDICATES: [fn(&str) -> bool; 26] = [
+    const PREDICATES: [fn(&str) -> bool; 28] = [
         has_less_interpolation,
         has_scss_interpolation,
         has_psv_interpolation,
         has_tpl_interpolation,
+        has_scss_or_less_interpolation_opener,
+        has_interpolation_opener,
         has_interpolation,
         has_line_comment,
         is_scss_variable,
@@ -2164,6 +2214,15 @@ mod tests {
         crate::utils::scan::for_each_top_level_value_node(s, |_| {});
         for predicate in PREDICATES {
             let _ = predicate(s);
+        }
+        let bytes = s.as_bytes();
+        for pos in 0..=bytes.len() {
+            let _ = crate::utils::skip_block_comment_bounded(bytes, pos, bytes.len());
+            let _ = crate::utils::skip_line_comment_bounded(bytes, pos, bytes.len());
+            let _ = crate::utils::skip_line_comment_breaks_bounded(bytes, pos, bytes.len(), false);
+            let _ = crate::utils::skip_line_comment_breaks_bounded(bytes, pos, bytes.len(), true);
+            let _ = crate::utils::skip_string_bounded(bytes, pos, bytes.len());
+            let _ = crate::utils::skip_comment_or_string_bounded(bytes, pos, 0, bytes.len());
         }
         let _ = blur_interpolation(s, " ");
         let _ = get_scheme_from_url(s);

@@ -371,7 +371,7 @@ impl Migrator {
         for (name, value) in rules {
             let mut issues = Vec::new();
             let setting = parse_rule_setting(&name, value.clone(), &mut issues);
-            validate_setting(&name, setting.as_ref(), &mut issues);
+            validate_setting(&name, setting.as_ref(), &[], &mut issues);
             let has_error = issues.iter().any(Issue::is_error);
             for issue in issues {
                 let path = rule_issue_path(&issue.path, &rules_path);

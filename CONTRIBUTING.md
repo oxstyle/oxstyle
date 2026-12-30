@@ -84,7 +84,9 @@ Rust, Node.js and `just`, and installs the toolchain pinned by `rust-toolchain.t
   - `src/rules/tester.rs` is the shared rule test harness.
   - `src/project/pass.rs` parses a file, applies parser retries and runs the rules.
   - `src/utils/scan/` and `src/utils/syntax.rs` contain shared text scanners and syntax helpers.
-- `crates/oxstyle_report` owns the result model and Stylelint-compatible formatters.
+- `crates/oxstyle_diagnostics` owns the diagnostic, result and rule-metadata model shared by
+  the linter and report crates.
+- `crates/oxstyle_report` owns the report wrapper and Stylelint-compatible formatters.
 - `crates/oxstyle_language_server` implements the LSP surface.
 - `crates/oxstyle_cli` owns argument parsing, output, exit codes and `--lsp`.
 - `napi/` contains the Node-API addon, TypeScript declarations and integration snapshots
@@ -344,11 +346,12 @@ copies of `napi/CHANGELOG.md` for the Rust crates (`crates/*/CHANGELOG.md`,
 
 Merging the release pull request runs `.github/workflows/release.yml`. It checks the
 repository, builds and tests all targets, packs and smoke-tests the npm packages, attests the
-standalone CLI archives, publishes the npm packages and the `oxstyle`, `oxstyle_report`,
-`oxstyle_language_server` and `oxstyle_cli` crates through trusted publishing, verifies the
-published npm package, and creates the `v<version>` GitHub release with CLI archives and
-`SHA256SUMS`. The crates are published in dependency order: `oxstyle`, then `oxstyle_report`,
-then `oxstyle_language_server`, then `oxstyle_cli`.
+standalone CLI archives, publishes the npm packages and the `oxstyle_diagnostics`, `oxstyle`,
+`oxstyle_report`, `oxstyle_language_server` and `oxstyle_cli` crates through trusted publishing,
+verifies the published npm package, and creates the `v<version>` GitHub release with CLI
+archives and `SHA256SUMS`. The crates are published in dependency order:
+`oxstyle_diagnostics`, then `oxstyle`, then `oxstyle_report`, then `oxstyle_language_server`,
+then `oxstyle_cli`.
 
 Editor extensions are released from their own repositories: `oxstyle-vscode`, `oxstyle-zed` and
 `oxstyle-nvim`. The VS Code repository's `.github/workflows/publish-vscode.yml` workflow packages

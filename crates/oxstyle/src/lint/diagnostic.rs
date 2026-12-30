@@ -6,48 +6,15 @@
 use std::{
     fmt::{self, Write as _},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use memchr::memchr_iter;
 use oxc_css_parser::Span;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Severity {
-    #[default]
-    Error,
-    Warning,
-}
-
-impl Severity {
-    #[inline]
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Error => "error",
-            Self::Warning => "warning",
-        }
-    }
-}
-
-/// Accumulated execution time for one rule across the linted files.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RuleTiming {
-    pub rule: String,
-    pub duration: Duration,
-    pub calls: usize,
-}
-
-/// `EditInfo` attached to a warning when `computeEditInfo` is enabled.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EditInfo {
-    /// Half-open UTF-16 code unit range `[start, end]`.
-    pub range: [u32; 2],
-    /// Replacement text for the range.
-    pub text: String,
-}
+pub use oxstyle_diagnostics::{
+    EditInfo, RuleDescriptor, RuleSeverity as Severity, RuleTiming, RunRule, is_synthetic_rule_id,
+};
 
 /// Kind of a fix. `--fix` applies only `Safe` fixes; `Suggestion` fixes are
 /// visible only through edit info.
@@ -280,31 +247,9 @@ pub struct Diagnostic {
     pub(crate) position: Option<(usize, usize, usize, usize)>,
 }
 
-/// A rule that ran on a text, as Stylelint lists it in `ruleMetadata`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RunRule {
-    /// The rule name.
-    pub name: String,
-    /// Whether Stylelint declares the rule `fixable`.
-    pub fixable: bool,
-    /// The `url` secondary option of the rule, which Stylelint puts on the warnings of that rule.
-    pub url: Option<std::sync::Arc<str>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct StylelintWarning {
-    pub line: usize,
-    pub column: usize,
-    #[serde(rename = "endLine")]
-    pub end_line: usize,
-    #[serde(rename = "endColumn")]
-    pub end_column: usize,
-    pub rule: &'static str,
-    pub severity: &'static str,
-    pub text: String,
-    #[serde(skip)]
-    pub fix: Option<Fix>,
-}
+pub type StylelintWarning = oxstyle_diagnostics::StylelintWarning<Fix>;
+pub type Linted = oxstyle_diagnostics::Linted<Fix>;
+pub type RunFile = oxstyle_diagnostics::RunFile<Fix, RunConfigIssue>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StylelintResult<'a> {
@@ -764,21 +709,36 @@ impl fmt::Display for Issue {
     }
 }
 
-/// Rule IDs Stylelint-compatible reporting uses for non-rule diagnostics.
-/// They have no rule documentation and must not become rule metadata.
-#[must_use]
-pub fn is_synthetic_rule_id(rule: &str) -> bool {
-    matches!(
-        rule,
-        "configuration"
-            | "suppressions"
-            | "CssSyntaxError"
-            | "reportDisables"
-            | "--report-needless-disables"
-            | "--report-invalid-scope-disables"
-            | "--report-descriptionless-disables"
-            | "--report-unscoped-disables"
-    )
+/// One configuration issue with the config file it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunConfigIssue {
+    /// `None` for inline or preset configs.
+    pub config_path: Option<PathBuf>,
+    pub issue: Issue,
+}
+
+impl RunConfigIssue {
+    /// Structured native diagnostic including the config file path.
+    #[must_use]
+    pub fn diagnostic(&self) -> NativeDiagnostic {
+        self.issue.to_native(self.config_path.as_deref())
+    }
+
+    /// Rendered native diagnostic text including the config file path.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.diagnostic().render()
+    }
+}
+
+impl oxstyle_diagnostics::ConfigIssue for RunConfigIssue {
+    fn text(&self) -> String {
+        Self::text(self)
+    }
+
+    fn is_error(&self) -> bool {
+        self.issue.is_error()
+    }
 }
 
 /// Line start offsets of one source text. Columns count UTF-16 code units, as in

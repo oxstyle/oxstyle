@@ -11,7 +11,8 @@
 
 use crate::context::LintContext;
 use crate::rules::CssRule;
-use regex::{Regex, RegexBuilder};
+use crate::utils::parse_regex_literal;
+use regex::Regex;
 use serde_json::Value;
 
 crate::define_oxstyle_rule! {
@@ -75,23 +76,13 @@ impl CommentPattern {
 /// Compiles a primary option string into a [`Regex`], supporting both plain strings
 /// (`"foo-.+"`) and JavaScript `/pattern/flags` literals (`"/foo-.+/i"`).
 fn compile_pattern(s: &str) -> Option<Regex> {
-    if let Some(rest) = s.strip_prefix('/')
-        && let Some(rel_last_slash) = rest.rfind('/')
-        && rel_last_slash > 0
-    {
-        let pattern = &rest[..rel_last_slash];
-        let flags = &rest[rel_last_slash + 1..];
-        if flags
-            .bytes()
-            .all(|b| matches!(b, b'd' | b'g' | b'i' | b'm' | b's' | b'u' | b'v' | b'y'))
-            && let Ok(re) = RegexBuilder::new(pattern)
-                .case_insensitive(flags.contains('i'))
-                .multi_line(flags.contains('m'))
-                .dot_matches_new_line(flags.contains('s'))
-                .build()
-        {
-            return Some(re);
-        }
+    // `//` is an exact pattern string here, not an empty `/pattern/` literal.
+    let has_nonempty_pattern = s
+        .strip_prefix('/')
+        .and_then(|rest| rest.rfind('/'))
+        .is_some_and(|rel_last_slash| rel_last_slash > 0);
+    if has_nonempty_pattern && let Some(re) = parse_regex_literal(s) {
+        return Some(re);
     }
     Regex::new(s).ok()
 }

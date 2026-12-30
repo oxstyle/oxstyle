@@ -247,29 +247,11 @@ mod tests {
 
     use super::StylisticAtRuleSemicolonNewlineAfter;
     use crate::rules::CssRule;
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject_start};
+    use crate::tester::{
+        FailCase, Tester, reject_start, reject_warnings_start as reject_start_warnings,
+    };
 
     const NAME: &str = StylisticAtRuleSemicolonNewlineAfter::NAME;
-
-    fn reject_start_warnings<'a, M: Into<String>>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: Vec<(M, (usize, usize))>,
-    ) -> FailCase<'a> {
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .into_iter()
-                .map(|(message, (line, column))| ExpectedWarning {
-                    message: message.into(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
 
     fn charset_message() -> String {
         crate::rules::stylistic::common::CHARSET_RULE_MESSAGE.to_owned()

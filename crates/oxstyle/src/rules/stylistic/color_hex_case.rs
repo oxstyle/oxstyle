@@ -28,7 +28,10 @@ use crate::{
     context::LintContext,
     diagnostic::Fix,
     rules::CssRule,
-    utils::{skip_block_comment_bounded, skip_string_bounded},
+    utils::{
+        is_css_ident_char, is_css_ident_start_or_escape, skip_block_comment_bounded,
+        skip_string_bounded,
+    },
 };
 
 crate::define_oxstyle_rule! {
@@ -161,7 +164,7 @@ impl CssRule for StylisticColorHexCase {
                     i += 1;
                     continue;
                 }
-                if is_ident_start(b) {
+                if is_css_ident_start_or_escape(b) {
                     let start = i;
                     let j = scan_ident(source, i, end);
                     if j < end && source.as_bytes()[j] == b'(' {
@@ -193,11 +196,6 @@ impl CssRule for StylisticColorHexCase {
     }
 }
 
-/// Whether `b` can start a CSS identifier or an escaped name (`\75 rl`).
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || matches!(b, b'_' | b'-' | b'\\') || b >= 0x80
-}
-
 /// Whether an escape at `i` belongs to an identifier word rather than ending a color word.
 fn looks_like_ident_escape(source: &str, i: usize, end: usize) -> bool {
     let j = skip_escape_byte(source, i, end);
@@ -210,7 +208,7 @@ fn looks_like_ident_escape(source: &str, i: usize, end: usize) -> bool {
     if !rest.is_empty() && rest.as_bytes()[0].is_ascii_hexdigit() {
         return true;
     }
-    j < end && (is_ident_char(source.as_bytes()[j]) || source.as_bytes()[j] == b'(')
+    j < end && (is_css_ident_char(source.as_bytes()[j]) || source.as_bytes()[j] == b'(')
 }
 
 /// Whether the backslash at `i` is followed by a line break (`\n` or `\r\n`).
@@ -220,11 +218,6 @@ fn is_line_continuation(source: &str, i: usize, end: usize) -> bool {
     }
     let b = source.as_bytes()[i + 1];
     b == b'\n' || (b == b'\r' && i + 2 < end && source.as_bytes()[i + 2] == b'\n')
-}
-
-/// Whether `b` continues a CSS identifier word (ASCII alphanumeric, `_`, `-`, non-ASCII).
-fn is_ident_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b >= 0x80
 }
 
 /// Scans a CSS identifier starting at `start`, consuming escapes and stopping before `end`.
@@ -237,7 +230,7 @@ fn scan_ident(source: &str, start: usize, end: usize) -> usize {
             j = skip_escape_byte(source, j, end);
             continue;
         }
-        if is_ident_char(c) {
+        if is_css_ident_char(c) {
             j += 1;
         } else {
             break;
@@ -339,14 +332,10 @@ mod tests {
     use super::StylisticColorHexCase;
     use crate::{
         rules::CssRule,
-        tester::{Tester, reject, reject_warnings},
+        tester::{Tester, expected, reject, reject_warnings},
     };
 
     const NAME: &str = StylisticColorHexCase::NAME;
-
-    fn expected(actual: &str, expected: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected}\"")
-    }
 
     #[test]
     fn stylelint_lower_css() {

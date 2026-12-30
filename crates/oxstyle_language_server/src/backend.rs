@@ -2609,7 +2609,7 @@ mod tests {
     }
     fn fix_all_entry(rule: &'static str, start: u32, end: u32) -> lint::WarningEntry {
         lint::WarningEntry {
-            fix: Some(oxstyle_report::WarningFix {
+            fix: Some(oxstyle_diagnostics::WarningFix {
                 range: [start, end],
                 text: "x".to_owned(),
             }),

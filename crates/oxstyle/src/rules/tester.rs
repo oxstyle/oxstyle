@@ -110,6 +110,76 @@ pub fn reject_messages<'a>(
     }
 }
 
+/// Constructs an [`ExpectedWarning`] with an optional start and end position.
+pub fn warning(message: &str, start: Option<Position>, end: Option<Position>) -> ExpectedWarning {
+    ExpectedWarning {
+        message: message.to_owned(),
+        span: start.map(|s| (s, end)),
+        edit_info: None,
+    }
+}
+
+/// Constructs a [`FailCase`] from prebuilt expected warnings.
+pub fn reject_partial<'a>(
+    code: &'a str,
+    fixed: impl Into<Option<&'a str>>,
+    warnings: Vec<ExpectedWarning>,
+) -> FailCase<'a> {
+    let fixed = fixed.into();
+    FailCase {
+        code,
+        fixed,
+        unfixable: fixed.is_none(),
+        warnings,
+    }
+}
+
+/// Warning specification accepted by [`reject_warnings_start`].
+pub trait IntoStartWarning {
+    fn into_warning(self) -> ExpectedWarning;
+}
+
+impl<M: Into<String>> IntoStartWarning for (M, Position) {
+    fn into_warning(self) -> ExpectedWarning {
+        let (message, (line, column)) = self;
+        ExpectedWarning {
+            message: message.into(),
+            span: Some(((line, column), None)),
+            edit_info: None,
+        }
+    }
+}
+
+impl<M: Into<String>> IntoStartWarning for (M, usize, usize) {
+    fn into_warning(self) -> ExpectedWarning {
+        let (message, line, column) = self;
+        (message, (line, column)).into_warning()
+    }
+}
+
+/// Constructs a [`FailCase`] expecting multiple warnings that assert only their start positions.
+pub fn reject_warnings_start<'a, W>(
+    code: &'a str,
+    fixed: impl Into<Option<&'a str>>,
+    warnings: impl IntoIterator<Item = W>,
+) -> FailCase<'a>
+where
+    W: IntoStartWarning,
+{
+    let fixed = fixed.into();
+    let unfixable = fixed.is_none() || fixed == Some(code);
+    let fixed = fixed.filter(|expected| *expected != code);
+    FailCase {
+        code,
+        fixed,
+        unfixable,
+        warnings: warnings
+            .into_iter()
+            .map(IntoStartWarning::into_warning)
+            .collect(),
+    }
+}
+
 /// Constructs a [`FailCase`] expecting multiple warnings.
 pub fn reject_warnings<'a>(
     code: &'a str,
@@ -167,6 +237,11 @@ where
             )
             .collect(),
     }
+}
+
+/// Formats the message `Expected "<actual>" to be "<expected>"`.
+pub fn expected(actual: &str, expected: &str) -> String {
+    format!("Expected \"{actual}\" to be \"{expected}\"")
 }
 
 /// Rule test runner inspired by `oxc_linter::Tester`.

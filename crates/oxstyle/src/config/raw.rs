@@ -744,19 +744,21 @@ impl Scope {
                 Issue::error("", message).with_code(DiagnosticCode::ConfigLanguageOptions),
             );
         }
-        let options: Option<LanguageOptions> = serde_json::from_value(value).ok();
+        let options = serde_json::from_value::<LanguageOptions>(value);
         if !shape_ok {
             return None;
         }
-        let Some(options) = options else {
-            self.push_at(
-                "languageOptions",
-                Issue::error("", "must be an object")
-                    .with_code(DiagnosticCode::ConfigLanguageOptions),
-            );
-            return None;
-        };
-        Some(options)
+        match options {
+            Ok(options) => Some(options),
+            Err(error) => {
+                self.push_at(
+                    "languageOptions",
+                    Issue::error("", error.to_string())
+                        .with_code(DiagnosticCode::ConfigLanguageOptions),
+                );
+                None
+            }
+        }
     }
 
     /// A string, an array of strings, or entries with `files`, `customSyntax` and `loader`.

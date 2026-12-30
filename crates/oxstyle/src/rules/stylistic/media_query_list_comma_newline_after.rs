@@ -12,7 +12,15 @@ use oxc_css_parser::Syntax;
 use serde_json::Value;
 
 use super::common::{Tree, point, report_charset_warning, span, tree};
-use crate::{context::LintContext, diagnostic::Fix, rules::CssRule, utils::is_js_whitespace};
+use crate::{
+    context::LintContext,
+    diagnostic::Fix,
+    rules::CssRule,
+    utils::{
+        is_css_ident_char, is_css_ident_start_or_escape, is_css_whitespace_byte as is_css_ws,
+        is_js_whitespace,
+    },
+};
 
 crate::define_oxstyle_rule! {
     /// Require a newline or disallow whitespace after the commas of media query lists.
@@ -296,20 +304,8 @@ struct UrlCall {
     quoted: bool,
 }
 
-pub(super) fn is_css_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
-}
-
 fn is_js_ws_byte_not_nl(b: u8) -> bool {
     b != b'\n' && is_js_whitespace(char::from(b))
-}
-
-fn is_ident_start_byte(b: u8) -> bool {
-    b.is_ascii_alphabetic() || matches!(b, b'_' | b'-' | b'\\') || b >= 0x80
-}
-
-fn is_ident_code_point_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-') || b >= 0x80
 }
 
 fn read_ident_char_local(text: &str, index: usize, end: usize) -> Option<(char, usize)> {
@@ -510,7 +506,7 @@ fn scan_regions(text: &str, syntax: Syntax) -> ScanRegions {
             i = end;
             continue;
         }
-        if is_ident_start_byte(b)
+        if is_css_ident_start_or_escape(b)
             && let Some(call) = match_url_call(text, i, len)
         {
             let open = call.open;
@@ -727,7 +723,7 @@ fn excluded_function_argument_spans(search: &str) -> Vec<(usize, usize)> {
             }
             run_start = None;
             index += 1;
-        } else if is_ident_code_point_byte(b) {
+        } else if is_css_ident_char(b) {
             if run_start.is_none() {
                 run_start = Some(index);
             }
@@ -1472,7 +1468,7 @@ fn ends_with_escape_approx(text: &str) -> bool {
 fn trailing_identifier_run(text: &str) -> &str {
     let bytes = text.as_bytes();
     let mut i = bytes.len();
-    while i > 0 && is_ident_code_point_byte(bytes[i - 1]) {
+    while i > 0 && is_css_ident_char(bytes[i - 1]) {
         i -= 1;
     }
     &text[i..]
@@ -1497,7 +1493,7 @@ fn opening_is_call_params(text: &str, open: usize) -> bool {
         && !behind
             .as_bytes()
             .get(behind.len().saturating_sub(2))
-            .is_some_and(|b| is_ident_code_point_byte(*b))
+            .is_some_and(|b| is_css_ident_char(*b))
         && !ends_with_escape_approx(&behind[..behind.len().saturating_sub(1)]);
     let run_names = !name.is_empty()
         && !opens_no_identifier(name)
@@ -1821,7 +1817,9 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticMediaQueryListCommaNewlineAfter;
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject, reject_start, reject_warnings};
+    use crate::tester::{
+        Tester, reject, reject_start, reject_warnings, reject_warnings_start as reject_starts,
+    };
 
     const NAME: &str = StylisticMediaQueryListCommaNewlineAfter::NAME;
     const SCSS_NAME: &str = "@stylistic/scss/media-query-list-comma-newline-after";
@@ -1832,27 +1830,6 @@ mod tests {
         "Unexpected whitespace after \",\" in a multi-line list";
 
     /// Builds a reject case asserting only start line/column for each warning, like the upstream fixtures.
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let fixed = fixed.into();
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .iter()
-                .map(|&(message, (line, column))| ExpectedWarning {
-                    message: message.to_owned(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
-
     #[test]
     fn stylelint_always() {
         let pass = [
@@ -1976,7 +1953,7 @@ mod tests {
             reject_starts(
                 "@media tv,tv,tv,print {}",
                 Some("@media tv,\ntv,\ntv,\nprint {}"),
-                &[
+                [
                     (EXPECTED_AFTER, (1, 10)),
                     (EXPECTED_AFTER, (1, 13)),
                     (EXPECTED_AFTER, (1, 16)),
@@ -1998,7 +1975,7 @@ mod tests {
             reject_starts(
                 "@media a,url (b[c,d) g {}",
                 Some("@media a,\nurl (b[c,\nd) g {}"),
-                &[(EXPECTED_AFTER, (1, 9)), (EXPECTED_AFTER, (1, 18))],
+                [(EXPECTED_AFTER, (1, 9)), (EXPECTED_AFTER, (1, 18))],
             ),
             reject_start("@media a (a,{b) {}", None, EXPECTED_AFTER, (1, 12)),
             reject_start(
@@ -2037,7 +2014,7 @@ mod tests {
             reject_starts(
                 "@media\n,a, b {}",
                 Some("@media\n,\na,\n b {}"),
-                &[
+                [
                     (EXPECTED_AFTER_MULTI_LINE, (2, 1)),
                     (EXPECTED_AFTER_MULTI_LINE, (2, 3)),
                 ],
@@ -2158,7 +2135,7 @@ mod tests {
             reject_starts(
                 "@media tv,\ntv,\ntv,\nprint {\n}",
                 Some("@media tv,tv,tv,print {\n}"),
-                &[
+                [
                     (REJECTED_AFTER_MULTI_LINE, (1, 10)),
                     (REJECTED_AFTER_MULTI_LINE, (2, 3)),
                     (REJECTED_AFTER_MULTI_LINE, (3, 3)),

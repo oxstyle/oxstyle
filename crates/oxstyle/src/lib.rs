@@ -14,9 +14,10 @@ pub use config::{
     migrate_file,
 };
 pub use lint::diagnostic;
-pub use lint::diagnostic::RuleTiming;
+pub use lint::diagnostic::{RuleDescriptor, RuleTiming};
 pub use lint::{DisableReportSetting, LintPatch, RuleOverride, RuleOverrideAction};
 pub use oxc_css_parser::Syntax;
+pub use oxstyle_diagnostics::strip_terminal_sequences;
 pub use project::file_kind;
 pub use project::runner;
 pub use project::{
@@ -26,7 +27,6 @@ pub use project::{
     RunRule, SourceText, SuppressionOptions, UnknownFormatter, UsageError, absolute, custom_url,
     lint_file, lint_files, lint_files_cached, lint_source, run,
 };
-pub use utils::text::strip_terminal_sequences;
 
 pub(crate) use lint::context;
 #[cfg(test)]

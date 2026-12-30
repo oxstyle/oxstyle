@@ -17,6 +17,8 @@ use super::block_opening_brace_space_before::{
 use super::common::{Expectation, Tree, point, report_charset_warning, span, tree};
 use crate::{context::LintContext, diagnostic::Fix, rules::CssRule, utils::is_js_whitespace};
 
+pub(super) use crate::utils::is_whitespace as is_css_whitespace_char;
+
 crate::define_oxstyle_rule! {
     /// Requires a single space or disallows whitespace before the closing brace of blocks.
     ///
@@ -154,11 +156,6 @@ impl CssRule for StylisticBlockClosingBraceSpaceBefore {
 }
 
 crate::impl_rule_runner!(StylisticBlockClosingBraceSpaceBefore, run_once);
-
-/// Whether `c` is CSS whitespace for these brace rules.
-pub(super) fn is_css_whitespace_char(c: char) -> bool {
-    matches!(c, ' ' | '\n' | '\t' | '\r' | '\u{000c}')
-}
 
 /// Formats the closing-brace message before `}`, appending the single/multi-line suffix
 /// when the primary option asks about one.

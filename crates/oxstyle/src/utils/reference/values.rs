@@ -1105,6 +1105,15 @@ pub const NAMED_COLORS_KEYWORDS: &[&str] = &[
     "yellowgreen",
 ];
 
+/// Returns `true` if `lower` is a CSS named color keyword in ASCII lowercase.
+///
+/// Lookup is a binary search over [`NAMED_COLORS_KEYWORDS`], which is kept sorted.
+#[inline]
+#[must_use]
+pub fn is_named_color_keyword(lower: &str) -> bool {
+    NAMED_COLORS_KEYWORDS.binary_search(&lower).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1578,6 +1587,29 @@ mod tests {
         ];
         for &(name, table, samples) in cases {
             assert_subset(name, samples, table);
+        }
+    }
+
+    #[test]
+    fn named_color_keyword_lookup_uses_the_sorted_table() {
+        assert!(
+            NAMED_COLORS_KEYWORDS
+                .windows(2)
+                .all(|pair| pair[0] < pair[1]),
+            "NAMED_COLORS_KEYWORDS must stay sorted for binary search"
+        );
+        for name in NAMED_COLORS_KEYWORDS {
+            assert!(is_named_color_keyword(name), "{name}");
+        }
+        for input in [
+            "",
+            "red ",
+            "RED",
+            "currentcolor",
+            "transparent",
+            "notacolor",
+        ] {
+            assert!(!is_named_color_keyword(input), "{input:?}");
         }
     }
 }

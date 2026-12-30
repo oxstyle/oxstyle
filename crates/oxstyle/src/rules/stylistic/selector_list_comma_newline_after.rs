@@ -273,20 +273,9 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticSelectorListCommaNewlineAfter;
-    use crate::tester::{FailCase, Tester, reject_messages, reject_start, reject_warnings};
-
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let messages = warnings.iter().map(|(m, _)| (*m).to_owned()).collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, (_, (line, column))) in case.warnings.iter_mut().zip(warnings) {
-            warning.span = Some(((*line, *column), None));
-        }
-        case
-    }
+    use crate::tester::{
+        FailCase, Tester, reject_start, reject_warnings, reject_warnings_start as reject_starts,
+    };
 
     const NAME: &str = StylisticSelectorListCommaNewlineAfter::NAME;
 
@@ -402,7 +391,7 @@ mod tests {
                 Some(
                     "a,\nb,\nc,\nd,\ne,\nf,\ng,\nh,\ni,\nj,\nk,\nl,\nm,\nn,\no,\np,\nq,\nr,\ns,\nt,\nu,\nv,\nw,\nx,\ny,\nz {\n}",
                 ),
-                &[
+                [
                     (
                         "Expected newline after \",\" (@stylistic/selector-list-comma-newline-after)",
                         (1, 2),
@@ -558,7 +547,7 @@ mod tests {
             reject_starts(
                 "x {}\n,b, c {}",
                 Some("x {}\n,\nb,\n c {}"),
-                &[
+                [
                     (
                         "Expected newline after \",\" in a multi-line list (@stylistic/selector-list-comma-newline-after)",
                         (2, 1),
@@ -622,7 +611,7 @@ mod tests {
             reject_starts(
                 "a,/* comment */ b,\nc {}",
                 Some("a,/* comment */b,c {}"),
-                &[
+                [
                     (
                         "Unexpected whitespace after \",\" in a multi-line list (@stylistic/selector-list-comma-newline-after)",
                         (1, 2),
@@ -660,7 +649,7 @@ mod tests {
             reject_starts(
                 "a,\n/*comment*/\nb ,\nc {\n}",
                 Some("a,\n/*comment*/b ,c {\n}"),
-                &[
+                [
                     (
                         "Unexpected whitespace after \",\" in a multi-line list (@stylistic/selector-list-comma-newline-after)",
                         (1, 2),
@@ -674,7 +663,7 @@ mod tests {
             reject_starts(
                 "a,\nb,\nc,\nd,\ne,\nf,\ng,\nh,\ni,\nj,\nk,\nl,\nm,\nn,\no,\np,\nq,\nr,\ns,\nt,\nu,\nv,\nw,\nx,\ny,\nz {\n}",
                 Some("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z {\n}"),
-                &[
+                [
                     (
                         "Unexpected whitespace after \",\" in a multi-line list (@stylistic/selector-list-comma-newline-after)",
                         (1, 2),

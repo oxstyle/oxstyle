@@ -8,6 +8,7 @@
 mod error;
 mod lsp;
 mod output;
+pub mod terminal;
 
 use std::{
     ffi::OsString,
@@ -29,7 +30,7 @@ use oxstyle::{
     rules::{RuleCategory, all_rules},
     runner::FixMode,
 };
-use oxstyle_report::{ColorChoice, Formatter, Report, Terminal, color_enabled};
+use oxstyle_report::{Formatter, Report};
 
 use self::{
     error::{CliError, CliResult},
@@ -38,6 +39,7 @@ use self::{
         LINE_ENDING, has_output, is_machine_formatter, max_warnings_exceeded_text,
         write_output_file, write_stdout,
     },
+    terminal::{ColorChoice, Terminal, color_enabled},
 };
 
 /// Process exit codes.
@@ -713,9 +715,12 @@ fn finish(
         .sum();
 
     // Stylelint decides on colour, links and wrapping from `process.stdout`, although the
-    // report itself goes to stderr.
+    // report itself goes to stderr. Resolve the environment once per run.
     let terminal = Terminal::detect();
-    let text = report.render(formatter, cwd, terminal, cli.color_flag());
+    let colored = color_enabled(cli.color_flag(), &terminal);
+    let process_cwd = std::env::current_dir().unwrap_or_else(|_| cwd.to_path_buf());
+    let context = terminal.render_context(cwd, &process_cwd, colored);
+    let text = report.render(formatter, &context);
 
     if !cli.silent {
         io::stderr()
@@ -742,7 +747,6 @@ fn finish(
         && warnings > max
     {
         if !cli.silent {
-            let colored = color_enabled(cli.color_flag(), &terminal);
             let notice = max_warnings_exceeded_text(warnings, max, colored, LINE_ENDING);
             let _ = io::stderr().write_all(notice.as_bytes());
         }

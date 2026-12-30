@@ -297,20 +297,9 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticSelectorCombinatorSpaceAfter;
-    use crate::tester::{FailCase, Tester, reject_message, reject_messages, reject_start};
-
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let messages = warnings.iter().map(|(m, _)| (*m).to_owned()).collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, (_, (line, column))) in case.warnings.iter_mut().zip(warnings) {
-            warning.span = Some(((*line, *column), None));
-        }
-        case
-    }
+    use crate::tester::{
+        FailCase, Tester, reject_message, reject_start, reject_warnings_start as reject_starts,
+    };
 
     const NAME: &str = StylisticSelectorCombinatorSpaceAfter::NAME;
 
@@ -418,7 +407,7 @@ mod tests {
             reject_starts(
                 "a >a >a {}",
                 Some("a > a > a {}"),
-                &[
+                [
                     (
                         "Expected single space after \">\" (@stylistic/selector-combinator-space-after)",
                         (1, 3),
@@ -450,7 +439,7 @@ mod tests {
             reject_starts(
                 "a/*comment*/>/*comment*/a, b/*comment*/>/*comment*/b {}",
                 Some("a/*comment*/> /*comment*/a, b/*comment*/> /*comment*/b {}"),
-                &[
+                [
                     (
                         "Expected single space after \">\" (@stylistic/selector-combinator-space-after)",
                         (1, 13),
@@ -584,7 +573,7 @@ mod tests {
             reject_starts(
                 "a/*comment*/ > /*comment*/a, b/*comment*/ > /*comment*/b {}",
                 Some("a/*comment*/ >/*comment*/a, b/*comment*/ >/*comment*/b {}"),
-                &[
+                [
                     (
                         "Unexpected whitespace after \">\" (@stylistic/selector-combinator-space-after)",
                         (1, 14),

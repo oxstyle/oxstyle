@@ -1,4 +1,6 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use crate::utils::path::normalize_lexical;
 
 #[derive(Debug, Clone, Default)]
 pub struct ReferenceRoots {
@@ -10,7 +12,10 @@ impl ReferenceRoots {
     pub(crate) fn new(sources: Vec<String>, files: Vec<PathBuf>) -> Self {
         Self {
             sources,
-            files: files.into_iter().map(|file| normalize(&file)).collect(),
+            files: files
+                .into_iter()
+                .map(|file| normalize_lexical(&file))
+                .collect(),
         }
     }
 
@@ -27,31 +32,7 @@ impl ReferenceRoots {
     }
 
     pub(crate) fn contains_file(&self, path: &Path) -> bool {
-        let normalized = normalize(path);
+        let normalized = normalize_lexical(path);
         self.files.contains(&normalized)
     }
-}
-
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
-                    out.pop();
-                } else if !matches!(
-                    out.components().next_back(),
-                    Some(Component::RootDir | Component::Prefix(_))
-                ) {
-                    out.push(Component::ParentDir);
-                }
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    if out.as_os_str().is_empty() {
-        out.push(".");
-    }
-    out
 }

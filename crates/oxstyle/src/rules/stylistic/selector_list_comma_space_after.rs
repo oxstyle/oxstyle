@@ -17,7 +17,7 @@ use crate::{
     context::LintContext,
     diagnostic::Fix,
     rules::CssRule,
-    utils::{has_interpolation, is_whitespace},
+    utils::{has_interpolation, is_css_whitespace_byte as is_css_ws_byte, is_whitespace},
 };
 
 crate::define_oxstyle_rule! {
@@ -200,14 +200,6 @@ pub(super) struct SelectorCopies {
     pub run: String,
 }
 
-pub(super) fn is_css_ws_char(c: char) -> bool {
-    matches!(c, ' ' | '\n' | '\t' | '\r' | '\x0c')
-}
-
-fn is_css_ws_byte(b: u8) -> bool {
-    matches!(b, b' ' | b'\n' | b'\t' | b'\r' | 0x0c)
-}
-
 pub(super) fn is_single_line_lf(text: &str) -> bool {
     !text.contains('\n')
 }
@@ -220,8 +212,8 @@ pub(super) fn selector_slice(
     let raw = source
         .get(selector_span.start as usize..selector_span.end as usize)
         .unwrap_or("");
-    let trimmed = raw.trim_matches(is_css_ws_char);
-    let lead = raw.len() - raw.trim_start_matches(is_css_ws_char).len();
+    let trimmed = raw.trim_matches(is_whitespace);
+    let lead = raw.len() - raw.trim_start_matches(is_whitespace).len();
     let base = (selector_span.start as usize)
         .saturating_add(lead)
         .min(source.len());
@@ -1328,9 +1320,9 @@ fn raw_rule_selectors(source: &str, syntax: Syntax) -> Vec<(usize, String, Strin
         match masked[i] {
             b'{' => {
                 let raw = &source[statement_start.min(len)..i];
-                let trimmed = raw.trim_matches(is_css_ws_char);
+                let trimmed = raw.trim_matches(is_whitespace);
                 if !trimmed.is_empty() && !trimmed.starts_with('@') {
-                    let lead_len = raw.len() - raw.trim_start_matches(is_css_ws_char).len();
+                    let lead_len = raw.len() - raw.trim_start_matches(is_whitespace).len();
                     let base = statement_start + lead_len;
                     let before_start = raw_css_ws_start(source, base);
                     let raw_before = source.get(before_start..base).unwrap_or("").to_owned();
@@ -1372,20 +1364,9 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticSelectorListCommaSpaceAfter;
-    use crate::tester::{FailCase, Tester, reject, reject_messages, reject_start};
-
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let messages = warnings.iter().map(|(m, _)| (*m).to_owned()).collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, (_, (line, column))) in case.warnings.iter_mut().zip(warnings) {
-            warning.span = Some(((*line, *column), None));
-        }
-        case
-    }
+    use crate::tester::{
+        FailCase, Tester, reject, reject_start, reject_warnings_start as reject_starts,
+    };
 
     const NAME: &str = StylisticSelectorListCommaSpaceAfter::NAME;
 
@@ -1458,7 +1439,7 @@ mod tests {
             reject_starts(
                 "a,b,c {}",
                 Some("a, b, c {}"),
-                &[
+                [
                     (
                         "Expected single space after \",\" (@stylistic/selector-list-comma-space-after)",
                         (1, 2),
@@ -1472,7 +1453,7 @@ mod tests {
             reject_starts(
                 "a,b,c,d,e,f,g {}",
                 Some("a, b, c, d, e, f, g {}"),
-                &[
+                [
                     (
                         "Expected single space after \",\" (@stylistic/selector-list-comma-space-after)",
                         (1, 2),
@@ -1604,7 +1585,7 @@ mod tests {
             reject_starts(
                 "a, b, c {}",
                 Some("a,b,c {}"),
-                &[
+                [
                     (
                         "Unexpected whitespace after \",\" (@stylistic/selector-list-comma-space-after)",
                         (1, 2),

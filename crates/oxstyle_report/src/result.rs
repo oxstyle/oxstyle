@@ -1,219 +1,11 @@
-//! The canonical owned result model shared by every reporting frontend.
+//! Report model and conversion from engine results.
 
+use oxstyle_diagnostics::{ConfigIssue, Linted, RunFile, RunRule, is_synthetic_rule_id};
+pub use oxstyle_diagnostics::{
+    Deprecation, Fixable, FixedRule, InvalidOptionWarning, LintResult, ParseError, RuleDescriptor,
+    RuleMetadata, Severity, Warning, WarningFix,
+};
 use rustc_hash::FxHashMap;
-use std::{fmt, path::Path};
-
-use oxstyle::{Linted, RunFile, RunRule, diagnostic::is_synthetic_rule_id};
-use serde::{Serialize, Serializer};
-
-use crate::format::{Context, render};
-use crate::presentation::{ColorChoice, Terminal};
-
-/// A warning severity, matching Stylelint's `Severity` union plus unknown values.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Severity {
-    #[default]
-    Error,
-    Warning,
-    Info,
-    Success,
-    /// A severity outside the known set, preserved as Stylelint receives it.
-    Unknown(String),
-}
-
-impl Severity {
-    /// Stylelint string form; unknown severities are preserved as received.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Error => "error",
-            Self::Warning => "warning",
-            Self::Info => "info",
-            Self::Success => "success",
-            Self::Unknown(name) => name,
-        }
-    }
-
-    /// Parses a known severity name, preserving anything else as [`Severity::Unknown`].
-    #[must_use]
-    pub fn from_name(name: &str) -> Self {
-        match name {
-            "error" => Self::Error,
-            "warning" => Self::Warning,
-            "info" => Self::Info,
-            "success" => Self::Success,
-            _ => Self::Unknown(name.to_owned()),
-        }
-    }
-}
-
-impl fmt::Display for Severity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl Serialize for Severity {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-/// How a rule can be fixed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Fixable {
-    #[default]
-    No,
-    Yes,
-    TruthyOnly,
-}
-
-impl Fixable {
-    /// Strict `fixable === true` check.
-    #[must_use]
-    pub(crate) const fn is_strict(self) -> bool {
-        matches!(self, Self::Yes)
-    }
-
-    /// Truthy `fixable` check.
-    #[must_use]
-    pub(crate) const fn is_truthy(self) -> bool {
-        matches!(self, Self::Yes | Self::TruthyOnly)
-    }
-}
-
-/// `stylelint`'s `RuleMeta`, reduced to the fields the formatters read.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RuleMetadata {
-    pub url: Option<String>,
-    pub deprecated: bool,
-    pub fixable: Fixable,
-}
-
-impl RuleMetadata {
-    /// Builds metadata for a built-in Stylelint, `stylelint-order`, `stylelint-scss`,
-    /// `stylelint-less` or stylelint-stylistic rule.
-    #[must_use]
-    pub fn new(name: &str, fixable: Fixable) -> Self {
-        let url = if is_synthetic_rule_id(name) {
-            None
-        } else if let Some(rule) = name.strip_prefix("order/") {
-            Some(format!(
-                "https://github.com/hudochenkov/stylelint-order/blob/master/rules/{rule}/README.md"
-            ))
-        } else if let Some(rule) = name.strip_prefix("scss/") {
-            Some(format!(
-                "https://github.com/stylelint-scss/stylelint-scss/blob/master/src/rules/{rule}"
-            ))
-        } else if let Some(rule) = name.strip_prefix("less/") {
-            Some(format!(
-                "https://github.com/stylelint-less/stylelint-less/blob/main/packages/stylelint-less/src/rules/{rule}"
-            ))
-        } else if let Some(rest) = name.strip_prefix("@stylistic/") {
-            let rule = rest
-                .strip_prefix("scss/")
-                .or_else(|| rest.strip_prefix("less/"))
-                .unwrap_or(rest);
-            Some(format!(
-                "https://stylelint-stylistic.github.io/rules/{rule}"
-            ))
-        } else {
-            Some(format!("https://stylelint.io/user-guide/rules/{name}/"))
-        };
-        Self {
-            url,
-            deprecated: false,
-            fixable,
-        }
-    }
-}
-
-/// The `fix` field of a warning.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct WarningFix {
-    pub range: [u32; 2],
-    pub text: String,
-}
-
-/// One lint warning, mirroring `stylelint`'s `Warning`.
-///
-/// Absent optional fields are `None`; `JSON.stringify` omits `undefined`
-/// values, which is what `skip_serializing_if` reproduces.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Warning {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub line: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub column: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub end_line: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub end_column: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fix: Option<WarningFix>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rule: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub severity: Option<Severity>,
-    pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-}
-
-/// One entry of `LintResult.parseErrors`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ParseError {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub line: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub column: Option<usize>,
-    pub stylelint_type: String,
-    pub text: String,
-}
-
-/// One entry of `LintResult.deprecations`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct Deprecation {
-    pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reference: Option<String>,
-}
-
-/// One entry of `LintResult.invalidOptionWarnings`.
-///
-/// The JSON shape is an object with a `text` field, not a bare string: the report
-/// serializes each lint result as-is, so a plain `Vec<&str>` would drop a nesting level.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct InvalidOptionWarning {
-    pub text: String,
-}
-
-/// A rule that fixed at least one problem, as reported by `verboseFormatter`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FixedRule {
-    pub rule: String,
-    pub count: usize,
-}
-
-/// One lint result, mirroring `stylelint`'s `LintResult`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LintResult {
-    pub source: Option<String>,
-    pub errored: bool,
-    pub warnings: Vec<Warning>,
-    pub parse_errors: Vec<ParseError>,
-    pub deprecations: Vec<Deprecation>,
-    pub invalid_option_warnings: Vec<InvalidOptionWarning>,
-    /// Flattened `_postcssResult.stylelint.fixersData`, preserving entry order.
-    pub fixed_rules: Vec<FixedRule>,
-    pub ignored: bool,
-    pub autofixed: bool,
-}
 
 /// The results of one run plus the rule metadata their formatters need.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -225,18 +17,22 @@ pub struct Report {
 impl Report {
     /// Converts engine results into the canonical model, keeping config issues in
     /// `invalidOptionWarnings`.
-    pub fn from_run_files(files: impl IntoIterator<Item = RunFile>) -> Self {
+    pub fn from_run_files<F, I: ConfigIssue>(
+        files: impl IntoIterator<Item = RunFile<F, I>>,
+    ) -> Self {
         Self::from_run_files_with_mode(files, true)
     }
 
     /// Converts engine results for the CLI, which prints config issues separately and
     /// leaves `invalidOptionWarnings` out of formatter results.
-    pub fn from_run_files_without_config_issues(files: impl IntoIterator<Item = RunFile>) -> Self {
+    pub fn from_run_files_without_config_issues<F, I: ConfigIssue>(
+        files: impl IntoIterator<Item = RunFile<F, I>>,
+    ) -> Self {
         Self::from_run_files_with_mode(files, false)
     }
 
-    fn from_run_files_with_mode(
-        files: impl IntoIterator<Item = RunFile>,
+    fn from_run_files_with_mode<F, I: ConfigIssue>(
+        files: impl IntoIterator<Item = RunFile<F, I>>,
         include_config_issues: bool,
     ) -> Self {
         let files = files.into_iter();
@@ -253,11 +49,12 @@ impl Report {
                 } else {
                     Fixable::No
                 };
-                if let Some(existing) = rule_metadata.get_mut(&rule.name) {
-                    existing.fixable = fixable;
-                } else {
-                    let metadata = RuleMetadata::new(&rule.name, fixable);
-                    rule_metadata.insert(rule.name, metadata);
+                let metadata = rule_metadata
+                    .entry(rule.name)
+                    .or_insert_with_key(|name| RuleMetadata::new(name, fixable));
+                metadata.fixable = fixable;
+                if let Some(descriptor) = rule.descriptor {
+                    metadata.descriptor = Some(descriptor);
                 }
             }
             results.push(result);
@@ -291,65 +88,12 @@ impl Report {
             .map(|result| result.warnings.len())
             .sum()
     }
-
-    /// Renders the report with the selected formatter and terminal context.
-    ///
-    /// Relative paths are resolved against the process working directory; if it cannot be
-    /// read, `cwd` is used instead.
-    ///
-    /// # Panics
-    ///
-    /// Panics for a severity other than `error` or `warning` in the `string` and
-    /// `verbose` formatters, as Stylelint throws for it.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::path::Path;
-    ///
-    /// use oxstyle_report::{
-    ///     ColorChoice, Formatter, LintResult, Report, Severity, Terminal, Warning,
-    /// };
-    ///
-    /// let report = Report::from_results(vec![LintResult {
-    ///     source: Some("a.css".into()),
-    ///     warnings: vec![Warning {
-    ///         line: Some(1),
-    ///         column: Some(2),
-    ///         rule: Some("color-no-invalid-hex".into()),
-    ///         severity: Some(Severity::Error),
-    ///         text: "Unexpected invalid hex color".to_owned(),
-    ///         ..Warning::default()
-    ///     }],
-    ///     ..LintResult::default()
-    /// }]);
-    ///
-    /// assert_eq!(
-    ///     report.render(
-    ///         Formatter::Compact,
-    ///         Path::new("."),
-    ///         Terminal::default(),
-    ///         ColorChoice::Never,
-    ///     ),
-    ///     "a.css: line 1, col 2, error - Unexpected invalid hex color\n",
-    /// );
-    /// ```
-    #[must_use]
-    pub fn render(
-        &self,
-        formatter: oxstyle::Formatter,
-        cwd: &Path,
-        terminal: Terminal,
-        color: ColorChoice,
-    ) -> String {
-        let process_cwd = std::env::current_dir().unwrap_or_else(|_| cwd.to_path_buf());
-        let mut ctx = Context::new(cwd, &process_cwd, terminal, &self.rule_metadata);
-        ctx.color = color;
-        render(formatter, &self.results, &ctx)
-    }
 }
 
-fn from_run_file(file: RunFile, include_config_issues: bool) -> (LintResult, Vec<RunRule>) {
+fn from_run_file<F, I: ConfigIssue>(
+    file: RunFile<F, I>,
+    include_config_issues: bool,
+) -> (LintResult, Vec<RunRule>) {
     let Some(linted) = file.linted else {
         return (
             LintResult {
@@ -374,7 +118,7 @@ fn from_run_file(file: RunFile, include_config_issues: bool) -> (LintResult, Vec
         && file
             .invalid_option_warnings
             .iter()
-            .any(|entry| entry.issue.is_error());
+            .any(ConfigIssue::is_error);
     let invalid_option_warnings: Vec<InvalidOptionWarning> = if include_config_issues {
         file.invalid_option_warnings
             .into_iter()
@@ -450,14 +194,49 @@ fn from_run_file(file: RunFile, include_config_issues: bool) -> (LintResult, Vec
 
 #[cfg(test)]
 mod tests {
-    use oxstyle::{
-        Linted, RunConfigIssue, RunFile, RunRule,
-        diagnostic::{EditInfo, Issue, StylelintWarning},
-    };
+    use oxstyle_diagnostics::{EditInfo, Linted, RunFile, RunRule, StylelintWarning};
 
     use super::*;
 
-    fn file(severity: &'static str) -> RunFile {
+    #[derive(Clone, Debug)]
+    struct TestConfigIssue {
+        text: String,
+        error: bool,
+    }
+
+    impl TestConfigIssue {
+        fn warning(text: &str) -> Self {
+            Self {
+                text: text.into(),
+                error: false,
+            }
+        }
+
+        fn error(text: &str) -> Self {
+            Self {
+                text: text.into(),
+                error: true,
+            }
+        }
+    }
+
+    impl ConfigIssue for TestConfigIssue {
+        fn text(&self) -> String {
+            self.text.clone()
+        }
+
+        fn is_error(&self) -> bool {
+            self.error
+        }
+    }
+
+    const DESCRIPTOR: RuleDescriptor = RuleDescriptor {
+        description: "Enforce short hex colors.",
+        category: "style",
+        fix: "fixable",
+    };
+
+    fn file(severity: &'static str) -> RunFile<(), TestConfigIssue> {
         RunFile {
             source: "a.css".into(),
             linted: Some(Linted {
@@ -482,14 +261,14 @@ mod tests {
                     name: "color-hex-length".into(),
                     fixable: true,
                     url: Some("https://example.com/hex".into()),
+                    descriptor: Some(DESCRIPTOR),
                 }],
                 cached: false,
                 rule_timings: Vec::new(),
             }),
-            invalid_option_warnings: vec![RunConfigIssue {
-                config_path: Some("stylelint.config.json".into()),
-                issue: Issue::warning("rules.x", "config warning"),
-            }],
+            invalid_option_warnings: vec![TestConfigIssue::warning(
+                "stylelint.config.json: rules.x: config warning",
+            )],
         }
     }
 
@@ -532,6 +311,7 @@ mod tests {
             metadata.url.as_deref(),
             Some("https://stylelint.io/user-guide/rules/color-hex-length/")
         );
+        assert_eq!(metadata.descriptor, Some(DESCRIPTOR));
         assert!(!metadata.deprecated);
 
         let without_config = Report::from_run_files_without_config_issues([file("error")]);
@@ -542,75 +322,12 @@ mod tests {
     }
 
     #[test]
-    fn config_warnings_do_not_error_but_config_errors_do() {
-        let mut warning_only = file("warning");
-        warning_only
-            .linted
-            .as_mut()
-            .expect("linted")
-            .warnings
-            .clear();
-        let report = Report::from_run_files([warning_only]);
-        assert!(!report.results[0].errored);
-        assert!(!report.errored());
-        assert_eq!(report.results[0].invalid_option_warnings.len(), 1);
-        assert!(
-            report.results[0].invalid_option_warnings[0]
-                .text
-                .contains("stylelint.config.json"),
-            "{:?}",
-            report.results[0].invalid_option_warnings
-        );
-
-        let mut error_only = file("warning");
-        {
-            let linted = error_only.linted.as_mut().expect("linted");
-            linted.warnings.clear();
-            error_only.invalid_option_warnings[0].issue = Issue::error("rules.x", "broken");
-        }
-        let report = Report::from_run_files([error_only]);
-        assert!(report.results[0].errored);
-        assert!(report.errored());
-        assert!(
-            report.results[0].invalid_option_warnings[0]
-                .text
-                .contains("broken")
-        );
-    }
-
-    #[test]
-    fn synthetic_rule_ids_do_not_create_metadata_or_urls() {
-        for name in ["configuration", "suppressions", "CssSyntaxError"] {
-            assert_eq!(RuleMetadata::new(name, Fixable::No).url, None, "{name}");
-        }
-        let mut run = file("warning");
-        {
-            let linted = run.linted.as_mut().expect("linted");
-            linted.warnings.clear();
-            linted.rules = vec![
-                RunRule {
-                    name: "suppressions".into(),
-                    fixable: false,
-                    url: Some("https://example.com/dead".into()),
-                },
-                RunRule {
-                    name: "configuration".into(),
-                    fixable: false,
-                    url: Some("https://example.com/dead".into()),
-                },
-            ];
-        }
-        let report = Report::from_run_files([run]);
-        assert!(report.rule_metadata.is_empty());
-    }
-
-    #[test]
     fn cli_results_omit_config_issues_and_convert_ignored_files() {
         let report = Report::from_run_files_without_config_issues([file("warning")]);
         assert!(!report.results[0].errored);
         assert!(report.results[0].invalid_option_warnings.is_empty());
 
-        let ignored = Report::from_run_files([RunFile {
+        let ignored = Report::from_run_files([RunFile::<(), TestConfigIssue> {
             source: "ignored.css".into(),
             linted: None,
             invalid_option_warnings: Vec::new(),
@@ -620,85 +337,8 @@ mod tests {
         assert!(ignored.results[0].warnings.is_empty());
     }
     #[test]
-    fn severity_preserves_unknown_values() {
-        let fatal = Severity::from_name("fatal");
-        assert_eq!(fatal, Severity::Unknown("fatal".to_owned()));
-        assert_eq!(fatal.as_str(), "fatal");
-        assert_eq!(fatal.to_string(), "fatal");
-        assert_eq!(
-            serde_json::to_string(&fatal).expect("serialisable"),
-            "\"fatal\""
-        );
-        assert_eq!(Severity::from_name("error"), Severity::Error);
-        assert_eq!(Severity::from_name("warning"), Severity::Warning);
-        assert_eq!(Severity::from_name("info"), Severity::Info);
-        assert_eq!(Severity::from_name("success"), Severity::Success);
-        assert_eq!(Severity::Warning.to_string(), "warning");
-        assert_eq!(Severity::Info.as_str(), "info");
-        assert_eq!(Severity::Success.as_str(), "success");
-        assert_eq!(
-            serde_json::to_string(&Severity::Warning).expect("serialisable"),
-            "\"warning\""
-        );
-        assert_eq!(
-            serde_json::to_string(&Severity::Info).expect("serialisable"),
-            "\"info\""
-        );
-        assert_eq!(
-            serde_json::to_string(&Severity::Success).expect("serialisable"),
-            "\"success\""
-        );
-    }
-
-    #[test]
-    fn rule_metadata_urls_follow_built_in_plugin_docs() {
-        assert_eq!(
-            RuleMetadata::new("color-hex-length", Fixable::No)
-                .url
-                .as_deref(),
-            Some("https://stylelint.io/user-guide/rules/color-hex-length/")
-        );
-        assert_eq!(
-            RuleMetadata::new("scss/at-if-no-null", Fixable::No)
-                .url
-                .as_deref(),
-            Some(
-                "https://github.com/stylelint-scss/stylelint-scss/blob/master/src/rules/at-if-no-null"
-            )
-        );
-        assert_eq!(
-            RuleMetadata::new("order/properties-order", Fixable::No)
-                .url
-                .as_deref(),
-            Some(
-                "https://github.com/hudochenkov/stylelint-order/blob/master/rules/properties-order/README.md"
-            )
-        );
-        assert_eq!(
-            RuleMetadata::new("less/color-no-hex", Fixable::No)
-                .url
-                .as_deref(),
-            Some(
-                "https://github.com/stylelint-less/stylelint-less/blob/main/packages/stylelint-less/src/rules/color-no-hex"
-            )
-        );
-        assert_eq!(
-            RuleMetadata::new("@stylistic/indentation", Fixable::Yes)
-                .url
-                .as_deref(),
-            Some("https://stylelint-stylistic.github.io/rules/indentation")
-        );
-        assert_eq!(
-            RuleMetadata::new("@stylistic/scss/indentation", Fixable::Yes)
-                .url
-                .as_deref(),
-            Some("https://stylelint-stylistic.github.io/rules/indentation")
-        );
-    }
-
-    #[test]
     fn cached_linted_is_marked_ignored_like_stylelint() {
-        let report = Report::from_run_files([RunFile {
+        let report = Report::from_run_files([RunFile::<(), TestConfigIssue> {
             source: "clean.css".into(),
             linted: Some(Linted::cached()),
             invalid_option_warnings: Vec::new(),
@@ -740,6 +380,70 @@ mod tests {
         assert_eq!(empty.warning_count(), 0);
         assert!(!empty.errored());
     }
+    #[test]
+    fn config_warnings_do_not_error_but_config_errors_do() {
+        let mut warning_only = file("warning");
+        warning_only
+            .linted
+            .as_mut()
+            .expect("linted")
+            .warnings
+            .clear();
+        let report = Report::from_run_files([warning_only]);
+        assert!(!report.results[0].errored);
+        assert!(!report.errored());
+        assert_eq!(report.results[0].invalid_option_warnings.len(), 1);
+        assert!(
+            report.results[0].invalid_option_warnings[0]
+                .text
+                .contains("stylelint.config.json")
+        );
+
+        let mut error_only = file("warning");
+        {
+            let linted = error_only.linted.as_mut().expect("linted");
+            linted.warnings.clear();
+            error_only.invalid_option_warnings[0] =
+                TestConfigIssue::error("stylelint.config.json: rules.x: broken");
+        }
+        let report = Report::from_run_files([error_only]);
+        assert!(report.results[0].errored);
+        assert!(report.errored());
+        assert!(
+            report.results[0].invalid_option_warnings[0]
+                .text
+                .contains("broken")
+        );
+    }
+
+    #[test]
+    fn synthetic_rule_ids_do_not_create_metadata_or_urls() {
+        for name in ["configuration", "suppressions", "CssSyntaxError"] {
+            assert_eq!(RuleMetadata::new(name, Fixable::No).url, None, "{name}");
+        }
+        let mut run = file("warning");
+        {
+            let linted = run.linted.as_mut().expect("linted");
+            linted.warnings.clear();
+            linted.rules = vec![
+                RunRule {
+                    name: "suppressions".into(),
+                    fixable: false,
+                    url: Some("https://example.com/dead".into()),
+                    descriptor: None,
+                },
+                RunRule {
+                    name: "configuration".into(),
+                    fixable: false,
+                    url: Some("https://example.com/dead".into()),
+                    descriptor: None,
+                },
+            ];
+        }
+        let report = Report::from_run_files([run]);
+        assert!(report.rule_metadata.is_empty());
+    }
+
     #[test]
     fn report_merges_rule_metadata_from_later_files_and_omits_missing_urls() {
         let first = file("error");

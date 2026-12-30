@@ -15,8 +15,7 @@ use crate::{
     utils::syntax::{custom_syntax_remediation, supported_syntax_names},
 };
 
-/// The message reported when `--formatter` names nothing known.
-pub(crate) const INVALID_FORMATTER_OPTION_MESSAGE: &str = "You must use a valid formatter option: \"agent\", \"checkstyle\", \"compact\", \"github\", \"gitlab\", \"json\", \"junit\", \"sarif\", \"string\", \"tap\", \"unix\", \"verbose\" or a function";
+pub(crate) use oxstyle_diagnostics::INVALID_FORMATTER_OPTION_MESSAGE;
 
 /// The coarse domain of a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

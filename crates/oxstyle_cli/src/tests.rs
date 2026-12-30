@@ -5,10 +5,14 @@ use std::{
 };
 
 use super::output::{has_output, max_warnings_exceeded_text, write_output_file};
+use super::terminal::{ColorChoice, Terminal};
 use super::{CacheChoice, Cli, FixMode, checked_formatter, lint_settings};
 use oxstyle::RuleOverrideAction;
 use oxstyle::{LintPatch, LoadedConfig};
-use oxstyle_report::{ColorChoice, Fixable, Formatter, Report, Severity, Terminal};
+use oxstyle_report::{
+    Deprecation, Fixable, Formatter, InvalidOptionWarning, LintResult, ParseError, RenderContext,
+    Report, RuleMetadata, Severity, Warning, WarningFix,
+};
 use serde_json::{Value, json};
 
 fn lint_source(
@@ -40,10 +44,15 @@ fn loaded_with(config: Value, patch: LintPatch) -> LoadedConfig {
 fn terminal() -> Terminal {
     Terminal {
         stdout_is_tty: false,
-        columns: 80,
+        columns: RenderContext::DEFAULT_COLUMNS,
         hyperlinks: false,
         unicode: true,
     }
+}
+
+/// A plain render context with color disabled.
+fn render_context(cwd: &Path) -> RenderContext<'_> {
+    terminal().render_context(cwd, cwd, false)
 }
 
 #[test]
@@ -228,7 +237,7 @@ fn a_custom_url_is_put_on_the_warnings_of_its_rule_only() {
     let cli = Cli::try_parse_from(["oxstyle"]).unwrap();
     let (report, _) = lint_source("a { color: #ffffff; }", None, &config, &cli);
     let cwd = std::env::current_dir().unwrap();
-    let text = report.render(Formatter::Json, &cwd, terminal(), ColorChoice::Never);
+    let text = report.render(Formatter::Json, &render_context(&cwd));
     let parsed: Value = serde_json::from_str(&text).unwrap();
     let warnings = parsed[0]["warnings"].as_array().unwrap();
     let url_of = |rule: &str| {
@@ -265,7 +274,7 @@ fn the_verbose_formatter_reports_problems_fixed_like_stylelint() {
     assert!(report.results[0].autofixed);
     assert!(fixed.is_some());
     let cwd = std::env::current_dir().unwrap();
-    let text = report.render(Formatter::Verbose, &cwd, terminal(), ColorChoice::Never);
+    let text = report.render(Formatter::Verbose, &render_context(&cwd));
     assert!(
         text.contains("1 problem fixed\n  color-hex-length: 1\n"),
         "{text}"
@@ -336,12 +345,7 @@ fn json_formatter_serializes_public_warning_fields_without_edit_data() {
         linted: Some(linted),
         invalid_option_warnings: Vec::new(),
     }]);
-    let output = report.render(
-        checked_formatter(&cli).unwrap(),
-        cwd,
-        terminal(),
-        ColorChoice::Never,
-    );
+    let output = report.render(checked_formatter(&cli).unwrap(), &render_context(cwd));
     // `JSON.stringify` output: no trailing newline, no `ignored`/`autofixed` unless true.
     assert!(!output.ends_with('\n'));
     assert_eq!(
@@ -361,12 +365,7 @@ fn compute_edit_info_adds_fix_to_json_output() {
     );
     let source = "a { color: #ffffff; }";
     let (report, _) = lint_source(source, None, &config, &cli);
-    let output = report.render(
-        checked_formatter(&cli).unwrap(),
-        cwd,
-        terminal(),
-        ColorChoice::Never,
-    );
+    let output = report.render(checked_formatter(&cli).unwrap(), &render_context(cwd));
     let value: Value = serde_json::from_str(&output).unwrap();
     let fix = &value[0]["warnings"][0]["fix"];
     let start = fix["range"][0].as_u64().unwrap() as usize;
@@ -1269,4 +1268,252 @@ fn report_config_issues_returns_the_config_error() {
             .unwrap_err();
     assert_eq!(error.exit_code(), 78);
     assert_eq!(error.to_string(), "b.json: invalid configuration");
+}
+
+#[test]
+fn the_formatters_match_the_output_of_stylelint_for_every_case() {
+    use std::collections::BTreeMap;
+
+    // Expected outputs rendered by Stylelint for fixed inputs.
+    const FORMATTERS: &str = include_str!("../../../tasks/conformance/snapshots/formatters.snap");
+
+    struct Prepared {
+        report: Report,
+    }
+
+    fn optional_number(value: &Value, key: &str) -> Option<usize> {
+        value
+            .get(key)
+            .and_then(Value::as_u64)
+            .and_then(|number| usize::try_from(number).ok())
+    }
+
+    fn clip(text: &str) -> String {
+        format!("{:?}", text.chars().take(400).collect::<String>())
+    }
+
+    fn js_truthy(value: &Value) -> bool {
+        match value {
+            Value::Null => false,
+            Value::Bool(value) => *value,
+            Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
+            Value::String(text) => !text.is_empty(),
+            Value::Array(_) | Value::Object(_) => true,
+        }
+    }
+
+    fn prepare(case: &Value) -> Prepared {
+        let mut entries = Vec::new();
+        for result in case["results"].as_array().expect("results") {
+            let warnings = result["warnings"]
+                .as_array()
+                .expect("warnings")
+                .iter()
+                .map(|warning| Warning {
+                    line: optional_number(warning, "line"),
+                    column: optional_number(warning, "column"),
+                    end_line: optional_number(warning, "endLine"),
+                    end_column: optional_number(warning, "endColumn"),
+                    fix: warning.get("fix").and_then(|fix| {
+                        let range = fix.get("range")?.as_array()?;
+                        Some(WarningFix {
+                            range: [
+                                u32::try_from(range.first()?.as_u64()?).ok()?,
+                                u32::try_from(range.get(1)?.as_u64()?).ok()?,
+                            ],
+                            text: fix.get("text")?.as_str()?.to_owned(),
+                        })
+                    }),
+                    rule: warning
+                        .get("rule")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    severity: warning
+                        .get("severity")
+                        .and_then(Value::as_str)
+                        .map(Severity::from_name),
+                    text: warning
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    url: warning
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                })
+                .collect();
+            let deprecations = result["deprecations"]
+                .as_array()
+                .expect("deprecations")
+                .iter()
+                .map(|deprecation| Deprecation {
+                    text: deprecation["text"].as_str().expect("text").to_owned(),
+                    reference: deprecation["reference"].as_str().map(str::to_owned),
+                })
+                .collect();
+            let parse_errors = result["parseErrors"]
+                .as_array()
+                .expect("parseErrors")
+                .iter()
+                .map(|error| ParseError {
+                    line: optional_number(error, "line"),
+                    column: optional_number(error, "column"),
+                    stylelint_type: error["stylelintType"]
+                        .as_str()
+                        .expect("stylelintType")
+                        .to_owned(),
+                    text: error["text"].as_str().expect("text").to_owned(),
+                })
+                .collect();
+            let invalid_option_warnings = result["invalidOptionWarnings"]
+                .as_array()
+                .expect("invalidOptionWarnings")
+                .iter()
+                .map(|warning| InvalidOptionWarning {
+                    text: warning["text"].as_str().expect("text").to_owned(),
+                })
+                .collect();
+            entries.push(LintResult {
+                source: result["source"].as_str().map(str::to_owned),
+                errored: result["errored"].as_bool().expect("errored"),
+                warnings,
+                parse_errors,
+                deprecations,
+                invalid_option_warnings,
+                ignored: result["ignored"].as_bool().unwrap_or(false),
+                autofixed: result["autofixed"].as_bool().unwrap_or(false),
+                ..LintResult::default()
+            });
+        }
+        let mut report = Report::from_results(entries);
+        for (name, meta) in case["ruleMetadata"].as_object().expect("ruleMetadata") {
+            let fixable = if meta["fixable"] == Value::Bool(true) {
+                Fixable::Yes
+            } else if js_truthy(&meta["fixable"]) {
+                Fixable::TruthyOnly
+            } else {
+                Fixable::No
+            };
+            report.rule_metadata.insert(
+                name.clone(),
+                RuleMetadata {
+                    url: meta["url"].as_str().map(str::to_owned),
+                    deprecated: js_truthy(&meta["deprecated"]),
+                    fixable,
+                    descriptor: None,
+                },
+            );
+        }
+        Prepared { report }
+    }
+
+    let recorded: Value = serde_json::from_str(FORMATTERS).expect("valid formatters JSON");
+    let cwd = Path::new(recorded["cwd"].as_str().expect("cwd"));
+    let cases = recorded["cases"].as_array().expect("cases");
+    let variants = recorded["variants"].as_array().expect("variants");
+    let outputs = recorded["outputs"].as_array().expect("outputs");
+    assert_eq!(outputs.len(), cases.len() * variants.len() * 6);
+
+    let prepared: std::collections::HashMap<&str, Prepared> = cases
+        .iter()
+        .map(|case| (case["name"].as_str().expect("case name"), prepare(case)))
+        .collect();
+
+    let mut mismatches = Vec::new();
+    let mut tally: BTreeMap<&str, usize> = BTreeMap::new();
+    for output in outputs {
+        let case = output["case"].as_str().expect("case");
+        let name = output["formatter"].as_str().expect("formatter");
+        let variant = &output["variant"];
+        let platform = variant["platform"].as_str().expect("platform");
+        let env: std::collections::HashMap<&str, &str> = variant["env"]
+            .as_object()
+            .expect("env")
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str().expect("env value")))
+            .collect();
+        let lookup = |key: &str| env.get(key).map(|value| (*value).to_owned());
+        let is_windows = platform == "win32";
+        let unicode = super::terminal::unicode_supported_with(is_windows, &lookup);
+        let data = &prepared[case];
+        let color = super::terminal::use_color_with(ColorChoice::Auto, false, is_windows, &lookup);
+        let hyperlinks = super::terminal::hyperlink_supported_with(false, is_windows, &lookup);
+        let ctx = RenderContext {
+            cwd,
+            process_cwd: Path::new("/"),
+            columns: RenderContext::DEFAULT_COLUMNS,
+            stdout_is_tty: false,
+            color,
+            unicode,
+            hyperlinks,
+        };
+        let formatter = Formatter::from_name(name).expect("known formatter");
+        let actual = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            data.report.render(formatter, &ctx)
+        }));
+        let expected = output.get("expected").and_then(Value::as_str);
+        let thrown = output.get("thrown").and_then(Value::as_str);
+        let mismatch = match (expected, thrown, actual) {
+            (Some(expected), None, Ok(actual)) => (actual != expected).then(|| {
+                format!(
+                    "{case} / {name} / {platform} {}\n  expected {}\n  actual   {}",
+                    variant["env"],
+                    clip(expected),
+                    clip(&actual),
+                )
+            }),
+            (None, Some(thrown), Err(payload)) => {
+                let message = payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .unwrap_or_default();
+                (message != thrown).then(|| {
+                    format!(
+                        "{case} / {name} / {platform} {}\n  expected throw {}\n  actual throw   {}",
+                        variant["env"],
+                        clip(thrown),
+                        clip(message),
+                    )
+                })
+            }
+            (Some(expected), None, Err(payload)) => {
+                let message = payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .unwrap_or_default();
+                Some(format!(
+                    "{case} / {name} / {platform} {} panicked unexpectedly (expected {expected}): {message}",
+                    variant["env"],
+                ))
+            }
+            (None, Some(thrown), Ok(actual)) => Some(format!(
+                "{case} / {name} / {platform} {} did not panic (Stylelint threw {thrown}): {}",
+                variant["env"],
+                clip(&actual),
+            )),
+            _ => Some(format!(
+                "{case} / {name} / {platform} {} has no expected output or thrown error",
+                variant["env"],
+            )),
+        };
+        if let Some(mismatch) = mismatch {
+            *tally.entry(name).or_default() += 1;
+            mismatches.push(mismatch);
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} of {} outputs differ, by formatter {tally:?}\n{}",
+        mismatches.len(),
+        outputs.len(),
+        mismatches
+            .iter()
+            .take(24)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
 }

@@ -201,20 +201,7 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticSelectorListCommaSpaceBefore;
-    use crate::tester::{FailCase, Tester, reject, reject_messages, reject_start};
-
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let messages = warnings.iter().map(|(m, _)| (*m).to_owned()).collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, (_, (line, column))) in case.warnings.iter_mut().zip(warnings) {
-            warning.span = Some(((*line, *column), None));
-        }
-        case
-    }
+    use crate::tester::{Tester, reject, reject_start, reject_warnings_start as reject_starts};
 
     const NAME: &str = StylisticSelectorListCommaSpaceBefore::NAME;
 
@@ -316,7 +303,7 @@ mod tests {
             reject_starts(
                 "a,b,c {}",
                 Some("a ,b ,c {}"),
-                &[
+                [
                     (
                         "Expected single space before \",\" (@stylistic/selector-list-comma-space-before)",
                         (1, 2),
@@ -336,7 +323,7 @@ mod tests {
             reject_starts(
                 "a,b,c,d,e,f,g {}",
                 Some("a ,b ,c ,d ,e ,f ,g {}"),
-                &[
+                [
                     (
                         "Expected single space before \",\" (@stylistic/selector-list-comma-space-before)",
                         (1, 2),

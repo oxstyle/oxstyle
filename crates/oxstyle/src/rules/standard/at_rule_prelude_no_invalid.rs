@@ -30,7 +30,7 @@ use crate::{
     rules::CssRule,
     utils::{
         grammar::GrammarResolver,
-        has_interpolation,
+        has_interpolation, is_css_ident_char, is_css_ident_start,
         options::{OptionMatcher, options_matches, parse_option_matchers},
         reference::is_css_wide_keyword,
         scan::for_each_standard_at_rule_in,
@@ -355,7 +355,7 @@ fn is_css_ident(s: &str) -> bool {
         i = 1;
     } else if !bytes
         .first()
-        .is_some_and(|&b| is_ident_start(b) || b == b'\\')
+        .is_some_and(|&b| is_css_ident_start(b) || b == b'\\')
     {
         return false;
     }
@@ -388,7 +388,7 @@ fn is_css_ident(s: &str) -> bool {
                     i += 2;
                 }
             }
-            b if is_ident_char(b) => i += 1,
+            b if is_css_ident_char(b) => i += 1,
             _ => return false,
         }
     }
@@ -421,19 +421,6 @@ fn is_quoted_string(s: &str) -> bool {
 }
 
 /// Can `b` start a CSS identifier (ASCII letter, `_`, `-` or a non-ASCII byte)?
-#[inline]
-#[must_use]
-const fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
-}
-
-/// Can `b` continue a CSS identifier?
-#[inline]
-#[must_use]
-const fn is_ident_char(b: u8) -> bool {
-    is_ident_start(b) || b.is_ascii_digit()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

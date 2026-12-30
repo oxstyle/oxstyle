@@ -18,7 +18,8 @@ use crate::{
     context::LintContext,
     utils::{
         DEPRECATED_MEDIA_TYPES_NAMES, OptionMatcher, ValueToken, ValueTokenKind,
-        at_rule_prelude_span, options_matches, parse_option_matchers, tokenize_value,
+        at_rule_prelude_span, has_scss_or_less_interpolation_opener, options_matches,
+        parse_option_matchers, tokenize_value,
     },
 };
 
@@ -117,7 +118,7 @@ impl MediaTypeNoDeprecated {
         };
 
         let params = ctx.slice(prelude);
-        if has_interpolation(params) {
+        if has_scss_or_less_interpolation_opener(params) {
             return;
         }
 
@@ -171,12 +172,6 @@ impl MediaTypeNoDeprecated {
             rejected_message(media_type),
         );
     }
-}
-
-/// Returns `true` if `s` contains SCSS (`#{`) or Less (`@{`) interpolation.
-#[inline]
-fn has_interpolation(s: &str) -> bool {
-    s.contains("#{") || s.contains("@{")
 }
 
 /// Extracts the `<media-type>` token from a media query if it matches the

@@ -1188,6 +1188,7 @@ dependencies = [
  "oxc_ast_visit",
  "oxc_parser",
  "oxc_span",
+ "oxstyle_diagnostics",
  "rayon",
  "regex",
  "regress",
@@ -1239,10 +1240,20 @@ name = "oxstyle_cli"
 version = "0.3.0"
 dependencies = [
  "clap",
+ "cow-utils",
  "oxstyle",
  "oxstyle_language_server",
  "oxstyle_report",
  "rayon",
+ "serde_json",
+ "terminal_size",
+]
+
+[[package]]
+name = "oxstyle_diagnostics"
+version = "0.3.0"
+dependencies = [
+ "serde",
  "serde_json",
 ]
 
@@ -1253,7 +1264,7 @@ dependencies = [
  "cow-utils",
  "memchr",
  "oxstyle",
- "oxstyle_report",
+ "oxstyle_diagnostics",
  "rustc-hash",
  "serde",
  "serde_json",
@@ -1265,12 +1276,10 @@ dependencies = [
 name = "oxstyle_report"
 version = "0.3.0"
 dependencies = [
- "cow-utils",
- "oxstyle",
+ "oxstyle_diagnostics",
  "rustc-hash",
  "serde",
  "serde_json",
- "terminal_size",
  "unicode-segmentation",
  "unicode-width",
 ]

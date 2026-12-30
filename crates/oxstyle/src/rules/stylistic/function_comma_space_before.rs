@@ -84,27 +84,11 @@ crate::impl_rule_runner!(StylisticFunctionCommaSpaceBefore, run_once);
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{FailCase, Tester, reject_message, reject_messages, reject_start};
+    use crate::tester::{FailCase, Tester, reject_message, reject_start, reject_warnings_start};
 
     const CSS_RULE_NAME: &str = "@stylistic/function-comma-space-before";
     const SCSS_RULE_NAME: &str = "@stylistic/scss/function-comma-space-before";
     const LESS_RULE_NAME: &str = "@stylistic/less/function-comma-space-before";
-
-    fn reject_warnings_start<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: Vec<(String, usize, usize)>,
-    ) -> FailCase<'a> {
-        let messages = warnings
-            .iter()
-            .map(|(message, _, _)| message.clone())
-            .collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, (_, line, column)) in case.warnings.iter_mut().zip(warnings) {
-            warning.span = Some(((line, column), None));
-        }
-        case
-    }
 
     #[test]
     fn stylelint_always_an_escaped_space_front_comma_character_word() {

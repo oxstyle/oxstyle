@@ -30,7 +30,8 @@ Never hide a known difference: fix it, or pin it in a test named
 ## Repository map
 
 - `crates/oxstyle` - linter library (layers below).
-- `crates/oxstyle_report` - canonical result model and Stylelint-compatible formatters.
+- `crates/oxstyle_diagnostics` - shared diagnostic, result and rule-metadata model.
+- `crates/oxstyle_report` - report model and Stylelint-compatible formatters.
 - `crates/oxstyle_language_server` - Stylelint-compatible LSP library.
 - `crates/oxstyle_cli` - `oxstyle` binary, argument parsing, printing, exit codes, `--lsp`.
 - `napi/` - Node bindings and Node-API system tests; `tasks/` - conformance runner,

@@ -418,27 +418,14 @@ crate::impl_rule_runner!(StylisticFunctionParenthesesNewlineInside, run_once);
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{FailCase, Tester, reject, reject_messages, reject_start, reject_warnings};
+    use crate::tester::{
+        FailCase, Tester, reject, reject_messages, reject_start, reject_warnings,
+        reject_warnings_start,
+    };
 
     const CSS_RULE_NAME: &str = "@stylistic/function-parentheses-newline-inside";
     const SCSS_RULE_NAME: &str = "@stylistic/scss/function-parentheses-newline-inside";
     const LESS_RULE_NAME: &str = "@stylistic/less/function-parentheses-newline-inside";
-
-    fn reject_warnings_start<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: Vec<(String, usize, usize)>,
-    ) -> FailCase<'a> {
-        let messages = warnings
-            .iter()
-            .map(|(message, _, _)| message.clone())
-            .collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, (_, line, column)) in case.warnings.iter_mut().zip(warnings) {
-            warning.span = Some(((line, column), None));
-        }
-        case
-    }
 
     #[test]
     fn stylelint_always() {

@@ -40,7 +40,8 @@ use crate::{
     lint::semantic::{AstKind, AstNode},
     rules::CssRule,
     utils::{
-        OptionMatcher, ident_span, options_matches, parse_option_matchers, sass_variable_value_span,
+        OptionMatcher, ident_span, is_css_whitespace_byte, options_matches, parse_option_matchers,
+        sass_variable_value_span, skip_block_comment_bounded, skip_string_bounded,
     },
 };
 
@@ -341,10 +342,6 @@ fn leaf(kind: NodeKind, start: usize, end: usize) -> Node {
     }
 }
 
-fn is_space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0C)
-}
-
 /// Parses `text` into pre-order nodes. Iterative (no recursion), single pass;
 /// never panics on unbalanced input.
 fn parse_nodes(text: &str) -> Vec<Node> {
@@ -356,11 +353,9 @@ fn parse_nodes(text: &str) -> Vec<Node> {
     while i < bytes.len() {
         let byte = bytes[i];
         match byte {
-            _ if is_space(byte) => i += 1,
+            _ if is_css_whitespace_byte(byte) => i += 1,
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                let end = text[i + 2..]
-                    .find("*/")
-                    .map_or(bytes.len(), |offset| i + 2 + offset + 2);
+                let end = skip_block_comment_bounded(bytes, i, bytes.len());
                 nodes.push(leaf(NodeKind::Comment, i, end));
                 i = end;
             }
@@ -369,7 +364,7 @@ fn parse_nodes(text: &str) -> Vec<Node> {
                 i += 1;
             }
             b'"' | b'\'' => {
-                let end = skip_string(bytes, i);
+                let end = skip_string_bounded(bytes, i, bytes.len());
                 nodes.push(leaf(NodeKind::Quoted, i, end));
                 i = end;
             }
@@ -428,24 +423,10 @@ fn word_end(bytes: &[u8], start: usize) -> usize {
     i
 }
 
-/// Index just after the string starting at `start` (or the end when unclosed).
-fn skip_string(bytes: &[u8], start: usize) -> usize {
-    let quote = bytes[start];
-    let mut i = start + 1;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 2,
-            byte if byte == quote => return i + 1,
-            _ => i += 1,
-        }
-    }
-    bytes.len()
-}
-
 fn starts_with_quote(bytes: &[u8], from: usize) -> bool {
     bytes
         .get(from..)
-        .and_then(|rest| rest.iter().find(|&&byte| !is_space(byte)))
+        .and_then(|rest| rest.iter().find(|&&byte| !is_css_whitespace_byte(byte)))
         .is_some_and(|&byte| byte == b'"' || byte == b'\'')
 }
 

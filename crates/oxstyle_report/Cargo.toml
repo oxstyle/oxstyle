@@ -16,11 +16,9 @@ categories = ["development-tools", "web-programming"]
 workspace = true
 
 [dependencies]
-cow-utils = { workspace = true }
-oxstyle = { workspace = true }
+oxstyle_diagnostics = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-terminal_size = "0.4.4"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2.3"
