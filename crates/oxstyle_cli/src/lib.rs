@@ -20,9 +20,10 @@ use std::{
 use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 
 use oxstyle::{
-    CONFIG_FILE_NAMES, ConfigPool, Ignores, LintFlags, LintPatch, LintSettings, ProjectError,
-    RuleOverride, RuleOverrideAction, RuleTiming, RunCache, RunConfig, RunConfigIssue, RunFile,
-    RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, SourceText, UsageError, absolute,
+    CONFIG_FILE_NAMES, ConfigPool, Ignores, LintFlags, LintPatch, LintSettings, MigrationFormat,
+    ProjectError, RuleOverride, RuleOverrideAction, RuleTiming, RunCache, RunConfig,
+    RunConfigIssue, RunFile, RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, SourceText,
+    UsageError, absolute,
     diagnostic::Severity,
     file_kind::syntax_from_name,
     rules::{RuleCategory, all_rules},
@@ -57,18 +58,20 @@ fn formats_prose(formatter: Formatter) -> bool {
     !is_machine_formatter(formatter)
 }
 
-/// Successful run outcome: clean or lint problems found.
+/// Successful run outcome: clean or lint/migration review items found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Exit {
     Ok,
     Lint,
+    /// Migration produced output but removed unsupported items or kept warnings.
+    Review,
 }
 
 impl Exit {
     const fn exit_code(self) -> u8 {
         match self {
             Self::Ok => EXIT_OK,
-            Self::Lint => EXIT_LINT,
+            Self::Lint | Self::Review => EXIT_LINT,
         }
     }
 }
@@ -270,6 +273,29 @@ struct Cli {
         help = "Create a starter .oxstylerc.json configuration file and exit"
     )]
     init: bool,
+
+    #[arg(
+        long,
+        value_name = "PATH",
+        conflicts_with_all = ["paths", "init", "rules", "print_config", "lsp"],
+        help = "Migrate a Stylelint config to an oxstyle config (prints to stdout by default)"
+    )]
+    migrate: Option<PathBuf>,
+
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "migrate",
+        help = "Write the migrated config to this file instead of stdout"
+    )]
+    migrate_output: Option<PathBuf>,
+
+    #[arg(
+        long,
+        requires = "migrate_output",
+        help = "Overwrite the --migrate-output file if it already exists"
+    )]
+    force: bool,
 
     #[arg(long, help = "List all built-in rules and exit")]
     rules: bool,
@@ -1037,6 +1063,89 @@ fn print_config(cli: &Cli) -> CliResult<Exit> {
     Ok(Exit::Ok)
 }
 
+fn migrate_format(source: &Path, destination: Option<&Path>) -> MigrationFormat {
+    let chosen = destination.unwrap_or(source);
+    match chosen
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("jsonc") => MigrationFormat::Jsonc,
+        Some("js" | "mjs" | "ts" | "mts") => MigrationFormat::Esm,
+        Some("cjs" | "cts") => MigrationFormat::Cjs,
+        _ => MigrationFormat::Json,
+    }
+}
+
+fn migrate_config(cli: &Cli, path: &Path) -> CliResult<Exit> {
+    let destination = cli.migrate_output.as_deref();
+    if let Some(output) = destination
+        && !cli.force
+    {
+        match fs::symlink_metadata(output) {
+            Ok(_) => {
+                return Err(CliError::failure(format!(
+                    "{}: already exists; pass --force to overwrite",
+                    output.display()
+                )));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(CliError::io_path(output, error)),
+        }
+    }
+    let migration =
+        oxstyle::migrate_file(path, migrate_format(path, destination)).map_err(CliError::from)?;
+    {
+        let mut stderr = io::stderr().lock();
+        for issue in &migration.issues {
+            let _ = writeln!(
+                stderr,
+                "oxstyle: migrate: {}: {}: {}",
+                issue.path,
+                issue.kind.as_str(),
+                issue.message
+            );
+        }
+    }
+    if let Some(output) = destination {
+        if let Some(parent) = output
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent).map_err(|error| CliError::io_path(parent, error))?;
+        }
+        if cli.force {
+            fs::write(output, migration.text.as_bytes())
+                .map_err(|error| CliError::io_path(output, error))?;
+        } else {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(output)
+                .map_err(|error| {
+                    if error.kind() == io::ErrorKind::AlreadyExists {
+                        CliError::failure(format!(
+                            "{}: already exists; pass --force to overwrite",
+                            output.display()
+                        ))
+                    } else {
+                        CliError::io_path(output, error)
+                    }
+                })?;
+            file.write_all(migration.text.as_bytes())
+                .map_err(|error| CliError::io_path(output, error))?;
+        }
+    } else {
+        write_stdout(&migration.text)?;
+    }
+    if migration.requires_review() {
+        Ok(Exit::Review)
+    } else {
+        Ok(Exit::Ok)
+    }
+}
+
 fn lint(mut cli: Cli) -> CliResult<Exit> {
     if cli.debug.contains(&DebugOption::Files) && cli.debug.contains(&DebugOption::Timings) {
         return Err(CliError::usage(
@@ -1046,6 +1155,9 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
     if cli.init {
         let cwd = std::env::current_dir().map_err(CliError::io)?;
         return init_config(&cwd);
+    }
+    if let Some(path) = cli.migrate.take() {
+        return migrate_config(&cli, &path);
     }
     if cli.print_config {
         return print_config(&cli);

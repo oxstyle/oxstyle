@@ -169,4 +169,4 @@ Each file resolves to the nearest config, so monorepos can keep different rules 
 
 ## Migrating from Stylelint
 
-Existing Stylelint JSON configs can usually be reused by renaming the file and updating any JavaScript plugin entries. See [From Stylelint](/guide/migration-from-stylelint), [Config file reference](/guide/config-reference) and the [rules reference](/rules/) for the full surface.
+Run `npx oxstyle --migrate <stylelint-config> --migrate-output .oxstylerc.json` to convert a Stylelint JSON, JSONC, JavaScript or TypeScript config and report unsupported plugins, rules and options. Existing Stylelint JSON configs can also be reused by renaming the file and updating JavaScript plugin entries. See [From Stylelint](/guide/migration-from-stylelint), [Config file reference](/guide/config-reference) and the [rules reference](/rules/) for the full surface.

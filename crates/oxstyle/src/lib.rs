@@ -9,8 +9,9 @@ pub mod rules;
 mod utils;
 
 pub use config::{
-    CONFIG_FILE_NAMES, Config, ConfigError, ConfigPool, ConfigStore, LoadedConfig, ResolveError,
-    ResolvedConfig,
+    CONFIG_FILE_NAMES, Config, ConfigError, ConfigPool, ConfigStore, LoadedConfig, Migration,
+    MigrationFormat, MigrationIssue, MigrationIssueKind, ResolveError, ResolvedConfig,
+    migrate_file,
 };
 pub use lint::diagnostic;
 pub use lint::diagnostic::RuleTiming;

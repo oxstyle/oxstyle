@@ -1,0 +1,8 @@
+{
+  "name": "stylelint-prettier",
+  "version": "5.1.0",
+  "type": "module",
+  "exports": {
+    "./recommended": "./recommended.js"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "plugins": [
+    "stylelint-scss",
+    "stylelint-less",
+    "stylelint-order"
+  ],
+  "customSyntax": "postcss-scss",
+  "rules": {
+    "scss/at-rule-no-unknown": true,
+    "less/no-duplicate-variables": true,
+    "order/properties-alphabetical-order": true
+  }
+}

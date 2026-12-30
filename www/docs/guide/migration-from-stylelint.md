@@ -8,6 +8,94 @@ outline: deep
 
 Oxstyle is a drop-in replacement for Stylelint. Rule names, option shapes, warning text, positions, fixes, formatters and exit codes follow Stylelint, and the configuration shape matches Stylelint 18.2.0. Most projects migrate by changing the config filename and the command that runs the linter.
 
+## Automated migration with `--migrate`
+
+`oxstyle --migrate <PATH>` converts a Stylelint JSON, JSONC, JavaScript or TypeScript config into an oxstyle config and reports the pieces it could not carry over:
+
+```sh
+# Dry run: print the migrated config to stdout and diagnostics to stderr.
+npx oxstyle --migrate .stylelintrc.json
+
+# Write a new config file. Existing files are never overwritten without --force.
+npx oxstyle --migrate stylelint.config.mjs --migrate-output .oxstylerc.json
+
+# Write to an existing path explicitly.
+npx oxstyle --migrate .stylelintrc.jsonc --migrate-output .oxstylerc.jsonc --force
+```
+
+The output format follows the source extension, unless `--migrate-output` selects another one:
+
+| Source or output extension | Format |
+| --- | --- |
+| `.json` | Strict JSON |
+| `.jsonc` | JSONC with comments and trailing commas; comments outside changed entries are preserved |
+| `.js`, `.mjs`, `.ts`, `.mts` | ESM `export default { ... };` |
+| `.cjs`, `.cts` | CommonJS `module.exports = { ... };` |
+
+JSON and JSONC configs and built-in extends are migrated without Node.js. JavaScript and TypeScript configs, and external JavaScript config packages they extend, are evaluated through Node.js by the same loader `oxstyle --config` uses.
+
+### Before and after
+
+A typical Stylelint config that uses built-in plugin packs only needs its plugin entries removed and its Stylelint schema updated. `stylelint-scss`, `stylelint-less`, `stylelint-order` and `@stylistic/stylelint-plugin` rules stay as written because those rules are compiled into Oxstyle:
+
+```json
+// .stylelintrc.json (before)
+{
+  "$schema": "https://json.schemastore.org/stylelintrc.json",
+  "extends": ["stylelint-config-standard-scss"],
+  "plugins": ["stylelint-scss", "@stylistic/stylelint-plugin"],
+  "rules": {
+    "scss/at-rule-no-unknown": true,
+    "@stylistic/color-hex-case": "lower"
+  }
+}
+```
+
+```json
+// .oxstylerc.json (after)
+{
+  "$schema": "./node_modules/oxstyle/configuration_schema.json",
+  "extends": ["stylelint-config-standard-scss"],
+  "rules": {
+    "scss/at-rule-no-unknown": true,
+    "@stylistic/color-hex-case": "lower"
+  }
+}
+```
+
+Unsupported entries are removed from the output and reported with their config path, reason and remediation:
+
+```sh
+$ npx oxstyle --migrate .stylelintrc.json
+oxstyle: migrate: plugins[0]: unsupported: Removed plugin "stylelint-prettier": oxstyle does not execute JavaScript plugins. Replace rules from this plugin with built-in rules or keep those checks in Stylelint.
+oxstyle: migrate: rules.prettier/prettier: unsupported: Unknown rule prettier/prettier; rule "prettier/prettier" was removed. Run Prettier as a separate tool and use oxstyle's @stylistic rules for CSS formatting.
+{
+  "rules": {
+    "block-no-empty": true
+  }
+}
+```
+
+### Migration policy
+
+| Input | Migrated behavior |
+| --- | --- |
+| `rules` with known rule names and valid options | Preserved verbatim. Unknown rules and invalid options are removed and reported. |
+| `extends` for built-in presets | Preserved. |
+| External `extends` packages | Evaluated when possible. Compatible packages stay as `extends`; packages that need changes are migrated, rebased and inlined, or dropped when nothing supported remains. Unresolved or unreadable `extends` targets are configuration errors (exit `78`). |
+| `plugins` with `stylelint-scss`, `stylelint-less`, `stylelint-order` or `@stylistic/stylelint-plugin` | Stripped because their rules are compiled into Oxstyle. Reported as `adapted`. |
+| Other `plugins` entries | Removed and reported as `unsupported`. Plugin rules are removed too. |
+| `customSyntax` with a built-in name (`css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less`, `postcss-less`) | Preserved at the root and in `overrides`. |
+| Unsupported `customSyntax` such as `postcss-html` or JavaScript modules | Removed and reported with remediation. Embedded styles in `.html`, `.vue`, `.svelte` and `.astro` files are already handled by extension. |
+| `processors`, `ignorePath`, `disableDefaultIgnores`, `globbyOptions`, `codeFilename`, `configBasedir`, `pluginFunctions` | Removed and reported with the CLI or Node API option to use instead, or why there is no equivalent. |
+| `overrides`, `ignoreFiles`, `languageOptions`, `defaultSeverity`, `referenceFiles`, `$import`, linter options and inert keys | Preserved when valid. Invalid shapes and unknown keys are removed and reported. |
+| `$schema` pointing at a Stylelint schema | Updated to the Oxstyle schema and reported as `adapted`. |
+| JSONC comments and formatting | Preserved outside changed entries when practical; unchanged configs round-trip unchanged. |
+
+After migration, every report still needs a decision from you. Removed rules and plugins are not silently replaced. A migration with only automatic adaptations (`adapted` diagnostics) exits `0`. A migration that removed unsupported entries or kept an item that needs review exits `2`, whether or not it wrote to stdout or `--migrate-output`. Fatal failures exit `1`, bad command-line usage exits `64`, and unreadable or invalid config files exit `78`.
+
+Migrated configs are ordinary Oxstyle configs: write the output next to the project as `.oxstylerc.json` or `.oxstylerc.jsonc` (or point `--config` at it), then lint a file to confirm the effective configuration.
+
 ## What carries over
 
 - Rule names and options, including `stylelint-scss`, `stylelint-less`, `stylelint-order` and `@stylistic/stylelint-plugin` namespaces.
@@ -37,7 +125,7 @@ Oxstyle discovers only these names, walking up from each linted file:
 3. `oxstyle.config.ts`
 4. `oxstyle.config.mts`
 
-Rename `.stylelintrc.json`/`.stylelintrc.jsonc` to `.oxstylerc.json`/`.oxstylerc.jsonc` (JSONC comments and trailing commas are supported), or move a `stylelint.config.*` module to `oxstyle.config.ts` or `oxstyle.config.mts`. Stylelint config names, `package.json` `stylelint` fields and YAML configs are not discovered.
+Run `npx oxstyle --migrate <stylelint-config> --migrate-output .oxstylerc.json` (or `.oxstylerc.jsonc`) to convert it, or rename `.stylelintrc.json`/`.stylelintrc.jsonc` to `.oxstylerc.json`/`.oxstylerc.jsonc` (JSONC comments and trailing commas are supported) and move a `stylelint.config.*` module to `oxstyle.config.ts` or `oxstyle.config.mts`. Stylelint config names, `package.json` `stylelint` fields and YAML configs are not discovered.
 
 You can also keep the file where it is and pass it explicitly:
 

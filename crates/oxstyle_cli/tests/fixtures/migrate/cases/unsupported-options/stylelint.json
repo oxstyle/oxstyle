@@ -1,0 +1,13 @@
+{
+  "processors": ["postcss-custom-properties"],
+  "ignorePath": ".stylelintignore",
+  "disableDefaultIgnores": true,
+  "globbyOptions": { "dot": true },
+  "pluginFunctions": ["./plugins/custom.js"],
+  "codeFilename": "input.css",
+  "configBasedir": ".",
+  "totallyUnknown": true,
+  "rules": {
+    "block-no-empty": true
+  }
+}

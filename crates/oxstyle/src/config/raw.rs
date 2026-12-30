@@ -344,7 +344,7 @@ fn sorted_keys(table: Table) -> Vec<String> {
     keys
 }
 
-fn directionality_error(directionality: &DirectionalityOptions) -> Option<String> {
+pub(super) fn directionality_error(directionality: &DirectionalityOptions) -> Option<String> {
     const VALID: &[&str] = &[
         "top-to-bottom",
         "bottom-to-top",
@@ -1167,7 +1167,7 @@ fn ignored_plugin_entries(value: &Value) -> Vec<String> {
 
 /// Plugins built into oxstyle: `stylelint-order`, `stylelint-scss`, `stylelint-less`
 /// and `@stylistic/stylelint-plugin`.
-fn is_builtin_plugin(name: &str) -> bool {
+pub(super) fn is_builtin_plugin(name: &str) -> bool {
     let name = name.trim_end_matches(['/', '\\']);
     [
         "stylelint-order",

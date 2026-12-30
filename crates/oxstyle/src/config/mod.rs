@@ -2,7 +2,9 @@
 //! Configuration: locating and parsing config files, and resolving the effective
 //! settings for each linted file.
 mod extend;
+mod jsonc;
 mod load;
+mod migrate;
 mod model;
 mod overrides;
 mod presets;
@@ -10,6 +12,7 @@ mod raw;
 mod resolver;
 mod store;
 
+pub use migrate::{Migration, MigrationFormat, MigrationIssue, MigrationIssueKind, migrate_file};
 pub use model::{Config, ConfigError, CssInJsConfig};
 pub(crate) use model::{ReferenceFileEntry, ReferenceLoader};
 pub use resolver::{ConfigPool, LoadedConfig, ResolveError};
