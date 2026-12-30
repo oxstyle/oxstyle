@@ -13,7 +13,7 @@ Shared diagnostic, result and rule-metadata model for
 linter.
 
 - Engine result records (`Linted`, `RunFile`, `RunRule`, `RuleTiming`, `EditInfo` and
-  `StylelintWarning`) shared with the report and language-server frontends.
+  `StylelintWarning`) shared with the report and language-server crates.
 - Canonical result types (`LintResult`, `Warning`, `ParseError`, `Deprecation`,
   `InvalidOptionWarning` and `FixedRule`).
 - Rule metadata and severity vocabulary (`RuleMetadata`, `RuleDescriptor`, `Fixable`,

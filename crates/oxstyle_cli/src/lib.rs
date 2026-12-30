@@ -714,7 +714,7 @@ fn finish(
     rule_timings: &[RuleTiming],
 ) -> CliResult<Exit> {
     let warnings: usize = report
-        .results
+        .results()
         .iter()
         .map(|result| {
             result
@@ -730,7 +730,7 @@ fn finish(
     let terminal = Terminal::detect();
     let colored = color_enabled(cli.color_flag(), &terminal);
     let process_cwd = std::env::current_dir().unwrap_or_else(|_| cwd.to_path_buf());
-    let context = terminal.render_context(cwd, &process_cwd, colored);
+    let context = terminal.render_context(Some(cwd), &process_cwd, colored);
     let text = report.render(formatter, &context);
 
     if !cli.silent {

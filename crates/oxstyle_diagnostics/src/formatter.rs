@@ -1,4 +1,4 @@
-//! Built-in report formatter identifiers shared by the engine and frontends.
+//! Built-in report formatter identifiers shared by the engine and report crate.
 
 /// The message reported when `--formatter` names nothing known.
 pub const INVALID_FORMATTER_OPTION_MESSAGE: &str = "You must use a valid formatter option: \"agent\", \"checkstyle\", \"compact\", \"github\", \"gitlab\", \"json\", \"junit\", \"sarif\", \"string\", \"tap\", \"unix\", \"verbose\" or a function";
@@ -6,17 +6,29 @@ pub const INVALID_FORMATTER_OPTION_MESSAGE: &str = "You must use a valid formatt
 /// The built-in report formatter selected by a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Formatter {
+    /// One compact line per problem for AI agents and similar tools.
     Agent,
+    /// Checkstyle XML.
     Checkstyle,
+    /// One line per problem.
     Compact,
+    /// GitHub Actions annotations and a summary.
     Github,
+    /// GitLab Code Quality JSON.
     Gitlab,
+    /// Stylelint JSON.
     Json,
+    /// JUnit XML.
     Junit,
+    /// SARIF 2.1.0 JSON.
     Sarif,
+    /// Human-readable Stylelint report.
     String,
+    /// TAP 14 output.
     Tap,
+    /// Unix-style one-line diagnostics and a summary.
     Unix,
+    /// Human-readable report followed by per-source summaries.
     Verbose,
 }
 
@@ -68,3 +80,34 @@ impl std::fmt::Display for UnknownFormatter {
 }
 
 impl std::error::Error for UnknownFormatter {}
+
+#[cfg(test)]
+mod tests {
+    use super::Formatter;
+
+    #[test]
+    fn built_in_formatter_names_are_accepted() {
+        for (name, formatter) in [
+            ("agent", Formatter::Agent),
+            ("checkstyle", Formatter::Checkstyle),
+            ("compact", Formatter::Compact),
+            ("github", Formatter::Github),
+            ("gitlab", Formatter::Gitlab),
+            ("json", Formatter::Json),
+            ("junit", Formatter::Junit),
+            ("sarif", Formatter::Sarif),
+            ("string", Formatter::String),
+            ("tap", Formatter::Tap),
+            ("unix", Formatter::Unix),
+            ("verbose", Formatter::Verbose),
+        ] {
+            assert_eq!(Formatter::from_name(name), Some(formatter), "{name}");
+            assert_eq!(name.parse::<Formatter>(), Ok(formatter), "{name}");
+        }
+        assert_eq!(Formatter::from_name("nope"), None);
+        assert_eq!(
+            Formatter::invalid_option_message(),
+            "You must use a valid formatter option: \"agent\", \"checkstyle\", \"compact\", \"github\", \"gitlab\", \"json\", \"junit\", \"sarif\", \"string\", \"tap\", \"unix\", \"verbose\" or a function"
+        );
+    }
+}

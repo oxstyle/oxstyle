@@ -651,7 +651,7 @@ fn built_in_descriptor(name: &str) -> Option<RuleDescriptor> {
         })
 }
 
-fn napi_rule_metadata(metadata: FxHashMap<String, RuleMetadata>) -> BTreeMap<String, RuleMeta> {
+fn napi_rule_metadata(metadata: BTreeMap<String, RuleMetadata>) -> BTreeMap<String, RuleMeta> {
     metadata
         .into_iter()
         .map(|(name, meta)| {
@@ -856,13 +856,14 @@ fn run_lint(options: LinterOptions, include_report: bool) -> Result<LinterResult
             color.map_or(ColorChoice::Auto, ColorChoice::from),
             &terminal,
         );
-        let context = terminal.render_context(&cwd, &process_cwd, color);
+        let context = terminal.render_context(Some(&cwd), &process_cwd, color);
         report.render(formatter, &context)
     } else {
         String::new()
     };
-    let results = report.results.into_iter().map(napi_result).collect();
-    let rule_metadata = napi_rule_metadata(report.rule_metadata);
+    let parts = report.into_parts();
+    let results = parts.results.into_iter().map(napi_result).collect();
+    let rule_metadata = napi_rule_metadata(parts.rule_metadata);
 
     Ok(LinterResult {
         cwd: cwd.display().to_string(),
@@ -1202,24 +1203,20 @@ pub fn format_lint_report(
             }
         }
     }
-    let cwd = return_value
+    let report_cwd = return_value
         .get("cwd")
         .and_then(Value::as_str)
         .filter(|cwd| !cwd.is_empty())
         .map(PathBuf::from);
     let process_cwd = std::env::current_dir().map_err(io_error)?;
-    let cwd_path = cwd.as_deref().unwrap_or(&process_cwd);
     let color_choice = return_value
         .get("color")
         .and_then(Value::as_bool)
         .map_or(ColorChoice::Auto, ColorChoice::from);
-    let report = Report {
-        results: parsed,
-        rule_metadata,
-    };
+    let report = Report::from_results(parsed).with_rule_metadata(rule_metadata);
     let terminal = Terminal::detect();
     let color = color_enabled(color_choice, &terminal);
-    let context = terminal.render_context(cwd_path, &process_cwd, color);
+    let context = terminal.render_context(report_cwd.as_deref(), &process_cwd, color);
     Ok(report.render(formatter, &context))
 }
 

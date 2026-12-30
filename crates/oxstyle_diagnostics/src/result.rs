@@ -1,4 +1,4 @@
-//! Canonical result model shared by every reporting frontend.
+//! Canonical result model shared by the report and language-server crates.
 
 use std::fmt;
 
@@ -9,10 +9,14 @@ use crate::diagnostic::{RuleDescriptor, is_synthetic_rule_id};
 /// A warning severity, matching Stylelint's `Severity` union plus unknown values.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Severity {
+    /// A problem that fails the run.
     #[default]
     Error,
+    /// A problem that does not fail the run.
     Warning,
+    /// Informational severity kept for JSON compatibility with arbitrary input.
     Info,
+    /// Success severity kept for JSON compatibility with arbitrary input.
     Success,
     /// A severity outside the known set, preserved as Stylelint receives it.
     Unknown(String),
@@ -62,9 +66,12 @@ impl Serialize for Severity {
 /// How a rule can be fixed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Fixable {
+    /// The rule is not fixable.
     #[default]
     No,
+    /// The rule explicitly declares itself fixable.
     Yes,
+    /// The rule's `fixable` metadata is truthy but not `true`.
     TruthyOnly,
 }
 
@@ -85,8 +92,11 @@ impl Fixable {
 /// `stylelint`'s `RuleMeta`, reduced to the fields the formatters read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RuleMetadata {
+    /// Documentation URL, when the rule has one.
     pub url: Option<String>,
+    /// Whether the rule is deprecated.
     pub deprecated: bool,
+    /// How the rule can be fixed.
     pub fixable: Fixable,
     /// Static catalogue metadata for built-in rules, supplied by the engine.
     pub descriptor: Option<RuleDescriptor>,
@@ -134,7 +144,9 @@ impl RuleMetadata {
 /// The `fix` field of a warning.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct WarningFix {
+    /// Half-open UTF-16 code unit range in the source text.
     pub range: [u32; 2],
+    /// Replacement text for the range.
     pub text: String,
 }
 
@@ -145,21 +157,30 @@ pub struct WarningFix {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Warning {
+    /// Start line, or `None` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
+    /// Start column, or `None` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub column: Option<usize>,
+    /// End line, or `None` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end_line: Option<usize>,
+    /// End column, or `None` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end_column: Option<usize>,
+    /// Suggested fix, when the warning is fixable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<WarningFix>,
+    /// Rule name, or `None` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule: Option<String>,
+    /// Severity, or `None` when absent (Stylelint reports default it to `error`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<Severity>,
+    /// The warning message.
     pub text: String,
+    /// Rule documentation URL, when present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 }
@@ -168,18 +189,24 @@ pub struct Warning {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParseError {
+    /// Line where parsing failed, or `None` when unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
+    /// Column where parsing failed, or `None` when unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub column: Option<usize>,
+    /// Error type name, such as `CssSyntaxError`.
     pub stylelint_type: String,
+    /// Parse error message.
     pub text: String,
 }
 
 /// One entry of `LintResult.deprecations`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Deprecation {
+    /// Deprecation warning message.
     pub text: String,
+    /// Optional reference or documentation URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
 }
@@ -190,28 +217,39 @@ pub struct Deprecation {
 /// serializes each lint result as-is, so a plain `Vec<&str>` would drop a nesting level.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct InvalidOptionWarning {
+    /// Rendered configuration issue text.
     pub text: String,
 }
 
 /// A rule that fixed at least one problem, as reported by `verboseFormatter`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FixedRule {
+    /// The rule name.
     pub rule: String,
+    /// Number of fixes the rule applied.
     pub count: usize,
 }
 
 /// One lint result, mirroring `stylelint`'s `LintResult`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LintResult {
+    /// Display label for the linted source.
     pub source: Option<String>,
+    /// Whether the result should fail the run.
     pub errored: bool,
+    /// Lint warnings.
     pub warnings: Vec<Warning>,
+    /// Parse errors.
     pub parse_errors: Vec<ParseError>,
+    /// Deprecation notices.
     pub deprecations: Vec<Deprecation>,
+    /// Configuration issues reported as invalid option warnings.
     pub invalid_option_warnings: Vec<InvalidOptionWarning>,
     /// Flattened `_postcssResult.stylelint.fixersData`, preserving entry order.
     pub fixed_rules: Vec<FixedRule>,
+    /// Whether the source was ignored.
     pub ignored: bool,
+    /// Whether any problem was fixed in place.
     pub autofixed: bool,
 }
 

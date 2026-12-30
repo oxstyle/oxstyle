@@ -1,7 +1,7 @@
-//! Terminal and color detection at the frontend boundary.
+//! Terminal and color detection for report callers.
 //!
-//! Frontends resolve the process environment and terminal size once per run
-//! and pass the result to report rendering as an explicit [`RenderContext`].
+//! The CLI and Node API resolve the process environment and terminal size once
+//! per run and pass the result to report rendering as an explicit [`RenderContext`].
 
 use std::env;
 use std::io::IsTerminal;
@@ -40,7 +40,7 @@ impl Terminal {
     /// Probes the real process: standard output, the terminal size and the
     /// environment variables the two support checks read.
     ///
-    /// Frontends call this once per run rather than per render.
+    /// Callers should detect this once per run rather than per render.
     #[must_use]
     pub fn detect() -> Self {
         let stdout_is_tty = std::io::stdout().is_terminal();
@@ -65,14 +65,14 @@ impl Terminal {
 
     /// Builds the explicit render context for a report render.
     #[must_use]
-    pub fn render_context<'a>(
+    pub fn render_context<'path>(
         &self,
-        cwd: &'a Path,
-        process_cwd: &'a Path,
+        report_cwd: Option<&'path Path>,
+        process_cwd: &'path Path,
         color: bool,
-    ) -> RenderContext<'a> {
+    ) -> RenderContext<'path> {
         RenderContext {
-            cwd,
+            report_cwd,
             process_cwd,
             columns: self.columns,
             stdout_is_tty: self.stdout_is_tty,
@@ -379,8 +379,8 @@ mod tests {
         };
         let cwd = Path::new("/work");
         let process_cwd = Path::new("/");
-        let context = terminal.render_context(cwd, process_cwd, true);
-        assert_eq!(context.cwd, cwd);
+        let context = terminal.render_context(Some(cwd), process_cwd, true);
+        assert_eq!(context.report_cwd, Some(cwd));
         assert_eq!(context.process_cwd, process_cwd);
         assert_eq!(context.columns, 100);
         assert!(context.stdout_is_tty);

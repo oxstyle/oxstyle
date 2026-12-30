@@ -1,9 +1,9 @@
-//! Stylelint-compatible result model and report formatters.
+//! Report model and output formatters for lint results.
 //!
-//! The frontends build [`Report`] from engine results (or from arbitrary JSON for
-//! the Node formatter API), resolve terminal capabilities once, and call
-//! [`Report::render`] with an explicit [`RenderContext`]. Rendering never probes
-//! the process environment.
+//! Callers build a [`Report`] from engine results or formatter JSON, resolve
+//! terminal capabilities once, and pass them to [`Report::render`] through a
+//! [`RenderContext`]. Rendering does not read environment variables or terminal
+//! state; only the GitLab formatter checks for a `.git` directory on disk.
 
 mod format;
 mod formatters;
@@ -16,5 +16,5 @@ pub use oxstyle_diagnostics::Formatter;
 pub use render::RenderContext;
 pub use result::{
     Deprecation, Fixable, FixedRule, InvalidOptionWarning, LintResult, ParseError, Report,
-    RuleDescriptor, RuleMetadata, Severity, Warning, WarningFix,
+    ReportParts, RuleDescriptor, RuleMetadata, Severity, Warning, WarningFix,
 };

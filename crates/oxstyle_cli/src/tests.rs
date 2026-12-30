@@ -52,7 +52,7 @@ fn terminal() -> Terminal {
 
 /// A plain render context with color disabled.
 fn render_context(cwd: &Path) -> RenderContext<'_> {
-    terminal().render_context(cwd, cwd, false)
+    terminal().render_context(Some(cwd), cwd, false)
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn rule_metadata_comes_from_the_rules_that_ran() {
     }));
     let cli = Cli::try_parse_from(["oxstyle"]).unwrap();
     let (report, _) = lint_source("a { color: #ffffff; }", None, &config, &cli);
-    let metadata = &report.rule_metadata;
+    let metadata = report.rule_metadata();
     let mut names: Vec<&str> = metadata.keys().map(String::as_str).collect();
     names.sort_unstable();
     assert_eq!(names, ["color-hex-length", "color-no-hex"]);
@@ -271,7 +271,7 @@ fn the_verbose_formatter_reports_problems_fixed_like_stylelint() {
     let config = loaded(json!({ "rules": { "color-hex-length": "short" } }));
     let cli = Cli::try_parse_from(["oxstyle", "--fix"]).unwrap();
     let (report, fixed) = lint_source("a { color: #ffffff; }", None, &config, &cli);
-    assert!(report.results[0].autofixed);
+    assert!(report.results()[0].autofixed);
     assert!(fixed.is_some());
     let cwd = std::env::current_dir().unwrap();
     let text = report.render(Formatter::Verbose, &render_context(&cwd));
@@ -418,7 +418,7 @@ fn fix_suggestions_flag_implies_fixing_and_composes_with_fix_modes() {
     let config = loaded(json!({"rules": {"color-hex-length": "short"}}));
     let (report, fixed) = lint_source("a { color: #ffffff; }", None, &config, &cli);
     assert_eq!(fixed.as_deref(), Some("a { color: #fff; }"));
-    assert!(report.results[0].warnings.is_empty());
+    assert!(report.results()[0].warnings.is_empty());
 }
 
 #[test]
@@ -427,9 +427,9 @@ fn fix_applies_safe_fixes_to_the_text() {
     let config = loaded(json!({"rules": {"color-hex-length": "short"}}));
     let (report, fixed) = lint_source("a { color: #ffffff; }", None, &config, &cli);
     assert_eq!(fixed.as_deref(), Some("a { color: #fff; }"));
-    assert!(report.results[0].autofixed);
+    assert!(report.results()[0].autofixed);
     assert!(
-        report.results[0]
+        report.results()[0]
             .warnings
             .iter()
             .all(|warning| warning.fix.is_none())
@@ -442,32 +442,32 @@ fn lax_fix_recovers_syntax_errors_like_safe_parse() {
     let config = loaded(json!({"rules": {"length-zero-no-unit": true}}));
     let (report, fixed) = lint_source("a { top: 0px } a {", None, &config, &cli);
     assert_eq!(fixed.as_deref(), Some("a { top: 0 } a {}"));
-    assert!(report.results[0].autofixed);
-    assert!(report.results[0].warnings.is_empty());
+    assert!(report.results()[0].autofixed);
+    assert!(report.results()[0].warnings.is_empty());
 
     let (report, fixed) = lint_source("// comment", None, &config, &cli);
     assert_eq!(fixed.as_deref(), Some("// comment"));
-    assert!(!report.results[0].autofixed);
-    assert!(report.results[0].warnings.is_empty());
+    assert!(!report.results()[0].autofixed);
+    assert!(report.results()[0].warnings.is_empty());
 
     let config_empty = loaded(json!({"rules": {"block-no-empty": true}}));
     let (report, fixed) = lint_source("a {", None, &config_empty, &cli);
     assert_eq!(fixed.as_deref(), Some("a {}"));
-    assert_eq!(report.results[0].warnings.len(), 1);
+    assert_eq!(report.results()[0].warnings.len(), 1);
     assert_eq!(
-        report.results[0].warnings[0].rule.as_deref(),
+        report.results()[0].warnings[0].rule.as_deref(),
         Some("block-no-empty")
     );
-    assert_eq!(report.results[0].warnings[0].line, Some(1));
-    assert_eq!(report.results[0].warnings[0].column, Some(3));
+    assert_eq!(report.results()[0].warnings[0].line, Some(1));
+    assert_eq!(report.results()[0].warnings[0].column, Some(3));
 
     let (report, fixed) = lint_source("a { color: red; /* unclosed", None, &config, &cli);
     assert_eq!(fixed.as_deref(), Some("a { color: red; /* unclosed*/}"));
-    assert!(report.results[0].warnings.is_empty());
+    assert!(report.results()[0].warnings.is_empty());
 
     let (report, fixed) = lint_source("a { color: red } } b { top: 0px; }", None, &config, &cli);
     assert_eq!(fixed.as_deref(), Some("a { color: red } b { top: 0; } }"));
-    assert!(report.results[0].warnings.is_empty());
+    assert!(report.results()[0].warnings.is_empty());
 }
 
 #[test]
@@ -484,7 +484,7 @@ fn disable_flags_reach_the_lint_run() {
     );
     let source = "/* stylelint-disable */\na { color: red; }\n";
     let (report, _) = lint_source(source, None, &config, &cli);
-    let rules: Vec<_> = report.results[0]
+    let rules: Vec<_> = report.results()[0]
         .warnings
         .iter()
         .map(|warning| warning.rule.as_deref())
@@ -508,7 +508,7 @@ fn a_false_flag_leaves_the_configured_report_alone() {
     let source = "/* stylelint-disable */\na { color: red; }\n";
     let (report, _) = lint_source(source, None, &config, &cli);
     assert!(
-        report.results[0]
+        report.results()[0]
             .warnings
             .iter()
             .any(|warning| warning.rule.as_deref() == Some("--report-needless-disables"))
@@ -526,7 +526,7 @@ fn a_true_flag_replaces_the_configured_report_as_a_whole() {
     let reports_needless = |patch: LintPatch| {
         let config = loaded_with(config_json.clone(), patch);
         let (report, _) = lint_source(source, None, &config, &cli);
-        report.results[0]
+        report.results()[0]
             .warnings
             .iter()
             .any(|warning| warning.rule.as_deref() == Some("--report-needless-disables"))
@@ -575,7 +575,7 @@ fn cli_report_severity_applies_to_every_report_check() {
     );
     let source = "/* stylelint-disable block-no-empty */\n/* stylelint-disable unknown-rule */\n/* stylelint-disable */\na { color: red; }\n";
     let (report, _) = lint_source(source, None, &config, &cli);
-    let warnings = &report.results[0].warnings;
+    let warnings = &report.results()[0].warnings;
     for rule in [
         "--report-needless-disables",
         "--report-invalid-scope-disables",
@@ -601,7 +601,7 @@ fn report_severity(cli_args: &[&str], config: Value, source: &str, rule: &str) -
     let cli = Cli::try_parse_from(cli_args).unwrap();
     let patched = loaded_with(config, super::cli_patch(&cli));
     let (report, _) = lint_source(source, None, &patched, &cli);
-    report.results[0]
+    report.results()[0]
         .warnings
         .iter()
         .find(|warning| warning.rule.as_deref() == Some(rule))
@@ -803,7 +803,7 @@ fn custom_syntax_overrides_the_extension() {
     let cli = Cli::try_parse_from(["oxstyle", "--custom-syntax", "postcss-scss"]).unwrap();
     let config = loaded(json!({"rules": {"block-no-empty": true}}));
     let (report, _) = lint_source("a { b { } }", None, &config, &cli);
-    let warnings = &report.results[0].warnings;
+    let warnings = &report.results()[0].warnings;
     assert!(
         warnings
             .iter()
@@ -827,7 +827,7 @@ fn css_in_js_config_lints_and_fixes_typescript_files() {
     let cli = Cli::try_parse_from(["oxstyle"]).unwrap();
     let source = "const Button = styled.button`\n  color: #fff;\n  padding: ${x}px;\n`;";
     let (report, _) = lint_source(source, Some(Path::new("Button.tsx")), &config, &cli);
-    let warnings = &report.results[0].warnings;
+    let warnings = &report.results()[0].warnings;
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].rule.as_deref(), Some("color-no-hex"));
     assert_eq!((warnings[0].line, warnings[0].column), (Some(2), Some(10)));
@@ -839,7 +839,7 @@ fn css_in_js_config_lints_and_fixes_typescript_files() {
     }));
     let source = "const Button = styled.button`\n  color: #ffffff;\n  padding: ${x}px;\n`;";
     let (report, fixed) = lint_source(source, Some(Path::new("Button.tsx")), &fix_config, &fix_cli);
-    assert!(report.results[0].autofixed);
+    assert!(report.results()[0].autofixed);
     assert_eq!(
         fixed.as_deref(),
         Some("const Button = styled.button`\n  color: #fff;\n  padding: ${x}px;\n`;")
@@ -881,7 +881,7 @@ fn rule_filters_preserve_order_and_override_rules() {
         super::cli_patch(&cli),
     );
     let (report, _) = lint_source("a { color: #12; } b {}", None, &config, &cli);
-    let warnings = &report.results[0].warnings;
+    let warnings = &report.results()[0].warnings;
     assert!(
         warnings
             .iter()
@@ -900,13 +900,13 @@ fn rule_filters_preserve_order_and_override_rules() {
         Cli::try_parse_from(["oxstyle", "-D", "block-no-empty", "-A", "block-no-empty"]).unwrap();
     let config = loaded_with(json!({}), super::cli_patch(&cli));
     let (report, _) = lint_source("a {}", None, &config, &cli);
-    assert!(report.results[0].warnings.is_empty());
+    assert!(report.results()[0].warnings.is_empty());
 
     let cli = Cli::try_parse_from(["oxstyle", "-W", "block-no-empty"]).unwrap();
     let config = loaded_with(json!({}), super::cli_patch(&cli));
     let (report, _) = lint_source("a {}", None, &config, &cli);
     assert_eq!(
-        report.results[0].warnings[0].severity,
+        report.results()[0].warnings[0].severity,
         Some(Severity::Warning)
     );
 }
@@ -1418,7 +1418,7 @@ fn the_formatters_match_the_output_of_stylelint_for_every_case() {
                 ..LintResult::default()
             });
         }
-        let mut report = Report::from_results(entries);
+        let mut rule_metadata: std::collections::HashMap<String, RuleMetadata> = Default::default();
         for (name, meta) in case["ruleMetadata"].as_object().expect("ruleMetadata") {
             let fixable = if meta["fixable"] == Value::Bool(true) {
                 Fixable::Yes
@@ -1427,7 +1427,7 @@ fn the_formatters_match_the_output_of_stylelint_for_every_case() {
             } else {
                 Fixable::No
             };
-            report.rule_metadata.insert(
+            rule_metadata.insert(
                 name.clone(),
                 RuleMetadata {
                     url: meta["url"].as_str().map(str::to_owned),
@@ -1437,6 +1437,7 @@ fn the_formatters_match_the_output_of_stylelint_for_every_case() {
                 },
             );
         }
+        let report = Report::from_results(entries).with_rule_metadata(rule_metadata);
         Prepared { report }
     }
 
@@ -1472,7 +1473,7 @@ fn the_formatters_match_the_output_of_stylelint_for_every_case() {
         let color = super::terminal::use_color_with(ColorChoice::Auto, false, is_windows, &lookup);
         let hyperlinks = super::terminal::hyperlink_supported_with(false, is_windows, &lookup);
         let ctx = RenderContext {
-            cwd,
+            report_cwd: Some(cwd),
             process_cwd: Path::new("/"),
             columns: RenderContext::DEFAULT_COLUMNS,
             stdout_is_tty: false,

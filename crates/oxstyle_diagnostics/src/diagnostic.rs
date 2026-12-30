@@ -1,4 +1,4 @@
-//! Engine-facing records shared with reporting frontends.
+//! Engine-facing records shared with the reporting crates.
 
 use std::{sync::Arc, time::Duration};
 
@@ -25,12 +25,15 @@ pub fn is_synthetic_rule_id(rule: &str) -> bool {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
+    /// A rule violation that makes the result errored.
     #[default]
     Error,
+    /// A rule violation that does not fail the run.
     Warning,
 }
 
 impl Severity {
+    /// The lowercase severity name used in reports.
     #[inline]
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -44,8 +47,11 @@ impl Severity {
 /// Accumulated execution time for one rule across the linted files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleTiming {
+    /// The rule name.
     pub rule: String,
+    /// Total time spent running the rule.
     pub duration: Duration,
+    /// Number of times the rule ran.
     pub calls: usize,
 }
 
@@ -86,34 +92,44 @@ pub struct RunRule {
 
 /// One Stylelint warning record.
 ///
-/// `F` is the engine-specific fix payload; reporting frontends use the default
-/// `()` because they consume [`EditInfo`] values instead of applying fixes.
+/// `Fix` is the engine-specific fix payload; callers that only render results use
+/// the default `()` because they consume [`EditInfo`] values instead of applying fixes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(bound(serialize = ""))]
-pub struct StylelintWarning<F = ()> {
+pub struct StylelintWarning<Fix = ()> {
+    /// Start line of the warning.
     pub line: usize,
+    /// Start column of the warning.
     pub column: usize,
+    /// End line of the warning.
     #[serde(rename = "endLine")]
     pub end_line: usize,
+    /// End column of the warning.
     #[serde(rename = "endColumn")]
     pub end_column: usize,
+    /// The rule name.
     pub rule: &'static str,
+    /// The severity name (`error` or `warning`).
     pub severity: &'static str,
+    /// The warning message.
     pub text: String,
+    /// The engine-specific fix payload, when one was produced.
     #[serde(skip)]
-    pub fix: Option<F>,
+    pub fix: Option<Fix>,
 }
 
 /// The result of linting one text.
 ///
-/// `F` is the engine-specific fix payload stored on each warning.
+/// `Fix` is the engine-specific fix payload stored on each warning.
 #[derive(Debug)]
-pub struct Linted<F = ()> {
-    pub warnings: Vec<StylelintWarning<F>>,
+pub struct Linted<Fix = ()> {
+    /// Warnings produced while linting the text.
+    pub warnings: Vec<StylelintWarning<Fix>>,
     /// Parallel to `warnings`; empty unless edit info was requested and is meaningful.
     pub edit_infos: Vec<Option<EditInfo>>,
     /// The final text; `Some` only when fixing.
     pub fixed: Option<String>,
+    /// Whether at least one fix was applied.
     pub autofixed: bool,
     /// Rules that applied at least one fix, with the number of applied fixes.
     pub fixed_rules: Vec<(String, usize)>,
@@ -125,7 +141,7 @@ pub struct Linted<F = ()> {
     pub rule_timings: Vec<RuleTiming>,
 }
 
-impl<F> Linted<F> {
+impl<Fix> Linted<Fix> {
     /// The empty result Stylelint returns for a file that has not changed since the last run.
     #[must_use]
     pub fn cached() -> Self {
@@ -162,14 +178,14 @@ impl ConfigIssue for String {
 
 /// One file's lint result.
 ///
-/// `F` is the engine-specific fix payload stored on each warning and `I` is the
-/// frontend-specific configuration issue type.
+/// `Fix` is the engine-specific fix payload stored on each warning and `Issue` is the
+/// caller-specific configuration issue type.
 #[derive(Debug)]
-pub struct RunFile<F = (), I = String> {
+pub struct RunFile<Fix = (), Issue = String> {
     /// The display label the result and formatters use as `source`.
     pub source: String,
     /// `None` when the config's `ignoreFiles` exclude the file.
-    pub linted: Option<Linted<F>>,
+    pub linted: Option<Linted<Fix>>,
     /// Config issues reported as `invalidOptionWarnings` when validation is enabled.
-    pub invalid_option_warnings: Vec<I>,
+    pub invalid_option_warnings: Vec<Issue>,
 }

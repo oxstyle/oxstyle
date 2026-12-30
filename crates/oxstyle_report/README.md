@@ -8,23 +8,9 @@
 
 # Oxstyle report
 
-Shared result model and report formatters for
-[Oxstyle](https://github.com/oxstyle/oxstyle), a Stylelint-compatible CSS, SCSS, Sass and Less
-linter.
+Report assembly and output formatters for [Oxstyle](https://github.com/oxstyle/oxstyle).
 
-- `Report` plus re-exported `Formatter`, `LintResult`, `Warning`, `Severity` and `RuleMetadata`
-  model types from `oxstyle_diagnostics`, shared by the CLI and Node API.
-- Formatters `agent`, `checkstyle`, `compact`, `github`, `gitlab`, `json`, `junit`, `sarif`,
-  `string`, `tap`, `unix` and `verbose`.
-- Stylelint-compatible output for the built-in formats, including terminal colors, wrapping and
-  path handling.
-- Machine-readable reports for coding agents, GitHub Actions annotations, GitLab Code Quality
-  reports and CI dashboards.
-
-The CLI and Node-API formatter API build a `Report` from engine results, resolve terminal and
-color capabilities once at the frontend boundary, and call `Report::render` with an explicit
-`RenderContext`. Rendering does not probe the environment, stdout or terminal size. The crate
-depends only on `oxstyle_diagnostics`, not on the linter engine, parser or rule registry.
+`oxstyle_report` builds a `Report` from engine results or formatter JSON and renders it with the selected built-in formatter. Text output supports terminal colors, wrapping, hyperlinks and shortened paths; machine-readable output covers JSON, GitHub Actions, GitLab Code Quality, SARIF, JUnit, Checkstyle, TAP and coding agents.
 
 ## Documentation
 

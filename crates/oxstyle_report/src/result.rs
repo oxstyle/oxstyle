@@ -1,5 +1,7 @@
 //! Report model and conversion from engine results.
 
+use std::collections::BTreeMap;
+
 use oxstyle_diagnostics::{ConfigIssue, Linted, RunFile, RunRule, is_synthetic_rule_id};
 pub use oxstyle_diagnostics::{
     Deprecation, Fixable, FixedRule, InvalidOptionWarning, LintResult, ParseError, RuleDescriptor,
@@ -7,40 +9,58 @@ pub use oxstyle_diagnostics::{
 };
 use rustc_hash::FxHashMap;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfigIssuePolicy {
+    Include,
+    Omit,
+}
+
 /// The results of one run plus the rule metadata their formatters need.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
+    results: Vec<LintResult>,
+    rule_metadata: BTreeMap<String, RuleMetadata>,
+}
+
+/// Owned contents of a [`Report`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReportParts {
+    /// Per-file lint results.
     pub results: Vec<LintResult>,
-    pub rule_metadata: FxHashMap<String, RuleMetadata>,
+    /// Rule metadata keyed by rule name.
+    pub rule_metadata: BTreeMap<String, RuleMetadata>,
 }
 
 impl Report {
     /// Converts engine results into the canonical model, keeping config issues in
     /// `invalidOptionWarnings`.
-    pub fn from_run_files<F, I: ConfigIssue>(
-        files: impl IntoIterator<Item = RunFile<F, I>>,
+    #[must_use]
+    pub fn from_run_files<Fix, Issue: ConfigIssue>(
+        files: impl IntoIterator<Item = RunFile<Fix, Issue>>,
     ) -> Self {
-        Self::from_run_files_with_mode(files, true)
+        Self::from_run_files_with_config_issue_policy(files, ConfigIssuePolicy::Include)
     }
 
     /// Converts engine results for the CLI, which prints config issues separately and
     /// leaves `invalidOptionWarnings` out of formatter results.
-    pub fn from_run_files_without_config_issues<F, I: ConfigIssue>(
-        files: impl IntoIterator<Item = RunFile<F, I>>,
+    #[must_use]
+    pub fn from_run_files_without_config_issues<Fix, Issue: ConfigIssue>(
+        files: impl IntoIterator<Item = RunFile<Fix, Issue>>,
     ) -> Self {
-        Self::from_run_files_with_mode(files, false)
+        Self::from_run_files_with_config_issue_policy(files, ConfigIssuePolicy::Omit)
     }
 
-    fn from_run_files_with_mode<F, I: ConfigIssue>(
-        files: impl IntoIterator<Item = RunFile<F, I>>,
-        include_config_issues: bool,
+    fn from_run_files_with_config_issue_policy<Fix, Issue: ConfigIssue>(
+        files: impl IntoIterator<Item = RunFile<Fix, Issue>>,
+        config_issue_policy: ConfigIssuePolicy,
     ) -> Self {
         let files = files.into_iter();
         let mut results = Vec::with_capacity(files.size_hint().0);
-        let mut rule_metadata: FxHashMap<String, RuleMetadata> = FxHashMap::default();
-        for file in files {
-            let (result, rules) = from_run_file(file, include_config_issues);
-            for rule in rules {
+        let mut rule_metadata = BTreeMap::new();
+        for run_file in files {
+            let converted = convert_run_file(run_file, config_issue_policy);
+            for rule in converted.rules {
                 if is_synthetic_rule_id(&rule.name) {
                     continue;
                 }
@@ -62,7 +82,7 @@ impl Report {
                     metadata.descriptor = Some(descriptor);
                 }
             }
-            results.push(result);
+            results.push(converted.lint_result);
         }
         Self {
             results,
@@ -75,7 +95,38 @@ impl Report {
     pub fn from_results(results: Vec<LintResult>) -> Self {
         Self {
             results,
-            rule_metadata: FxHashMap::default(),
+            rule_metadata: BTreeMap::new(),
+        }
+    }
+
+    /// Replaces the rule metadata collected for the report.
+    #[must_use]
+    pub fn with_rule_metadata(
+        mut self,
+        rule_metadata: impl IntoIterator<Item = (String, RuleMetadata)>,
+    ) -> Self {
+        self.rule_metadata = rule_metadata.into_iter().collect();
+        self
+    }
+
+    /// Per-file lint results.
+    #[must_use]
+    pub fn results(&self) -> &[LintResult] {
+        &self.results
+    }
+
+    /// Rule metadata keyed by rule name.
+    #[must_use]
+    pub fn rule_metadata(&self) -> &BTreeMap<String, RuleMetadata> {
+        &self.rule_metadata
+    }
+
+    /// Consumes the report and returns its results and rule metadata.
+    #[must_use]
+    pub fn into_parts(self) -> ReportParts {
+        ReportParts {
+            results: self.results,
+            rule_metadata: self.rule_metadata,
         }
     }
 
@@ -84,50 +135,48 @@ impl Report {
     pub fn errored(&self) -> bool {
         self.results.iter().any(|result| result.errored)
     }
-
-    /// Total number of warnings across all results.
-    #[must_use]
-    pub fn warning_count(&self) -> usize {
-        self.results
-            .iter()
-            .map(|result| result.warnings.len())
-            .sum()
-    }
 }
 
-fn from_run_file<F, I: ConfigIssue>(
-    file: RunFile<F, I>,
-    include_config_issues: bool,
-) -> (LintResult, Vec<RunRule>) {
-    let Some(linted) = file.linted else {
-        return (
-            LintResult {
-                source: Some(file.source),
+struct ConvertedRunFile {
+    lint_result: LintResult,
+    rules: Vec<RunRule>,
+}
+
+fn convert_run_file<Fix, Issue: ConfigIssue>(
+    run_file: RunFile<Fix, Issue>,
+    config_issue_policy: ConfigIssuePolicy,
+) -> ConvertedRunFile {
+    let include_config_issues = config_issue_policy == ConfigIssuePolicy::Include;
+    let Some(linted) = run_file.linted else {
+        return ConvertedRunFile {
+            lint_result: LintResult {
+                source: Some(run_file.source),
                 ignored: true,
                 ..LintResult::default()
             },
-            Vec::new(),
-        );
+            rules: Vec::new(),
+        };
     };
     let Linted {
-        warnings,
+        warnings: stylelint_warnings,
         edit_infos,
         fixed: _,
         autofixed,
-        fixed_rules,
+        fixed_rules: fixed_rule_counts,
         rules,
         cached,
         rule_timings: _,
     } = linted;
     let config_errored = include_config_issues
-        && file
+        && run_file
             .invalid_option_warnings
             .iter()
             .any(ConfigIssue::is_error);
     let invalid_option_warnings: Vec<InvalidOptionWarning> = if include_config_issues {
-        file.invalid_option_warnings
+        run_file
+            .invalid_option_warnings
             .into_iter()
-            .map(|entry| InvalidOptionWarning { text: entry.text() })
+            .map(|issue| InvalidOptionWarning { text: issue.text() })
             .collect()
     } else {
         Vec::new()
@@ -146,13 +195,13 @@ fn from_run_file<F, I: ConfigIssue>(
     } else {
         None
     };
-    let mut infos = edit_infos.into_iter();
-    let warnings: Vec<Warning> = warnings
+    let mut edit_infos = edit_infos.into_iter();
+    let warnings: Vec<Warning> = stylelint_warnings
         .into_iter()
         .map(|warning| {
-            let fix = infos.next().flatten().map(|info| WarningFix {
-                range: info.range,
-                text: info.text,
+            let fix = edit_infos.next().flatten().map(|edit_info| WarningFix {
+                range: edit_info.range,
+                text: edit_info.text,
             });
             let url = custom_urls
                 .as_ref()
@@ -171,7 +220,7 @@ fn from_run_file<F, I: ConfigIssue>(
             }
         })
         .collect();
-    let fixed_rules = fixed_rules
+    let fixed_rules = fixed_rule_counts
         .into_iter()
         .map(|(rule, count)| FixedRule { rule, count })
         .collect();
@@ -181,9 +230,9 @@ fn from_run_file<F, I: ConfigIssue>(
         || warnings
             .iter()
             .any(|warning| warning.severity == Some(Severity::Error));
-    (
-        LintResult {
-            source: Some(file.source),
+    ConvertedRunFile {
+        lint_result: LintResult {
+            source: Some(run_file.source),
             errored,
             warnings,
             parse_errors: Vec::new(),
@@ -194,7 +243,7 @@ fn from_run_file<F, I: ConfigIssue>(
             autofixed,
         },
         rules,
-    )
+    }
 }
 
 #[cfg(test)]
@@ -281,48 +330,51 @@ mod tests {
     #[test]
     fn report_converts_linted_results_and_rule_metadata() {
         let report = Report::from_run_files([file("error")]);
-        let result = &report.results[0];
-        assert_eq!(result.source.as_deref(), Some("a.css"));
-        assert!(result.errored);
-        assert!(!result.ignored);
-        assert!(!result.autofixed);
-        assert_eq!(result.invalid_option_warnings.len(), 1);
-        assert_eq!(
-            result.invalid_option_warnings[0].text,
-            "stylelint.config.json: rules.x: config warning"
-        );
-        assert_eq!(result.warnings.len(), 1);
-        let warning = &result.warnings[0];
-        assert_eq!(warning.line, Some(1));
-        assert_eq!(warning.column, Some(2));
-        assert_eq!(warning.end_line, Some(1));
-        assert_eq!(warning.end_column, Some(5));
-        assert_eq!(
-            warning.text,
-            "Expected \"#ffffff\" to be \"#fff\" (color-hex-length)"
-        );
-        assert_eq!(warning.severity, Some(Severity::Error));
-        assert_eq!(warning.rule.as_deref(), Some("color-hex-length"));
-        assert_eq!(warning.url.as_deref(), Some("https://example.com/hex"));
-        let fix = warning.fix.as_ref().expect("edit info is mapped to a fix");
-        assert_eq!(fix.range, [0, 3]);
-        assert_eq!(fix.text, "new");
-        assert_eq!(result.fixed_rules.len(), 1);
-        assert_eq!(result.fixed_rules[0].rule, "color-hex-length");
-        assert_eq!(result.fixed_rules[0].count, 1);
-        assert_eq!(report.rule_metadata.len(), 1);
-        let metadata = &report.rule_metadata["color-hex-length"];
-        assert_eq!(metadata.fixable, Fixable::Yes);
-        assert_eq!(
-            metadata.url.as_deref(),
-            Some("https://stylelint.io/user-guide/rules/color-hex-length/")
-        );
-        assert_eq!(metadata.descriptor, Some(DESCRIPTOR));
-        assert!(!metadata.deprecated);
+        let expected_result = LintResult {
+            source: Some("a.css".into()),
+            errored: true,
+            warnings: vec![Warning {
+                line: Some(1),
+                column: Some(2),
+                end_line: Some(1),
+                end_column: Some(5),
+                fix: Some(WarningFix {
+                    range: [0, 3],
+                    text: "new".into(),
+                }),
+                rule: Some("color-hex-length".into()),
+                severity: Some(Severity::Error),
+                text: "Expected \"#ffffff\" to be \"#fff\" (color-hex-length)".into(),
+                url: Some("https://example.com/hex".into()),
+            }],
+            parse_errors: Vec::new(),
+            deprecations: Vec::new(),
+            invalid_option_warnings: vec![InvalidOptionWarning {
+                text: "stylelint.config.json: rules.x: config warning".into(),
+            }],
+            fixed_rules: vec![FixedRule {
+                rule: "color-hex-length".into(),
+                count: 1,
+            }],
+            ignored: false,
+            autofixed: false,
+        };
+        assert_eq!(report.results(), std::slice::from_ref(&expected_result));
+
+        let expected_metadata = BTreeMap::from([(
+            "color-hex-length".into(),
+            RuleMetadata {
+                url: Some("https://stylelint.io/user-guide/rules/color-hex-length/".into()),
+                deprecated: false,
+                fixable: Fixable::Yes,
+                descriptor: Some(DESCRIPTOR),
+            },
+        )]);
+        assert_eq!(report.rule_metadata(), &expected_metadata);
 
         let without_config = Report::from_run_files_without_config_issues([file("error")]);
         assert!(
-            without_config.results[0].errored,
+            without_config.results()[0].errored,
             "an error warning errors the result even without config issues"
         );
     }
@@ -330,18 +382,19 @@ mod tests {
     #[test]
     fn cli_results_omit_config_issues_and_convert_ignored_files() {
         let report = Report::from_run_files_without_config_issues([file("warning")]);
-        assert!(!report.results[0].errored);
-        assert!(report.results[0].invalid_option_warnings.is_empty());
+        assert!(!report.results()[0].errored);
+        assert!(report.results()[0].invalid_option_warnings.is_empty());
 
         let ignored = Report::from_run_files([RunFile::<(), TestConfigIssue> {
             source: "ignored.css".into(),
             linted: None,
             invalid_option_warnings: Vec::new(),
         }]);
-        assert!(ignored.results[0].ignored);
-        assert_eq!(ignored.results[0].source.as_deref(), Some("ignored.css"));
-        assert!(ignored.results[0].warnings.is_empty());
+        assert!(ignored.results()[0].ignored);
+        assert_eq!(ignored.results()[0].source.as_deref(), Some("ignored.css"));
+        assert!(ignored.results()[0].warnings.is_empty());
     }
+
     #[test]
     fn cached_linted_is_marked_ignored_like_stylelint() {
         let report = Report::from_run_files([RunFile::<(), TestConfigIssue> {
@@ -349,7 +402,7 @@ mod tests {
             linted: Some(Linted::cached()),
             invalid_option_warnings: Vec::new(),
         }]);
-        let result = &report.results[0];
+        let result = &report.results()[0];
         assert!(
             result.ignored,
             "Stylelint maps a cached clean file to ignored"
@@ -357,7 +410,6 @@ mod tests {
         assert_eq!(result.source.as_deref(), Some("clean.css"));
         assert!(!result.errored);
         assert!(result.warnings.is_empty());
-        assert_eq!(report.warning_count(), 0);
         assert!(!report.errored());
     }
 
@@ -365,27 +417,26 @@ mod tests {
     fn report_converts_unknown_severity_and_empty_edit_infos() {
         let report = Report::from_run_files_without_config_issues([file("fatal")]);
         assert_eq!(
-            report.results[0].warnings[0].severity,
+            report.results()[0].warnings[0].severity,
             Some(Severity::Unknown("fatal".to_owned()))
         );
-        assert!(!report.results[0].errored);
+        assert!(!report.results()[0].errored);
 
         let mut run = file("warning");
         run.linted.as_mut().expect("linted").edit_infos.clear();
         let report = Report::from_run_files_without_config_issues([run]);
-        assert!(report.results[0].warnings[0].fix.is_none());
+        assert!(report.results()[0].warnings[0].fix.is_none());
     }
 
     #[test]
-    fn report_helpers_count_warnings_and_errors_across_results() {
+    fn errored_aggregates_across_results() {
         let report = Report::from_run_files_without_config_issues([file("warning"), file("error")]);
-        assert_eq!(report.warning_count(), 2);
         assert!(report.errored());
 
         let empty = Report::from_results(vec![LintResult::default()]);
-        assert_eq!(empty.warning_count(), 0);
         assert!(!empty.errored());
     }
+
     #[test]
     fn config_warnings_do_not_error_but_config_errors_do() {
         let mut warning_only = file("warning");
@@ -396,11 +447,11 @@ mod tests {
             .warnings
             .clear();
         let report = Report::from_run_files([warning_only]);
-        assert!(!report.results[0].errored);
+        assert!(!report.results()[0].errored);
         assert!(!report.errored());
-        assert_eq!(report.results[0].invalid_option_warnings.len(), 1);
+        assert_eq!(report.results()[0].invalid_option_warnings.len(), 1);
         assert!(
-            report.results[0].invalid_option_warnings[0]
+            report.results()[0].invalid_option_warnings[0]
                 .text
                 .contains("stylelint.config.json")
         );
@@ -413,10 +464,10 @@ mod tests {
                 TestConfigIssue::error("stylelint.config.json: rules.x: broken");
         }
         let report = Report::from_run_files([error_only]);
-        assert!(report.results[0].errored);
+        assert!(report.results()[0].errored);
         assert!(report.errored());
         assert!(
-            report.results[0].invalid_option_warnings[0]
+            report.results()[0].invalid_option_warnings[0]
                 .text
                 .contains("broken")
         );
@@ -449,7 +500,7 @@ mod tests {
             ];
         }
         let report = Report::from_run_files([run]);
-        assert!(report.rule_metadata.is_empty());
+        assert!(report.rule_metadata().is_empty());
     }
 
     #[test]
@@ -462,14 +513,14 @@ mod tests {
             linted.rules[0].url = None;
         }
         let report = Report::from_run_files_without_config_issues([first, second]);
-        assert_eq!(report.rule_metadata.len(), 1);
+        assert_eq!(report.rule_metadata().len(), 1);
         assert_eq!(
-            report.rule_metadata["color-hex-length"].fixable,
+            report.rule_metadata()["color-hex-length"].fixable,
             Fixable::No
         );
-        assert_eq!(report.results[1].warnings[0].url, None);
+        assert_eq!(report.results()[1].warnings[0].url, None);
         assert_eq!(
-            report.rule_metadata["color-hex-length"].url.as_deref(),
+            report.rule_metadata()["color-hex-length"].url.as_deref(),
             Some("https://stylelint.io/user-guide/rules/color-hex-length/")
         );
     }

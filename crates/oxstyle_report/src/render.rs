@@ -8,19 +8,20 @@ use crate::result::Report;
 
 /// Everything the formatters need from their environment.
 ///
-/// The frontends resolve the terminal, color and working-directory state once
-/// and pass it here; rendering never probes the process environment.
+/// Callers resolve the terminal, color and working-directory state once and
+/// pass it here; rendering never reads environment variables or terminal
+/// state. The GitLab formatter checks for a `.git` directory on disk.
 ///
-/// `cwd` is `returnValue.cwd`; an empty path stands for "absent" and falls back
-/// to `process_cwd`, as `(returnValue && returnValue.cwd) || process.cwd()`
-/// does. `process_cwd` stands in for `process.cwd()`, which `path.relative()`
-/// resolves non-absolute paths against.
+/// `report_cwd` is `returnValue.cwd`; `None` falls back to `process_cwd`, as
+/// `(returnValue && returnValue.cwd) || process.cwd()` does. `process_cwd`
+/// stands in for `process.cwd()`, which `path.relative()` resolves non-absolute
+/// paths against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RenderContext<'a> {
+pub struct RenderContext<'path> {
     /// `returnValue.cwd` used to shorten report paths.
-    pub cwd: &'a Path,
-    /// Process working directory used to resolve relative `cwd` and source paths.
-    pub process_cwd: &'a Path,
+    pub report_cwd: Option<&'path Path>,
+    /// Process working directory used to resolve relative `report_cwd` and source paths.
+    pub process_cwd: &'path Path,
     /// Terminal width in columns. The string formatter clamps narrower widths
     /// to [`Self::DEFAULT_COLUMNS`].
     pub columns: usize,
@@ -34,16 +35,17 @@ pub struct RenderContext<'a> {
     pub hyperlinks: bool,
 }
 
-impl<'a> RenderContext<'a> {
+impl<'path> RenderContext<'path> {
     /// Default width for terminals with unknown reported width, and the minimum
     /// width assumed by the string formatter when wrapping.
     pub const DEFAULT_COLUMNS: usize = 80;
 
-    /// Builds a context with no terminal capabilities and color disabled.
+    /// Builds a context with default columns, Unicode enabled, and color and
+    /// hyperlinks disabled.
     #[must_use]
-    pub fn new(cwd: &'a Path, process_cwd: &'a Path) -> Self {
+    pub fn new(report_cwd: Option<&'path Path>, process_cwd: &'path Path) -> Self {
         Self {
-            cwd,
+            report_cwd,
             process_cwd,
             columns: Self::DEFAULT_COLUMNS,
             stdout_is_tty: false,
@@ -82,7 +84,7 @@ impl Report {
     ///     ..LintResult::default()
     /// }]);
     ///
-    /// let context = RenderContext::new(Path::new("."), Path::new("."));
+    /// let context = RenderContext::new(Some(Path::new(".")), Path::new("."));
     /// assert_eq!(
     ///     report.render(Formatter::Compact, &context),
     ///     "a.css: line 1, col 2, error - Unexpected invalid hex color\n",
@@ -90,8 +92,8 @@ impl Report {
     /// ```
     #[must_use]
     pub fn render(&self, formatter: Formatter, context: &RenderContext<'_>) -> String {
-        let ctx = Context::new(context, &self.rule_metadata);
-        render(formatter, &self.results, &ctx)
+        let ctx = Context::new(context, self.rule_metadata());
+        render(formatter, self.results(), &ctx)
     }
 }
 
@@ -115,7 +117,7 @@ mod tests {
             ..LintResult::default()
         }]);
         let context = RenderContext {
-            cwd: Path::new("/work"),
+            report_cwd: Some(Path::new("/work")),
             process_cwd: Path::new("/"),
             columns: 120,
             stdout_is_tty: true,

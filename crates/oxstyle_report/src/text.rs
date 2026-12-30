@@ -1,18 +1,9 @@
 //! Terminal-width text measurement, wrapping and report trimming.
 
-#[cfg(test)]
-use std::borrow::Cow;
-
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use oxstyle_diagnostics::strip_terminal_sequences;
-
-use crate::render::RenderContext;
-
-/// Default width for terminals with unknown reported width, and the minimum
-/// width assumed by the string formatter when wrapping.
-pub(super) const ASSUMED_COLUMNS: usize = RenderContext::DEFAULT_COLUMNS;
 
 /// Terminal columns of `text`.
 ///
@@ -85,7 +76,8 @@ fn break_word(word: &str, width: usize) -> (&str, &str) {
 ///
 /// Consumed spaces are dropped; inner runs of spaces survive because
 /// splitting on `' '` yields empty words that rejoin as `"  "`. A word
-/// wider than `width` is hard-broken by [`break_word`].
+/// wider than `width` is hard-broken by [`break_word`]. `full_width` must be
+/// `text_width(text)`; it lets the common unwrapped case skip splitting.
 pub(super) fn for_each_wrapped_line(
     text: &str,
     width: usize,
@@ -135,12 +127,12 @@ pub(super) fn for_each_wrapped_line(
 /// Greedy word wrap to `width` terminal columns, collecting each line.
 #[cfg(test)]
 #[must_use]
-pub(super) fn wrap_text(text: &str, width: usize) -> Vec<Cow<'_, str>> {
+pub(super) fn wrap_text(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
     let full_width = text_width(text);
     for_each_wrapped_line(text, width, full_width, &mut line, |_, text_line, _| {
-        lines.push(Cow::Owned(text_line.to_owned()));
+        lines.push(text_line.to_owned());
     });
     lines
 }
@@ -159,6 +151,16 @@ pub(super) fn trim_report_end(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_whitespace_trims_bom_but_keeps_next_line() {
+        assert!(is_report_whitespace('\u{feff}'));
+        assert!(is_report_whitespace(' '));
+        assert!(is_report_whitespace('\n'));
+        assert!(!is_report_whitespace('\u{85}'));
+        assert_eq!(trim_report_end("x\u{feff}\n "), "x");
+        assert_eq!(trim_report_end("x\u{85}"), "x\u{85}");
+    }
 
     #[test]
     fn text_width_strips_vt_control_sequences() {
