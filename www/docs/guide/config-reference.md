@@ -52,12 +52,25 @@ JavaScript and TypeScript configs must export the config object as their default
 | `reportUnscopedDisables` | `DisableSettings` | off | Report disable comments not scoped to a rule. |
 | `configurationComment` | string | `oxstyle` and `stylelint` | Prefix for configuration comments. Custom values replace the built-in `oxstyle` and `stylelint` pair. |
 | `quiet` | boolean | `false` | Report only problems with `error` severity. |
-| `fix` | boolean | `false` | Apply safe fixes in strict mode. |
+| `fix` | boolean | `false` | Apply safe fixes in strict mode. Suggestion fixes require CLI `--fix-suggestions` or Node API `fixSuggestions: true`. |
 | `computeEditInfo` | boolean | `false` | Attach edit info to fixable warnings when not fixing. |
 | `formatter` | string | CLI: `"string"`; Node API: `"json"` | Built-in formatter name. |
 | `maxWarnings` | non-negative integer | none | Warning limit recorded by the Node API and run result. The CLI's exit gate is controlled by `--max-warnings`. |
 | `allowEmptyInput` | boolean | `false` | Succeed when the input matches no files. |
 | `cache` | boolean | `false` | Reuse results from the cache file. |
+
+Config `fix: true` only enables safe fixing, matching Stylelint. To opt into suggestion fixes, keep `fix: true` (or omit it) in the config and pass the CLI flag or Node API option explicitly:
+
+```sh
+# .oxstylerc.json: { "fix": true, "rules": { ... } }
+npx oxstyle "src/**/*.css" --fix-suggestions
+```
+
+```js
+await lint({ files: "src/**/*.css", configFile: ".oxstylerc.json", fixSuggestions: true });
+```
+
+Suggestion fixes apply only while fixing, may change behavior, and are rejected when combined with Node API `fix: false`. `--compute-edit-info` / `computeEditInfo` is ignored while fixing, as with `--fix`.
 
 The `report*Disables` options accept these shapes:
 

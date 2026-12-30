@@ -150,7 +150,7 @@ These options can be set in a config file. Many also have CLI flags, Node API op
 | `reportUnscopedDisables` | off | Report disable comments not scoped to a rule. |
 | `configurationComment` | `oxstyle` and `stylelint` | Prefixes accepted for disable directives. A custom value replaces both defaults. |
 | `quiet` | `false` | Suppress warning-severity reports. |
-| `fix` | `false` | Apply safe fixes in strict mode. |
+| `fix` | `false` | Apply safe fixes in strict mode. Suggestion fixes require CLI `--fix-suggestions` or Node API `fixSuggestions: true`. |
 | `computeEditInfo` | `false` | Include fix edit info in JSON warnings. |
 | `validate` | `true` | Validate rule names and rule options. |
 | `allowEmptyInput` | `false` | Succeed when no files match. |
@@ -159,6 +159,8 @@ These options can be set in a config file. Many also have CLI flags, Node API op
 | `cache` | `false` | Reuse clean results from the cache file. |
 
 The `report*Disables` options accept `true`, `false`, `{ except, severity }` or `[enabled, options]`. With reporting enabled, `except` excludes matching rules from the report; the tuple `[false, { except }]` enables reporting only for the matching rules.
+
+`fix: true` in a config applies safe fixes only. Suggestion fixes are opt-in through the CLI `--fix-suggestions` flag (which implies `--fix`) or the Node API `fixSuggestions: true` option; they may change behavior, so review the result. See [Automatic fixes](/guide/automatic-fixes#suggestion-fixes-opt-in).
 
 `referenceFiles` (string, string[], object, or array of those; resolved relative to the config directory) supplies reference declarations and values to rules that resolve symbols across files, and `languageOptions` adds custom syntax data and directionality. Both are described in the [Config file reference](/guide/config-reference#languageoptions).
 

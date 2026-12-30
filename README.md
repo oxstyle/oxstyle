@@ -20,7 +20,7 @@ Oxstyle lints CSS, SCSS, Sass and Less with Stylelint's rules, configuration fil
 - **320 built-in rules.** Coverage includes 153 standard Stylelint rules, 71 `stylelint-scss` rules, 86 `@stylistic/stylelint-plugin` rules, 6 `stylelint-less` rules and 4 `stylelint-order` rules.
 - **Stylelint-compatible output.** Rule options, warning text, positions, fixes, formatters and exit codes follow Stylelint 18.2.0.
 - **No Node.js for JSON configs.** JSON and JSONC configuration files are read natively. JavaScript and TypeScript configs and native `jsPlugins` modules are evaluated through Node.js only when configured.
-- **Fix safely.** `--fix` applies Stylelint-compatible fixes in strict mode. `--fix=lax` recovers and fixes files with syntax errors.
+- **Fix safely.** `--fix` applies Stylelint-compatible safe fixes in strict mode. `--fix=lax` recovers and fixes files with syntax errors; `--fix-suggestions` opts into suggestion fixes too.
 - **Editor support.** The native language server powers the VS Code, Zed and Neovim integrations, published in separate repositories under the Oxstyle organization.
 - **Checked against upstream.** The conformance suite runs pinned Stylelint rule tests. See [Conformance and development](#conformance-and-development).
 

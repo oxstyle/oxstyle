@@ -55,6 +55,8 @@ pub enum UsageError {
     InvalidResults,
     UnsupportedCustomSyntax(String),
     InvalidFixMode(String),
+    /// `fix: false` combined with `fixSuggestions: true`.
+    ConflictingFixOptions,
     /// A malformed path or glob; the message comes from the walker/glob parser.
     InvalidGlob(String),
     SuppressionFileNotFound,
@@ -73,6 +75,9 @@ impl fmt::Display for UsageError {
                 write!(f, "Unsupported customSyntax: {name}")
             }
             Self::InvalidFixMode(mode) => write!(f, "Invalid fix mode: {mode}"),
+            Self::ConflictingFixOptions => {
+                f.write_str("Cannot use `fix: false` with `fixSuggestions: true` options")
+            }
             Self::InvalidGlob(message) => f.write_str(message),
             Self::SuppressionFileNotFound => f.write_str(
                 "The suppressions file does not exist. Please run the command with \"--suppress\" or \"--suppress=<rule>\" to create it.",
@@ -403,6 +408,10 @@ mod tests {
             (
                 UsageError::InvalidFixMode("y".into()),
                 "Invalid fix mode: y",
+            ),
+            (
+                UsageError::ConflictingFixOptions,
+                "Cannot use `fix: false` with `fixSuggestions: true` options",
             ),
             (UsageError::InvalidGlob("bad glob".into()), "bad glob"),
         ];

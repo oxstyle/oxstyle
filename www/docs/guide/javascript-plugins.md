@@ -121,11 +121,45 @@ The Rust host owns all policy:
 - `oxstyle-disable`/`stylelint-disable` filtering, `ignoreDisables` and all `report*Disables` checks;
 - `quiet` mode and `disableFix`;
 - `ignoreFiles` and ignore patterns;
-- fix selection (`--fix` applies only `safe` fixes; `suggestion` fixes appear only in edit info), multi-edit non-overlap, rollback when a fixed file fails to reparse or validation, and repeated fixpoint passes;
+- fix selection (`--fix` applies only `safe` fixes; `--fix-suggestions` or Node API `fixSuggestions: true` opts into `suggestion` fixes, which otherwise appear only in edit info), multi-edit non-overlap, rollback when a fixed file fails to reparse or validation, and repeated fixpoint passes;
 - warning ordering and every CLI, Node API and LSP output shape;
 - cache keys.
 
 A fix is `{ kind: "safe" | "suggestion", edits: Edit[] }`. Edits within one fix must not overlap and are applied atomically; a multi-edit fix cannot interleave with another rule's edits. Fixes are mapped back to the original source with UTF-16 spans, including BOM-prefixed, CRLF and non-ASCII files; parser-only sanitized placeholders from the Rust fallback parser are never exposed as source text or rewritten. Invalid or reversed spans are dropped rather than corrupting output.
+
+### Safe and suggestion fixes
+
+With `--fix`, only fixes reported as `kind: "safe"` are applied to files. A rule can report `kind: "suggestion"` instead:
+
+```ts
+context.report({
+  node: token,
+  messageId: "unexpected",
+  fix: {
+    kind: "suggestion",
+    edits: [context.edit.replace(token.span, "currentColor")],
+  },
+});
+```
+
+Suggestion fixes stay visible through `--compute-edit-info` and editor quick fixes, but `--fix` leaves the file unchanged. Opt in to applying them with `--fix-suggestions`:
+
+```sh
+npx oxstyle "src/**/*.css" --fix-suggestions
+npx oxstyle "src/**/*.css" --fix=lax --fix-suggestions
+```
+
+The Node API equivalent is `fixSuggestions: true`, which implies strict fixing unless `fix` selects `"strict"` or `"lax"`; `fix: false` conflicts with `fixSuggestions: true`.
+
+```js
+const result = await lint({
+  files: "src/**/*.css",
+  fixSuggestions: true,
+  // fix: "lax", // optional syntax mode
+});
+```
+
+Safe and suggestion fixes share the same overlap resolution, multi-edit normalization, rollback, strict/lax handling and repeated fixpoint passes. `--fix-suggestions` can rewrite more than safe fixes, so review the result and avoid applying it blindly. Plugin fixes with `kind: "suggestion"` follow the same opt-in through the Node host path.
 
 ## Testing plugins
 

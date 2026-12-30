@@ -23,7 +23,7 @@ export interface Edit {
   readonly text: string
 }
 
-/** A fix attached to a report. `--fix` applies only `safe` fixes. */
+/** A fix attached to a report. `--fix` applies only `safe` fixes; `--fix-suggestions` or `fixSuggestions` opts into `suggestion` fixes. */
 export interface Fix {
   readonly kind: "safe" | "suggestion"
   readonly edits: readonly Edit[]

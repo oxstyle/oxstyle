@@ -1,4 +1,4 @@
-//! Fix application: `Safe` selection, rollback on broken syntax, fixpoint loop.
+//! Fix application: fix-kind policy, rollback on broken syntax, fixpoint loop.
 
 use std::path::Path;
 
@@ -26,16 +26,50 @@ pub enum FixMode {
     Lax,
 }
 
+/// Which [`FixKind`]s a fixing run applies.
+///
+/// Safe fixes always apply while fixing. Suggestion fixes apply only when the run
+/// explicitly opts in (`--fix-suggestions` / `fixSuggestions`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FixPolicy {
+    /// Apply only [`FixKind::Safe`] fixes (the default, Stylelint-compatible `--fix`).
+    #[default]
+    SafeOnly,
+    /// Apply both safe and [`FixKind::Suggestion`] fixes.
+    SafeAndSuggestions,
+}
+
+impl FixPolicy {
+    /// Whether the policy applies fixes of `kind`.
+    #[inline]
+    pub(crate) const fn includes(self, kind: FixKind) -> bool {
+        match kind {
+            FixKind::Safe => true,
+            FixKind::Suggestion => matches!(self, Self::SafeAndSuggestions),
+        }
+    }
+
+    /// The policy for an explicit `fix_suggestions` opt-in.
+    #[inline]
+    pub(crate) const fn from_suggestions(fix_suggestions: bool) -> Self {
+        if fix_suggestions {
+            Self::SafeAndSuggestions
+        } else {
+            Self::SafeOnly
+        }
+    }
+}
+
 /// Applies non-overlapping fixes in a single pass, or `None` if nothing changes.
 ///
 /// A multi-edit [`Fix`] is first normalized into a single [`Edit`] over
 /// `[min_start, max_end]`, so it can never interleave with edits from other rules.
-/// With `safe_only`, fixes that are not [`FixKind::Safe`] are skipped. Edits that are
-/// out of range or not on char boundaries are dropped.
-fn apply_fixes(source: &str, fixes: &[Fix], safe_only: bool) -> Option<String> {
+/// Fixes whose kind is not included by `policy` are skipped. Edits that are out of
+/// range or not on char boundaries are dropped.
+fn apply_fixes(source: &str, fixes: &[Fix], policy: FixPolicy) -> Option<String> {
     let mut edits: Vec<Edit> = fixes
         .iter()
-        .filter(|fix| !safe_only || fix.kind == FixKind::Safe)
+        .filter(|fix| policy.includes(fix.kind))
         .filter_map(|fix| fix.normalize_to_single_edit(source))
         .collect();
     if edits.is_empty() {
@@ -407,9 +441,10 @@ pub(crate) struct FixRun<'a> {
     pub scope: &'a DisableScope,
     pub path: Option<&'a Path>,
     pub mode: FixMode,
+    pub policy: FixPolicy,
 }
 
-/// Fixpoint over `Safe` fixes, up to [`MAX_FIX_PASSES`] passes.
+/// Fixpoint over fixes selected by `run.policy`, up to [`MAX_FIX_PASSES`] passes.
 ///
 /// - A fatal parser error in the source: nothing is fixed.
 /// - `Strict` and any recoverable error in the source: nothing is fixed.
@@ -432,7 +467,7 @@ pub(crate) fn fix_with(source: &str, run: &FixRun<'_>, pass: LintPass) -> (Strin
     let mut pass = pass;
     let mut applied_fixers: Vec<(String, usize)> = Vec::new();
     for _ in 0..MAX_FIX_PASSES {
-        let Some(next) = apply_fixes(&current, &pass.fixes, true) else {
+        let Some(next) = apply_fixes(&current, &pass.fixes, run.policy) else {
             break;
         };
         let candidate = lint_fix_pass(
@@ -452,7 +487,10 @@ pub(crate) fn fix_with(source: &str, run: &FixRun<'_>, pass: LintPass) -> (Strin
         {
             break;
         }
-        for &(rule, count) in &pass.fixers {
+        for &(rule, kind, count) in &pass.fixers {
+            if !run.policy.includes(kind) {
+                continue;
+            }
             match applied_fixers.iter_mut().find(|(name, _)| name == rule) {
                 Some((_, total)) => *total += count,
                 None => applied_fixers.push((rule.to_owned(), count)),
@@ -515,7 +553,7 @@ fn fix_with_sequential(
             if step.parse_error.is_some() {
                 break;
             }
-            let Some(next) = apply_fixes(&current, &step.fixes, true) else {
+            let Some(next) = apply_fixes(&current, &step.fixes, run.policy) else {
                 continue;
             };
             let probe = if run.mode == FixMode::Lax {
@@ -559,7 +597,10 @@ fn fix_with_sequential(
                 lines_final.applied_fixers = applied_fixers;
                 return (current, lines_final);
             }
-            for &(rule_name, count) in &step.fixers {
+            for &(rule_name, kind, count) in &step.fixers {
+                if !run.policy.includes(kind) {
+                    continue;
+                }
                 match applied_fixers
                     .iter_mut()
                     .find(|(name, _)| name == rule_name)
@@ -590,7 +631,7 @@ fn fix_with_sequential(
     (current, final_pass)
 }
 
-/// Lints `source` with default options and applies `Safe` fixes (`Lax` mode).
+/// Lints `source` with default options and applies safe fixes (`Lax` mode).
 #[cfg(test)]
 pub(crate) fn lint_and_fix(
     source: &str,
@@ -608,7 +649,7 @@ pub(crate) fn lint_and_fix(
     )
 }
 
-/// Lints `source` under `options` and `scope` and applies `Safe` fixes (`Lax` mode).
+/// Lints `source` under `options` and `scope` and applies safe fixes (`Lax` mode).
 #[cfg(test)]
 pub(crate) fn lint_and_fix_with(
     source: &str,
@@ -626,6 +667,7 @@ pub(crate) fn lint_and_fix_with(
         scope,
         path: None,
         mode: FixMode::Lax,
+        policy: FixPolicy::SafeOnly,
     };
     let pass = lint_once_with(source, syntax, rules, quiet, options, scope);
     fix_with(source, &run, pass)
@@ -638,7 +680,7 @@ mod tests {
     use super::*;
     use crate::{
         config::{Config, ConfigStore},
-        diagnostic::StylelintWarning,
+        diagnostic::{FixKind, StylelintWarning},
         lint::LintPatch,
     };
 
@@ -668,6 +710,16 @@ mod tests {
         scope: &'a DisableScope,
         mode: FixMode,
     ) -> FixRun<'a> {
+        run_in_with_policy(rules, options, scope, mode, FixPolicy::SafeOnly)
+    }
+
+    fn run_in_with_policy<'a>(
+        rules: &'a RuleSet,
+        options: &'a LintOptions,
+        scope: &'a DisableScope,
+        mode: FixMode,
+        policy: FixPolicy,
+    ) -> FixRun<'a> {
         FixRun {
             syntax: Syntax::Css,
             rules,
@@ -676,6 +728,7 @@ mod tests {
             scope,
             path: None,
             mode,
+            policy,
         }
     }
 
@@ -714,7 +767,12 @@ mod tests {
 
         // The interior edit is skipped because the composite fix covers [11..23].
         let interior = Fix::single(span(15, 16), "255");
-        let fixed = apply_fixes(source, &[composite, interior], false).unwrap();
+        let fixed = apply_fixes(
+            source,
+            &[composite, interior],
+            FixPolicy::SafeAndSuggestions,
+        )
+        .unwrap();
         assert_eq!(fixed, "a { color: rgb(0, 0, 0 /*ok*/); }");
     }
 
@@ -723,7 +781,7 @@ mod tests {
         let source = "a { color: red }";
         let ins1 = Fix::insert_after(span(14, 14), ";");
         let ins2 = Fix::insert_after(span(14, 14), ";");
-        let fixed = apply_fixes(source, &[ins1, ins2], false).unwrap();
+        let fixed = apply_fixes(source, &[ins1, ins2], FixPolicy::SafeAndSuggestions).unwrap();
         assert_eq!(fixed, "a { color: red; }");
     }
 
@@ -734,8 +792,12 @@ mod tests {
         let margin = Fix::single(span(24, 27), "0");
         let expected = "a { color: blue; margin: 0; }";
 
-        let forward = apply_fixes(source, &[color.clone(), margin.clone()], false);
-        let backward = apply_fixes(source, &[margin, color], false);
+        let forward = apply_fixes(
+            source,
+            &[color.clone(), margin.clone()],
+            FixPolicy::SafeAndSuggestions,
+        );
+        let backward = apply_fixes(source, &[margin, color], FixPolicy::SafeAndSuggestions);
         assert_eq!(forward.as_deref(), Some(expected));
         assert_eq!(backward.as_deref(), Some(expected));
     }
@@ -746,7 +808,7 @@ mod tests {
         let inner = Fix::single(span(12, 13), "x");
         for fixes in [[outer.clone(), inner.clone()], [inner, outer]] {
             assert_eq!(
-                apply_fixes(RED, &fixes, false).as_deref(),
+                apply_fixes(RED, &fixes, FixPolicy::SafeAndSuggestions).as_deref(),
                 Some("a { color: blue; }")
             );
         }
@@ -756,7 +818,10 @@ mod tests {
     fn edits_after_multibyte_text_land_on_the_right_bytes() {
         // `é` is two bytes.
         let fix = Fix::single(span(3, 4), "b");
-        assert_eq!(apply_fixes("é a", &[fix], false).as_deref(), Some("é b"));
+        assert_eq!(
+            apply_fixes("é a", &[fix], FixPolicy::SafeAndSuggestions).as_deref(),
+            Some("é b")
+        );
     }
 
     #[test]
@@ -768,7 +833,14 @@ mod tests {
             Fix::single(span(0, 99), "x"),
             Fix::single(span(3, 2), "x"),
         ] {
-            assert_eq!(apply_fixes(source, std::slice::from_ref(&fix), false), None);
+            assert_eq!(
+                apply_fixes(
+                    source,
+                    std::slice::from_ref(&fix),
+                    FixPolicy::SafeAndSuggestions
+                ),
+                None
+            );
             assert_eq!(edit_info(source, &fix), None);
         }
     }
@@ -776,15 +848,198 @@ mod tests {
     #[test]
     fn suggestions_are_not_applied_by_safe_fixing() {
         let fix = Fix::single(span(11, 14), "blue").suggestion();
-        assert_eq!(apply_fixes(RED, std::slice::from_ref(&fix), true), None);
-        // Without the `Safe` filter every kind is applied.
         assert_eq!(
-            apply_fixes(RED, std::slice::from_ref(&fix), false).as_deref(),
+            apply_fixes(RED, std::slice::from_ref(&fix), FixPolicy::SafeOnly),
+            None
+        );
+        // Opting into suggestions applies them.
+        assert_eq!(
+            apply_fixes(
+                RED,
+                std::slice::from_ref(&fix),
+                FixPolicy::SafeAndSuggestions
+            )
+            .as_deref(),
+            Some("a { color: blue; }")
+        );
+    }
+
+    #[test]
+    fn safe_fixes_apply_under_both_policies() {
+        let fix = Fix::single(span(11, 14), "blue");
+        for policy in [FixPolicy::SafeOnly, FixPolicy::SafeAndSuggestions] {
+            assert_eq!(
+                apply_fixes(RED, std::slice::from_ref(&fix), policy).as_deref(),
+                Some("a { color: blue; }")
+            );
+        }
+    }
+
+    #[test]
+    fn safe_and_suggestion_fixes_keep_source_order_and_overlap_resolution() {
+        let safe = Fix::single(span(11, 14), "blue");
+        let suggestion = Fix::single(span(24, 27), "0").suggestion();
+        let source = "a { color: red; margin: 0px; }";
+        let expected = "a { color: blue; margin: 0; }";
+        for fixes in [
+            [safe.clone(), suggestion.clone()],
+            [suggestion.clone(), safe.clone()],
+        ] {
+            assert_eq!(
+                apply_fixes(source, &fixes, FixPolicy::SafeOnly).as_deref(),
+                Some("a { color: blue; margin: 0px; }")
+            );
+            assert_eq!(
+                apply_fixes(source, &fixes, FixPolicy::SafeAndSuggestions).as_deref(),
+                Some(expected)
+            );
+        }
+
+        // An earlier suggestion edit claims its span before a later safe edit when
+        // suggestions are enabled; with safe-only fixing the suggestion is filtered and
+        // the safe edit applies.
+        let suggestion_outer = Fix::single(span(11, 14), "blue").suggestion();
+        let safe_inner = Fix::single(span(12, 13), "x");
+        assert_eq!(
+            apply_fixes(
+                RED,
+                &[suggestion_outer.clone(), safe_inner.clone()],
+                FixPolicy::SafeOnly
+            )
+            .as_deref(),
+            Some("a { color: rxd; }")
+        );
+        assert_eq!(
+            apply_fixes(
+                RED,
+                &[suggestion_outer, safe_inner],
+                FixPolicy::SafeAndSuggestions
+            )
+            .as_deref(),
             Some("a { color: blue; }")
         );
     }
 
     // ---- fix_with --------------------------------------------------------------------
+
+    #[test]
+    fn suggestion_fixes_require_the_opt_in_policy() {
+        let source = "a { color: red; margin: 0px; }";
+        let safe = Fix::single(span(11, 14), "blue");
+        let suggestion = Fix::single(span(24, 27), "0").suggestion();
+        let (options, scope) = (LintOptions::default(), DisableScope::default());
+        let rules = RuleSet::default();
+        for mode in [FixMode::Strict, FixMode::Lax] {
+            let safe_only = run_in(&rules, &options, &scope, mode);
+            let (out, _) = fix_with(
+                source,
+                &safe_only,
+                pass_with(source, vec![safe.clone(), suggestion.clone()]),
+            );
+            assert_eq!(out, "a { color: blue; margin: 0px; }");
+
+            let with_suggestions = run_in_with_policy(
+                &rules,
+                &options,
+                &scope,
+                mode,
+                FixPolicy::SafeAndSuggestions,
+            );
+            let (out, _) = fix_with(
+                source,
+                &with_suggestions,
+                pass_with(source, vec![safe.clone(), suggestion.clone()]),
+            );
+            assert_eq!(out, "a { color: blue; margin: 0; }");
+        }
+    }
+
+    #[test]
+    fn applied_fixers_follow_the_policy() {
+        let source = "a { color: red; margin: 0px; }";
+        let safe = Fix::single(span(11, 14), "blue");
+        let suggestion = Fix::single(span(24, 27), "0").suggestion();
+        let make_pass = || {
+            let mut pass = pass_with(source, vec![safe.clone(), suggestion.clone()]);
+            pass.fixers = vec![
+                ("safe-rule", FixKind::Safe, 1),
+                ("suggestion-rule", FixKind::Suggestion, 1),
+            ];
+            pass
+        };
+        let (options, scope) = (LintOptions::default(), DisableScope::default());
+        let rules = RuleSet::default();
+
+        let safe_only = run_in(&rules, &options, &scope, FixMode::Strict);
+        let (out, pass) = fix_with(source, &safe_only, make_pass());
+        assert_eq!(out, "a { color: blue; margin: 0px; }");
+        assert_eq!(pass.applied_fixers, [("safe-rule".to_owned(), 1)]);
+
+        let with_suggestions = run_in_with_policy(
+            &rules,
+            &options,
+            &scope,
+            FixMode::Strict,
+            FixPolicy::SafeAndSuggestions,
+        );
+        let (out, pass) = fix_with(source, &with_suggestions, make_pass());
+        assert_eq!(out, "a { color: blue; margin: 0; }");
+        assert_eq!(
+            pass.applied_fixers,
+            [
+                ("safe-rule".to_owned(), 1),
+                ("suggestion-rule".to_owned(), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_suggestion_pass_that_breaks_the_syntax_is_rolled_back() {
+        let broken = Fix::delete(span(2, 3)).suggestion();
+        let (options, scope) = (LintOptions::default(), DisableScope::default());
+        let rules = RuleSet::default();
+        for mode in [FixMode::Strict, FixMode::Lax] {
+            let run = run_in_with_policy(
+                &rules,
+                &options,
+                &scope,
+                mode,
+                FixPolicy::SafeAndSuggestions,
+            );
+            let (out, pass) = fix_with(RED, &run, pass_with(RED, vec![broken.clone()]));
+            assert_eq!(out, RED);
+            assert!(pass.applied_fixers.is_empty());
+        }
+    }
+
+    #[test]
+    fn strict_mode_blocks_suggestion_fixes_while_lax_mode_applies_them() {
+        let suggestion = Fix::single(span(11, 14), "blue").suggestion();
+        let (options, scope) = (LintOptions::default(), DisableScope::default());
+        let rules = RuleSet::default();
+        let recovered = || {
+            let mut pass = pass_with(RED, vec![suggestion.clone()]);
+            pass.syntax_errors = 1;
+            pass
+        };
+        let strict = run_in_with_policy(
+            &rules,
+            &options,
+            &scope,
+            FixMode::Strict,
+            FixPolicy::SafeAndSuggestions,
+        );
+        assert_eq!(fix_with(RED, &strict, recovered()).0, RED);
+
+        let lax = run_in_with_policy(
+            &rules,
+            &options,
+            &scope,
+            FixMode::Lax,
+            FixPolicy::SafeAndSuggestions,
+        );
+        assert_eq!(fix_with(RED, &lax, recovered()).0, "a { color: blue; }");
+    }
 
     #[test]
     fn a_clean_pass_is_applied_in_both_modes() {

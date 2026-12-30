@@ -7,7 +7,7 @@ use cow_utils::CowUtils;
 
 use super::file_kind::FileKind;
 pub use super::fix::FixMode;
-use super::fix::{FixRun, Utf16Index, fix_with, non_overlapping_edit_info_with_index};
+use super::fix::{FixPolicy, FixRun, Utf16Index, fix_with, non_overlapping_edit_info_with_index};
 use super::pass::{lint_once_with_path, lint_once_with_path_lax};
 use super::safe_parse;
 use crate::{
@@ -27,8 +27,10 @@ pub const INTERNAL_ERROR_RULE: &str = "oxstyle-internal-error";
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RunOptions {
     pub quiet: bool,
-    /// `None` only reports; `Some(mode)` also applies safe fixes.
+    /// `None` only reports; `Some(mode)` also applies fixes.
     pub fix: Option<FixMode>,
+    /// Apply suggestion fixes as well as safe fixes when fixing.
+    pub fix_suggestions: bool,
     /// `computeEditInfo` from the caller's API options. Ignored while fixing,
     /// matching Stylelint's reporter.
     pub compute_edit_info: bool,
@@ -253,6 +255,7 @@ fn lint_unguarded(
                 scope,
                 path,
                 mode,
+                policy: FixPolicy::from_suggestions(run.fix_suggestions),
             };
             // The returned pass already corresponds to the final text.
             let (fixed, pass) = fix_with(source, &fix_run, pass);
@@ -753,6 +756,7 @@ mod tests {
         RunOptions {
             quiet: false,
             fix: Some(FixMode::Strict),
+            fix_suggestions: false,
             compute_edit_info: false,
             collect_timings: false,
         }
