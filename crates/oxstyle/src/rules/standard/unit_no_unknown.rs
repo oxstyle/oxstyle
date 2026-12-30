@@ -4,9 +4,9 @@ use crate::lint::standard::is_unicode_range_descriptor_node;
 use crate::{
     context::LintContext,
     utils::{
-        OptionMatcher, at_rule_prelude_span, ident_name, is_standard_syntax_at_rule,
-        is_standard_syntax_value, media_feature_groups, options_matches, parse_option_matchers,
-        unprefixed,
+        OptionMatcher, at_rule_prelude_span, ident_name, is_css_ident_char,
+        is_standard_syntax_at_rule, is_standard_syntax_value, media_feature_groups,
+        options_matches, parse_option_matchers, unprefixed,
     },
 };
 use oxc_css_parser::{
@@ -84,10 +84,6 @@ struct ParenFrame {
 
 fn is_ident_start_char(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_' || b >= 0x80
-}
-
-fn is_ident_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b >= 0x80
 }
 
 fn starts_ident(bytes: &[u8], i: usize, end: usize) -> bool {
@@ -235,7 +231,7 @@ impl UnitNoUnknown {
             // Hash token #...
             if bytes[i] == b'#' {
                 i += 1;
-                while i < end && is_ident_char(bytes[i]) {
+                while i < end && is_css_ident_char(bytes[i]) {
                     i += 1;
                 }
                 continue;
@@ -279,7 +275,7 @@ impl UnitNoUnknown {
 
                 if starts_ident(bytes, i, end) {
                     let unit_start = i;
-                    while i < end && is_ident_char(bytes[i]) {
+                    while i < end && is_css_ident_char(bytes[i]) {
                         i += 1;
                     }
                     let is_ignored = stack.iter().any(|f| f.ignored);
@@ -315,7 +311,7 @@ impl UnitNoUnknown {
             // Identifier or Function token
             if starts_ident(bytes, i, end) {
                 let start = i;
-                while i < end && is_ident_char(bytes[i]) {
+                while i < end && is_css_ident_char(bytes[i]) {
                     i += 1;
                 }
                 if i < end && bytes[i] == b'(' {

@@ -209,7 +209,7 @@ crate::impl_rule_runner!(StylisticSelectorAttributeOperatorSpaceAfter, run_once)
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject_start};
+    use crate::tester::{Tester, reject_start, reject_warnings_start as reject_starts};
 
     const NAME: &str = "@stylistic/selector-attribute-operator-space-after";
     const SCSS_NAME: &str = "@stylistic/scss/selector-attribute-operator-space-after";
@@ -220,26 +220,6 @@ mod tests {
 
     fn rejected_after(operator: &str) -> String {
         format!("Unexpected whitespace after \"{operator}\"")
-    }
-
-    fn reject_starts<'a, M: Into<String>>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: Vec<(M, (usize, usize))>,
-    ) -> FailCase<'a> {
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .into_iter()
-                .map(|(message, (line, column))| ExpectedWarning {
-                    message: message.into(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
     }
 
     #[test]

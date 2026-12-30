@@ -20,7 +20,10 @@ use serde_json::Value;
 use super::common::{NodeKind, is_charset_at_rule, point, report_charset_warning, span, tree};
 use crate::{context::LintContext, diagnostic::Fix, rules::CssRule};
 
-use crate::utils::{find_string_end, read_css_ident, read_escape_bytes};
+use crate::utils::{
+    find_string_end, is_css_ident_start_or_escape, read_css_ident, read_escape_bytes,
+    skip_block_comment_bounded, skip_line_comment_breaks_bounded,
+};
 
 crate::define_oxstyle_rule! {
     /// Specify single or double quotes around strings.
@@ -331,11 +334,11 @@ fn scss_address_token_spans(source: &str) -> Vec<AddressToken> {
     while i < len {
         let b = bytes[i];
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i, len);
+            i = skip_block_comment_bounded(bytes, i, len);
             continue;
         }
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-            i = skip_line_comment(bytes, i, len);
+            i = skip_line_comment_breaks_bounded(bytes, i, len, false);
             continue;
         }
         if b == b'"' || b == b'\'' {
@@ -447,7 +450,7 @@ fn scan_code(
     while i < to {
         let b = bytes[i];
         if allow_comments && b == b'/' && i + 1 < to && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i, to);
+            i = skip_block_comment_bounded(bytes, i, to);
             continue;
         }
         if allow_comments
@@ -456,7 +459,7 @@ fn scan_code(
             && i + 1 < to
             && bytes[i + 1] == b'/'
         {
-            i = skip_line_comment(bytes, i, to);
+            i = skip_line_comment_breaks_bounded(bytes, i, to, false);
             continue;
         }
         // Interpolations are scanned as code, so a `//` inside one is no comment.
@@ -519,7 +522,7 @@ fn scan_code(
             continue;
         }
         if b != b'-'
-            && is_css_name_start(b)
+            && is_css_ident_start_or_escape(b)
             && !preceded_by_name(bytes, i)
             && let Some((name_end, resolved)) = read_css_ident(bytes, i, to)
         {
@@ -564,28 +567,6 @@ fn scan_code(
     }
 }
 
-fn skip_block_comment(bytes: &[u8], i: usize, to: usize) -> usize {
-    let mut j = i + 2;
-    while j + 1 < to {
-        if bytes[j] == b'*' && bytes[j + 1] == b'/' {
-            return j + 2;
-        }
-        j += 1;
-    }
-    to
-}
-
-fn skip_line_comment(bytes: &[u8], i: usize, to: usize) -> usize {
-    let mut j = i + 2;
-    while j < to {
-        if bytes[j] == b'\n' || bytes[j] == b'\r' {
-            return j;
-        }
-        j += 1;
-    }
-    to
-}
-
 fn interpolation_end(bytes: &[u8], open: usize, to: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut i = open + 1;
@@ -622,10 +603,6 @@ fn interpolation_end(bytes: &[u8], open: usize, to: usize) -> Option<usize> {
         i += 1;
     }
     None
-}
-
-fn is_css_name_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || matches!(b, b'_' | b'-' | b'\\') || b >= 0x80
 }
 
 fn preceded_by_name(bytes: &[u8], i: usize) -> bool {
@@ -713,11 +690,11 @@ fn check_selector(
     while i < len {
         let b = bytes[i];
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i, len);
+            i = skip_block_comment_bounded(bytes, i, len);
             continue;
         }
         if line_comments && b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-            i = skip_line_comment(bytes, i, len);
+            i = skip_line_comment_breaks_bounded(bytes, i, len, false);
             continue;
         }
         if b == b'"' || b == b'\'' {
@@ -735,11 +712,11 @@ fn check_selector(
             while j < len && depth > 0 {
                 let c = bytes[j];
                 if c == b'/' && j + 1 < len && bytes[j + 1] == b'*' {
-                    j = skip_block_comment(bytes, j, len);
+                    j = skip_block_comment_bounded(bytes, j, len);
                     continue;
                 }
                 if line_comments && c == b'/' && j + 1 < len && bytes[j + 1] == b'/' {
-                    j = skip_line_comment(bytes, j, len);
+                    j = skip_line_comment_breaks_bounded(bytes, j, len, false);
                     continue;
                 }
                 if c == b'"' || c == b'\'' {
@@ -855,27 +832,7 @@ crate::impl_rule_runner!(StylisticStringQuotes, run_once);
 mod tests {
     use serde_json::{Value, json};
 
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject_start};
-
-    fn reject_starts<'a, M: Into<String>>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: Vec<(M, (usize, usize))>,
-    ) -> FailCase<'a> {
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .into_iter()
-                .map(|(message, (line, column))| ExpectedWarning {
-                    message: message.into(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
+    use crate::tester::{Tester, reject_start, reject_warnings_start as reject_starts};
 
     #[test]
     fn stylelint_css_single() {

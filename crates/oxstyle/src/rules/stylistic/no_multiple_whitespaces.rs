@@ -18,7 +18,10 @@ use serde_json::Value;
 use super::common::{NodeKind, report_charset_warning, span, tree};
 use crate::{context::LintContext, diagnostic::Fix, rules::CssRule};
 
-use crate::utils::ends_with_escape;
+use crate::utils::{
+    ends_with_escape, skip_block_comment_bounded, skip_line_comment_breaks_bounded,
+    skip_string_bounded,
+};
 
 crate::define_oxstyle_rule! {
     /// Disallow multiple whitespaces.
@@ -186,45 +189,6 @@ fn skip_escape(bytes: &[u8], i: usize, end: usize) -> (usize, bool) {
     ((i + 1 + ch_len).min(end), true)
 }
 
-fn skip_string(bytes: &[u8], i: usize, end: usize) -> usize {
-    let quote = bytes[i];
-    let mut j = i + 1;
-    while j < end {
-        if bytes[j] == b'\\' {
-            j = (j + 2).min(end);
-            continue;
-        }
-        if bytes[j] == quote {
-            return j + 1;
-        }
-        j += 1;
-    }
-    end
-}
-
-fn skip_block_comment(bytes: &[u8], i: usize, end: usize) -> usize {
-    let mut j = i + 2;
-    while j + 1 < end {
-        if bytes[j] == b'*' && bytes[j + 1] == b'/' {
-            return j + 2;
-        }
-        j += 1;
-    }
-    end
-}
-
-fn line_comment_end(bytes: &[u8], i: usize, end: usize, form_feed: bool) -> usize {
-    let mut j = i + 2;
-    while j < end {
-        let b = bytes[j];
-        if b == b'\n' || b == b'\r' || (form_feed && b == 0x0c) {
-            break;
-        }
-        j += 1;
-    }
-    j
-}
-
 fn preceded_by_ident(byte: Option<u8>) -> bool {
     byte.is_some_and(|b| {
         b.is_ascii_alphanumeric()
@@ -297,20 +261,20 @@ fn find_runs(value: &str, syntax: oxc_css_parser::Syntax) -> Vec<Run> {
     while i < len {
         let b = bytes[i];
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            let end = skip_block_comment(bytes, i, len);
+            let end = skip_block_comment_bounded(bytes, i, len);
             comments.push(Range { start: i, end });
             i = end;
             continue;
         }
         if spells_inline && b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-            let end = line_comment_end(bytes, i, len, scss_or_sass);
+            let end = skip_line_comment_breaks_bounded(bytes, i, len, scss_or_sass);
             comments.push(Range { start: i, end });
             comment_breaks.push(end);
             i = end;
             continue;
         }
         if b == b'"' || b == b'\'' {
-            i = skip_string(bytes, i, len);
+            i = skip_string_bounded(bytes, i, len);
             continue;
         }
         if (b == b'u' || b == b'U')
@@ -337,15 +301,15 @@ fn find_runs(value: &str, syntax: oxc_css_parser::Syntax) -> Vec<Run> {
                 while close < end && depth > 0 {
                     let b = bytes[close];
                     if b == b'"' || b == b'\'' {
-                        close = skip_string(bytes, close, end);
+                        close = skip_string_bounded(bytes, close, end);
                     } else if b == b'/' && close + 1 < end && bytes[close + 1] == b'*' {
-                        close = skip_block_comment(bytes, close, end);
+                        close = skip_block_comment_bounded(bytes, close, end);
                     } else if spells_inline
                         && b == b'/'
                         && close + 1 < end
                         && bytes[close + 1] == b'/'
                     {
-                        close = line_comment_end(bytes, close, end, scss_or_sass);
+                        close = skip_line_comment_breaks_bounded(bytes, close, end, scss_or_sass);
                     } else if b == b'\\' {
                         let (escape_end, has_character) = skip_escape(bytes, close, end);
                         if has_character {
@@ -518,27 +482,9 @@ crate::impl_rule_runner!(StylisticNoMultipleWhitespaces, run_once);
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject_messages, reject_start};
-
-    fn reject_starts<'a, M: Into<String>>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: Vec<(M, (usize, usize))>,
-    ) -> FailCase<'a> {
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .into_iter()
-                .map(|(message, (line, column))| ExpectedWarning {
-                    message: message.into(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
+    use crate::tester::{
+        Tester, reject_messages, reject_start, reject_warnings_start as reject_starts,
+    };
 
     #[test]
     fn stylelint_css_default() {

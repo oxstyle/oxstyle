@@ -141,7 +141,7 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticMediaQueryListCommaSpaceAfter;
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject, reject_start};
+    use crate::tester::{Tester, reject, reject_start, reject_warnings_start as reject_starts};
 
     const NAME: &str = StylisticMediaQueryListCommaSpaceAfter::NAME;
     const EXPECTED_AFTER: &str = "Expected single space after \",\"";
@@ -152,27 +152,6 @@ mod tests {
         "Unexpected whitespace after \",\" in a single-line list";
 
     /// Builds a reject case asserting only start line/column for each warning, like the upstream fixtures.
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let fixed = fixed.into();
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .iter()
-                .map(|&(message, (line, column))| ExpectedWarning {
-                    message: message.to_owned(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
-
     #[test]
     fn stylelint_always() {
         let pass = [
@@ -248,7 +227,7 @@ mod tests {
             reject_starts(
                 "@media tv,tv,tv,, print {}",
                 Some("@media tv, tv, tv, , print {}"),
-                &[
+                [
                     (EXPECTED_AFTER, (1, 10)),
                     (EXPECTED_AFTER, (1, 13)),
                     (EXPECTED_AFTER, (1, 16)),

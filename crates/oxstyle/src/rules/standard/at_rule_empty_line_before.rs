@@ -18,7 +18,7 @@
 //! `;` or `{ … }`, strings, parentheses and `#{…}` / `@{…}` interpolation. Bodies that
 //! contain no `@` are never scanned.
 
-use memchr::{memchr, memchr2};
+use memchr::memchr;
 use oxc_css_parser::Span;
 use serde_json::Value;
 
@@ -26,7 +26,10 @@ use crate::{
     context::LintContext,
     diagnostic::Fix,
     rules::CssRule,
-    utils::{OptionMatcher, options_matches, parse_option_matchers, secondary_has_flag},
+    utils::{
+        OptionMatcher, options_matches, parse_option_matchers, secondary_has_flag,
+        skip_block_comment_bounded, skip_line_comment_bounded, skip_string_bounded,
+    },
 };
 
 const EXPECTED_MESSAGE: &str = "Expected empty line before at-rule";
@@ -348,7 +351,7 @@ fn parse_children(source: &str, start: usize, end: usize) -> Vec<Child<'_>> {
 
         if byte == b'/' && matches!(bytes.get(pos + 1), Some(b'*' | b'/')) {
             let comment_end = if bytes[pos + 1] == b'*' {
-                skip_block_comment(bytes, pos + 2)
+                skip_block_comment_bounded(bytes, pos, bytes.len())
             } else {
                 skip_line_comment_text(bytes, pos + 2)
             };
@@ -481,9 +484,11 @@ fn scan_statement(bytes: &[u8], start: usize) -> Terminator {
             break;
         }
         match bytes[pos] {
-            b'/' if bytes.get(pos + 1) == Some(&b'*') => pos = skip_block_comment(bytes, pos + 2),
-            b'/' if is_line_comment(bytes, pos) => pos = skip_line_comment(bytes, pos + 2),
-            quote @ (b'"' | b'\'') => pos = skip_string(bytes, pos + 1, quote),
+            b'/' if bytes.get(pos + 1) == Some(&b'*') => {
+                pos = skip_block_comment_bounded(bytes, pos, bytes.len());
+            }
+            b'/' if is_line_comment(bytes, pos) => pos = skip_line_comment(bytes, pos),
+            b'"' | b'\'' => pos = skip_string_bounded(bytes, pos, bytes.len()),
             b'#' | b'@' if bytes.get(pos + 1) == Some(&b'{') => {
                 pos = (find_matching_brace(bytes, pos + 2) + 1).min(bytes.len());
             }
@@ -515,9 +520,11 @@ fn find_matching_brace(bytes: &[u8], from: usize) -> usize {
             break;
         }
         match bytes[pos] {
-            b'/' if bytes.get(pos + 1) == Some(&b'*') => pos = skip_block_comment(bytes, pos + 2),
-            b'/' if is_line_comment(bytes, pos) => pos = skip_line_comment(bytes, pos + 2),
-            quote @ (b'"' | b'\'') => pos = skip_string(bytes, pos + 1, quote),
+            b'/' if bytes.get(pos + 1) == Some(&b'*') => {
+                pos = skip_block_comment_bounded(bytes, pos, bytes.len());
+            }
+            b'/' if is_line_comment(bytes, pos) => pos = skip_line_comment(bytes, pos),
+            b'"' | b'\'' => pos = skip_string_bounded(bytes, pos, bytes.len()),
             b'{' => {
                 depth += 1;
                 pos += 1;
@@ -542,18 +549,6 @@ fn is_line_comment(bytes: &[u8], pos: usize) -> bool {
         && (pos == 0 || !matches!(bytes[pos - 1], b':' | b'('))
 }
 
-/// Position after the `*/` that closes a comment whose text starts at `from`.
-fn skip_block_comment(bytes: &[u8], from: usize) -> usize {
-    let mut pos = from;
-    while let Some(star) = memchr(b'*', &bytes[pos..]) {
-        pos += star + 1;
-        if bytes.get(pos) == Some(&b'/') {
-            return pos + 1;
-        }
-    }
-    bytes.len()
-}
-
 /// End of a standalone `// …` comment text, before its line break (`\r\n` or `\n`), so that the
 /// break stays in `raws.before` of the next node.
 fn skip_line_comment_text(bytes: &[u8], from: usize) -> usize {
@@ -571,21 +566,10 @@ fn skip_line_comment_text(bytes: &[u8], from: usize) -> usize {
 }
 
 /// Position after the line break that ends a `// …` comment inside a statement.
-fn skip_line_comment(bytes: &[u8], from: usize) -> usize {
-    memchr(b'\n', &bytes[from..]).map_or(bytes.len(), |i| from + i + 1)
-}
-
-/// Position after the closing `quote`, honouring `\` escapes.
-fn skip_string(bytes: &[u8], from: usize, quote: u8) -> usize {
-    let mut pos = from;
-    while let Some(i) = memchr2(quote, b'\\', &bytes[pos..]) {
-        pos += i;
-        if bytes[pos] == quote {
-            return pos + 1;
-        }
-        pos = (pos + 2).min(bytes.len());
-    }
-    bytes.len()
+fn skip_line_comment(bytes: &[u8], pos: usize) -> usize {
+    skip_line_comment_bounded(bytes, pos, bytes.len())
+        .saturating_add(1)
+        .min(bytes.len())
 }
 
 /// End of the ASCII identifier (`[A-Za-z0-9_-]*`) that starts at `from`.

@@ -17,7 +17,7 @@ use crate::{
     context::LintContext,
     diagnostic::{Edit, Fix},
     rules::CssRule,
-    utils::secondary_has_flag,
+    utils::{is_css_whitespace_byte as is_css_ws, secondary_has_flag},
 };
 
 crate::define_oxstyle_rule! {
@@ -151,10 +151,6 @@ fn leading_css_ws_len(text: &str) -> usize {
         .iter()
         .take_while(|&&b| is_css_ws(b))
         .count()
-}
-
-fn is_css_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 /// Byte offset where the first line break in `text` starts, including the `\r` of `\r\n`.

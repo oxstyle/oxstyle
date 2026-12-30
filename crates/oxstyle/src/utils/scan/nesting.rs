@@ -1,6 +1,6 @@
 //! Nested selector resolution.
 
-use super::skip::skip_escape;
+use super::skip::{is_css_ident_char, skip_escape};
 
 /// Formats the parent selector expression for CSS Nesting substitution, wrapping in `:is(...)`
 /// if there are multiple parent selectors or if the single parent selector is complex.
@@ -78,16 +78,12 @@ enum Part {
     Combinator(String),
 }
 
-fn is_name_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-') || byte >= 0x80
-}
-
 fn scan_ident(raw: &str, mut i: usize) -> usize {
     let bytes = raw.as_bytes();
     while i < bytes.len() {
         if bytes[i] == b'\\' {
             i = skip_escape(raw, i);
-        } else if is_name_byte(bytes[i]) {
+        } else if is_css_ident_char(bytes[i]) {
             i += 1;
         } else {
             break;

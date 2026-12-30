@@ -12,7 +12,7 @@ use super::{
     common::{NodeKind, report_charset_warning, span, tree},
     max_line_length::{blank_comments, comment_spans, reading_for_syntax},
 };
-use crate::utils::declaration_value_region;
+use crate::utils::{declaration_value_region, is_css_whitespace_byte as is_css_ws_byte};
 use crate::{context::LintContext, diagnostic::Fix, rules::CssRule};
 
 crate::define_oxstyle_rule! {
@@ -280,10 +280,6 @@ fn is_grid_areas_property(prop: &str) -> bool {
     prop.eq_ignore_ascii_case("grid-template-areas")
         || prop.eq_ignore_ascii_case("grid-template")
         || prop.eq_ignore_ascii_case("grid")
-}
-
-fn is_css_ws_byte(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 fn trim_start_css_ws(text: &str) -> &str {

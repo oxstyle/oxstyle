@@ -20,6 +20,8 @@ use crate::{
     utils::{OptionMatcher, options_matches, parse_option_matchers},
 };
 
+pub(super) use crate::utils::is_css_whitespace_byte;
+
 crate::define_oxstyle_rule! {
     /// Requires a single space or disallows whitespace before the opening brace of blocks.
     ///
@@ -231,11 +233,6 @@ pub(super) fn opening_brace_message(
         ""
     };
     format!("{base}{suffix}")
-}
-
-/// Whether `b` is CSS whitespace for these brace rules.
-pub(super) fn is_css_whitespace_byte(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 /// Index in `head` where the trailing whitespace run subject to the brace

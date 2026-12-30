@@ -20,7 +20,10 @@ use oxc_css_parser::{Span, ast::Stylesheet};
 use crate::{
     context::LintContext,
     diagnostic::Fix,
-    utils::{is_standard_syntax_value, skip_escape},
+    utils::{
+        is_css_ident_char, is_standard_syntax_value, skip_block_comment_bounded, skip_escape,
+        skip_line_comment_bounded, skip_string_bounded,
+    },
 };
 
 /// Primary option mode for [`HueDegreeNotation`].
@@ -160,46 +163,11 @@ fn parse_dimension(value: &str) -> Option<ParsedDimension<'_>> {
     })
 }
 
-/// Returns `true` if `b` can be part of a CSS/preprocessor identifier name.
-#[inline]
-#[must_use]
-const fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || b >= 0x80
-}
-
-/// Advances past a quoted string literal starting at `quote_idx` (`'` or `"`).
-#[must_use]
-fn skip_string(source: &str, quote_idx: usize) -> usize {
-    let bytes = source.as_bytes();
-    let quote = bytes[quote_idx];
-    let mut i = quote_idx + 1;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i = skip_escape(source, i);
-            continue;
-        }
-        if bytes[i] == quote {
-            return i + 1;
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
-/// Advances past a `/* ... */` block comment starting at `start`.
-#[must_use]
-fn skip_block_comment(source: &str, start: usize) -> usize {
-    source[start + 2..]
-        .find("*/")
-        .map_or(source.len(), |pos| start + 2 + pos + 2)
-}
-
-/// Advances past a `// ...` single-line comment starting at `start`.
+/// Advances past a `// ...` single-line comment and its line break.
 #[must_use]
 fn skip_line_comment(source: &str, start: usize) -> usize {
-    source[start + 2..]
-        .find('\n')
-        .map_or(source.len(), |pos| start + 2 + pos + 1)
+    let end = skip_line_comment_bounded(source.as_bytes(), start, source.len());
+    (end + 1).min(source.len())
 }
 
 /// Finds the byte index immediately after the matching `)` for an opening `(` at `open_paren`.
@@ -213,9 +181,9 @@ fn find_matching_paren(source: &str, open_paren: usize) -> Option<usize> {
     while i < bytes.len() {
         match bytes[i] {
             b'\\' => i = skip_escape(source, i),
-            b'\'' | b'"' => i = skip_string(source, i),
+            b'\'' | b'"' => i = skip_string_bounded(bytes, i, bytes.len()),
             b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                i = skip_block_comment(source, i);
+                i = skip_block_comment_bounded(bytes, i, bytes.len());
             }
             b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
                 i = skip_line_comment(source, i);
@@ -258,7 +226,7 @@ fn collect_function_args(source: &str, start: usize, end: usize) -> Vec<ArgNode<
         // Handle comments or `/` divider.
         if b == b'/' {
             if i + 1 < end && bytes[i + 1] == b'*' {
-                i = skip_block_comment(source, i).min(end);
+                i = skip_block_comment_bounded(bytes, i, source.len()).min(end);
                 continue;
             }
             if i + 1 < end && bytes[i + 1] == b'/' {
@@ -272,7 +240,7 @@ fn collect_function_args(source: &str, start: usize, end: usize) -> Vec<ArgNode<
 
         // Skip string nodes (`isValueWord` and `isValueFunction` are both false for strings).
         if matches!(b, b'\'' | b'"') {
-            i = skip_string(source, i).min(end);
+            i = skip_string_bounded(bytes, i, bytes.len()).min(end);
             continue;
         }
 
@@ -471,10 +439,10 @@ impl HueDegreeNotation {
                     i = skip_escape(source, i);
                 }
                 b'\'' | b'"' => {
-                    i = skip_string(source, i);
+                    i = skip_string_bounded(bytes, i, bytes.len());
                 }
                 b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                    i = skip_block_comment(source, i);
+                    i = skip_block_comment_bounded(bytes, i, bytes.len());
                 }
                 b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
                     i = skip_line_comment(source, i);
@@ -491,9 +459,9 @@ impl HueDegreeNotation {
                     has_emitted_fix_in_decl = false;
                     i += 1;
                 }
-                b if is_ident_byte(b) => {
+                b if is_css_ident_char(b) => {
                     let ident_start = i;
-                    while i < bytes.len() && is_ident_byte(bytes[i]) {
+                    while i < bytes.len() && is_css_ident_char(bytes[i]) {
                         if bytes[i] == b'\\' {
                             i = skip_escape(source, i);
                         } else {
