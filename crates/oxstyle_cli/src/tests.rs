@@ -141,6 +141,22 @@ fn cache_flags_parse_and_print_config_errors_match_stylelint() {
 }
 
 #[test]
+fn project_analysis_flags_override_the_config() {
+    let cli = Cli::try_parse_from(["oxstyle"]).unwrap();
+    assert_eq!(super::cli_patch(&cli).project_analysis, None);
+    let cli = Cli::try_parse_from(["oxstyle", "--project-analysis"]).unwrap();
+    assert_eq!(super::cli_patch(&cli).project_analysis, Some(true));
+    let cli = Cli::try_parse_from(["oxstyle", "--no-project-analysis"]).unwrap();
+    assert_eq!(super::cli_patch(&cli).project_analysis, Some(false));
+    let cli =
+        Cli::try_parse_from(["oxstyle", "--project-analysis", "--no-project-analysis"]).unwrap();
+    assert_eq!(super::cli_patch(&cli).project_analysis, Some(false));
+    let cli =
+        Cli::try_parse_from(["oxstyle", "--no-project-analysis", "--project-analysis"]).unwrap();
+    assert_eq!(super::cli_patch(&cli).project_analysis, Some(true));
+}
+
+#[test]
 fn builtin_formatters_are_accepted() {
     for name in [
         "agent",

@@ -33,6 +33,8 @@ oxstyle --lsp
 | `--globby-options=<JSON>` | JSON object controlling input glob matching: `braceExpansion`, `caseSensitiveMatch`, `dot`, `extglob`, `followSymbolicLinks` and `ignore`. Invalid JSON exits `64`; unknown options exit `78`. |
 | `--validate` | Report rule validation errors as config errors and fail the run (default). |
 | `--no-validate` | Print config validation issues and continue instead of failing. Config loading and parse errors still fail. |
+| `--project-analysis` | Opt-in Oxstyle extension: follow local stylesheet imports as reference sources. |
+| `--no-project-analysis` | Disable project analysis for this run even when the config enables it. |
 | `--print-config` | Print the effective configuration for one non-glob file path to stdout without reporting validation issues. |
 | `--init` | Create a starter `.oxstylerc.json` in the working directory and exit. |
 | `--migrate <PATH>` | Convert a Stylelint JSON, JSONC, JS or TS config to an Oxstyle config. Prints to stdout by default. Conflicts with lint paths and `--init`, `--rules`, `--print-config` and `--lsp`. |
@@ -263,4 +265,4 @@ Rules are sorted by descending duration. Cached files do not contribute timing r
 
 ## `--lsp`
 
-`--lsp` starts the language server over stdin/stdout. The config, ignore, rule-filter, quiet, validate and custom-syntax CLI flags are passed to the server. See [LSP config reference](/guide/lsp-config).
+`--lsp` starts the language server over stdin/stdout. The config, ignore, rule-filter, quiet, validate, project-analysis and custom-syntax CLI flags are passed to the server. See [LSP config reference](/guide/lsp-config).

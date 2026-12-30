@@ -913,7 +913,9 @@ pub(crate) fn try_lint_source(
         .or_else(|| path.and_then(FileKind::from_path))
         .unwrap_or(FileKind::Css);
     let resolved = config.resolve(path);
-    reference::load_reference_roots(&resolved)?;
+    let custom_syntax = settings.custom_syntax.or(resolved.custom_syntax);
+    let reference_roots =
+        reference::reference_roots_for_file(&resolved, path, source, kind, custom_syntax)?;
     let quiet = settings.quiet || resolved.options.quiet;
     let fix = settings
         .fix
@@ -925,8 +927,15 @@ pub(crate) fn try_lint_source(
         compute_edit_info,
         collect_timings: settings.collect_timings,
     };
-    let custom_syntax = settings.custom_syntax.or(resolved.custom_syntax);
-    let outcome = lint_file_text_with_path(source, kind, custom_syntax, &resolved, run, path);
+    let outcome = lint_file_text_with_path(
+        source,
+        kind,
+        custom_syntax,
+        &resolved,
+        run,
+        path,
+        Some(reference_roots),
+    );
     let warnings = outcome.warnings;
     let fixed_rules = if fix.is_some() {
         outcome.fixed_rules
@@ -1035,9 +1044,22 @@ pub fn lint_files_cached(
     let mut lint_inputs: Vec<(PathBuf, usize)> = Vec::new();
     for (path, config_index) in inputs {
         let ignored = settings.ignore_config_files && configs[*config_index].is_ignored(path);
+        let mut dependencies = Vec::new();
         if !ignored {
             let resolved = configs[*config_index].resolve(Some(path));
-            reference::load_reference_roots(&resolved)?;
+            let configured = reference::load_reference_roots(&resolved)?;
+            if resolved.options.project_analysis {
+                dependencies.extend(configured.file_paths().iter().cloned());
+                let kind = FileKind::from_path(path).unwrap_or(FileKind::Css);
+                let custom_syntax = settings.custom_syntax.or(resolved.custom_syntax);
+                dependencies.extend(reference::project_dependency_files(
+                    &resolved,
+                    &configured,
+                    path,
+                    kind,
+                    custom_syntax,
+                ));
+            }
         }
         // `has_file_changed` only reads `config_key` while establishing the cache's
         // first config hash; later files reuse that hash and ignore the argument.
@@ -1046,7 +1068,8 @@ pub fn lint_files_cached(
         } else {
             String::new()
         };
-        let changed = !ignored && cache.has_file_changed(path, &config_key);
+        let changed =
+            !ignored && cache.has_file_changed_with_dependencies(path, &config_key, &dependencies);
         cached_state.push(!changed && !ignored);
         if changed || ignored {
             lint_inputs.push((path.clone(), *config_index));
@@ -1157,6 +1180,17 @@ impl FileCache {
 
     /// Returns whether `path` changed since the previous run, updating its entry.
     pub fn has_file_changed(&mut self, path: &Path, config_key: &str) -> bool {
+        self.has_file_changed_with_dependencies(path, config_key, &[])
+    }
+
+    /// Like [`Self::has_file_changed`], but also invalidates when any dependency file
+    /// changed under the active cache strategy (project analysis mode).
+    pub fn has_file_changed_with_dependencies(
+        &mut self,
+        path: &Path,
+        config_key: &str,
+        dependencies: &[PathBuf],
+    ) -> bool {
         self.load();
         let config_hash = self
             .hash_of_config
@@ -1164,7 +1198,31 @@ impl FileCache {
                 short_hash(&format!("{}_{}", env!("CARGO_PKG_VERSION"), config_key))
             })
             .clone();
-        let content = match self.strategy {
+        let content = self.content_signature(path);
+        let mut extra = String::new();
+        for dependency in dependencies {
+            extra.push('\0');
+            extra.push_str(&dependency.to_string_lossy());
+            extra.push('\0');
+            extra.push_str(&self.content_signature(dependency));
+        }
+        let hash = short_hash(&format!("{config_hash}_{content}{extra}"));
+        let key = path.to_string_lossy().into_owned();
+        let changed = self
+            .hashes
+            .iter()
+            .find(|(cached, _)| *cached == key)
+            .is_none_or(|(_, cached)| *cached != hash);
+        if let Some((_, entry)) = self.hashes.iter_mut().find(|(cached, _)| *cached == key) {
+            *entry = hash;
+        } else {
+            self.hashes.push((key, hash));
+        }
+        changed
+    }
+
+    fn content_signature(&self, path: &Path) -> String {
+        match self.strategy {
             CacheStrategy::Content => fs::read(path)
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default(),
@@ -1179,20 +1237,7 @@ impl FileCache {
                     format!("{mtime}:{}", metadata.len())
                 },
             ),
-        };
-        let hash = short_hash(&format!("{config_hash}_{content}"));
-        let key = path.to_string_lossy().into_owned();
-        let changed = self
-            .hashes
-            .iter()
-            .find(|(cached, _)| *cached == key)
-            .is_none_or(|(_, cached)| *cached != hash);
-        if let Some((_, entry)) = self.hashes.iter_mut().find(|(cached, _)| *cached == key) {
-            *entry = hash;
-        } else {
-            self.hashes.push((key, hash));
         }
-        changed
     }
 
     /// Drops the entry for `path`.

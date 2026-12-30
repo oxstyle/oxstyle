@@ -26,6 +26,7 @@ test('ships a documented config schema for all built-in rules', () => {
     'languageOptions',
     'cssInJs',
     'referenceFiles',
+    'projectAnalysis',
   ]) {
     assert.ok(schema.properties[key], key)
   }

@@ -48,7 +48,7 @@ npx oxstyle "**/*.css" --cache --cache-location .cache/oxstyle
 | `metadata` | File modification time and size. |
 | `content` | The file contents. |
 
-Cache hashes include the configuration of the first linted file in the run and the lint settings. Changing that configuration or settings such as `--fix` or `--quiet` invalidates entries on the next run. With nested configs, changing a different config file may not invalidate existing entries; remove the cache file (or run once with `--no-cache`) after editing a non-root config.
+Cache hashes include the configuration of the first linted file in the run and the lint settings. Changing that configuration or settings such as `--fix` or `--quiet` invalidates entries on the next run. With nested configs, changing a different config file may not invalidate existing entries; remove the cache file (or run once with `--no-cache`) after editing a non-root config. When [`projectAnalysis`](/guide/project-analysis) is enabled, each file's cache entry also includes its configured reference files and resolved local import dependencies, so editing an imported stylesheet invalidates the importing file's entry under the same metadata or content strategy.
 
 Use `content` when modification times are unreliable, such as restored build caches or generated files with preserved timestamps:
 

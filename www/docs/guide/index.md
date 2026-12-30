@@ -64,6 +64,7 @@ Next steps:
 - [Bulk suppressions](/guide/suppressions) for recording existing debt, diagnosing stale entries and pruning them explicitly.
 - [Output formats](/guide/output-formats) for terminal, JSON, TAP, Unix, agent, GitHub and GitLab reports.
 - [Caching](/guide/caching) for repeated runs over large trees.
+- [Project analysis](/guide/project-analysis) for opt-in multi-file stylesheet resolution across local imports.
 - [Syntaxes & embedded styles](/guide/syntaxes) for CSS, PostCSS, SCSS, Sass, Less, Vue, Svelte, Astro and HTML.
 - [Tailwind CSS v4](/guide/tailwind) for the built-in `oxstyle:tailwind` syntax preset and external config path.
 

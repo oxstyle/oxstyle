@@ -38,6 +38,7 @@ const guideSidebar = [
       { text: 'Bulk suppressions', link: '/guide/suppressions' },
       { text: 'Output formats', link: '/guide/output-formats' },
       { text: 'Caching', link: '/guide/caching' },
+      { text: 'Project analysis', link: '/guide/project-analysis' },
       { text: 'Syntaxes & embedded styles', link: '/guide/syntaxes' },
       { text: 'Tailwind CSS v4', link: '/guide/tailwind' },
     ],

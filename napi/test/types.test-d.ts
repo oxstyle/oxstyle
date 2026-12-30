@@ -187,6 +187,7 @@ const fullConfig: StylelintConfig = {
   cssInJs,
   processors: [],
   referenceFiles,
+  projectAnalysis: true,
   languageOptions,
   allowEmptyInput: true,
   cache: false,

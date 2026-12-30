@@ -13,6 +13,7 @@ use super::safe_parse;
 use crate::{
     config::ResolvedConfig,
     diagnostic::{EditInfo, RuleTiming, StylelintWarning},
+    lint::ReferenceRoots,
 };
 use memchr::{memchr, memchr_iter, memmem};
 use oxc_css_parser::Syntax;
@@ -63,7 +64,7 @@ pub fn lint_file_text(
     resolved: &ResolvedConfig,
     run: RunOptions,
 ) -> Outcome {
-    lint_file_text_with_path(source, kind, syntax_override, resolved, run, None)
+    lint_file_text_with_path(source, kind, syntax_override, resolved, run, None, None)
 }
 
 pub(crate) fn lint_file_text_with_path(
@@ -73,13 +74,14 @@ pub(crate) fn lint_file_text_with_path(
     resolved: &ResolvedConfig,
     run: RunOptions,
     path: Option<&Path>,
+    reference_roots: Option<Arc<ReferenceRoots>>,
 ) -> Outcome {
     if kind.is_script() && (resolved.css_in_js.is_some() || syntax_override.is_none()) {
         return super::css_in_js::lint_script(source, kind, resolved, run, path);
     }
     let syntax = syntax_override.unwrap_or_else(|| kind.syntax());
     if !kind.is_embedded() {
-        return lint_text_with_embedded(source, syntax, resolved, run, path, None);
+        return lint_text_with_embedded(source, syntax, resolved, run, path, None, reference_roots);
     }
 
     let mut warnings = Vec::new();
@@ -114,6 +116,7 @@ pub(crate) fn lint_file_text_with_path(
             run,
             path,
             Some(embedded),
+            reference_roots.clone(),
         );
         let section_output_len = outcome
             .fixed
@@ -186,9 +189,18 @@ fn lint_text_with_embedded(
     run: RunOptions,
     path: Option<&Path>,
     embedded: Option<crate::lint::EmbeddedInfo>,
+    reference_roots: Option<Arc<ReferenceRoots>>,
 ) -> Outcome {
     guarded(source, run, || {
-        lint_unguarded(source, syntax, resolved, run, path, embedded)
+        lint_unguarded(
+            source,
+            syntax,
+            resolved,
+            run,
+            path,
+            embedded,
+            reference_roots,
+        )
     })
 }
 
@@ -199,11 +211,12 @@ fn lint_unguarded(
     run: RunOptions,
     path: Option<&Path>,
     embedded: Option<crate::lint::EmbeddedInfo>,
+    reference_roots: Option<Arc<ReferenceRoots>>,
 ) -> Outcome {
     let rules = resolved.rule_set();
     let mut options_owned;
     let rule_compute_edit_info = run.compute_edit_info && run.fix.is_none();
-    let roots = resolved.reference_roots();
+    let roots = reference_roots.or_else(|| resolved.reference_roots());
     let options = if embedded.is_some()
         || resolved.options.compute_edit_info != rule_compute_edit_info
         || resolved.options.collect_timings != run.collect_timings

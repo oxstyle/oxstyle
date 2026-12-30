@@ -192,6 +192,20 @@ struct Cli {
     quiet: bool,
 
     #[arg(
+        long,
+        overrides_with = "no_project_analysis",
+        help = "Follow local stylesheet imports as reference sources"
+    )]
+    project_analysis: bool,
+
+    #[arg(
+        long = "no-project-analysis",
+        overrides_with = "project_analysis",
+        help = "Disable following local stylesheet imports"
+    )]
+    no_project_analysis: bool,
+
+    #[arg(
         long = "quiet-deprecation-warnings",
         help = "Do not print deprecation warnings"
     )]
@@ -545,6 +559,13 @@ fn cli_patch(cli: &Cli) -> LintPatch {
         compute_edit_info: cli.compute_edit_info.then_some(true),
     }
     .patch();
+    patch.project_analysis = if cli.project_analysis {
+        Some(true)
+    } else if cli.no_project_analysis {
+        Some(false)
+    } else {
+        None
+    };
     patch.rule_overrides.clone_from(&cli.rule_filters);
     patch
 }

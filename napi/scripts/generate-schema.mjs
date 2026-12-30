@@ -620,6 +620,7 @@ function configPropertySchemas() {
     processors: { type: "array", items: { type: "string" } },
     cssInJs: { $ref: "#/definitions/CssInJsConfig" },
     referenceFiles: { $ref: "#/definitions/ReferenceFiles" },
+    projectAnalysis: { type: "boolean" },
     languageOptions: { $ref: "#/definitions/LanguageOptions" },
     allowEmptyInput: { type: "boolean" },
     cache: { type: "boolean" },

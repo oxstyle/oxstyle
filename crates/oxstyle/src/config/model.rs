@@ -213,6 +213,7 @@ fn overlay_lint(lower: &mut LintPatch, higher: &LintPatch) {
         report_unscoped_disables,
         report_disable_severity,
         compute_edit_info,
+        project_analysis,
         configuration_comment,
         rule_overrides: _,
     } = higher;
@@ -227,6 +228,9 @@ fn overlay_lint(lower: &mut LintPatch, higher: &LintPatch) {
     }
     if compute_edit_info.is_some() {
         lower.compute_edit_info = *compute_edit_info;
+    }
+    if project_analysis.is_some() {
+        lower.project_analysis = *project_analysis;
     }
     if configuration_comment.is_some() {
         lower
