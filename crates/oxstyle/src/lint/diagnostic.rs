@@ -47,7 +47,8 @@ pub struct EditInfo {
 }
 
 /// Kind of a fix. `--fix` applies only `Safe` fixes; `Suggestion` fixes are
-/// visible only through edit info.
+/// applied only when explicitly opted in (`--fix-suggestions` / `fixSuggestions`)
+/// and are otherwise visible only through edit info.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum FixKind {
     #[default]
@@ -172,7 +173,8 @@ impl Fix {
         }
     }
 
-    /// Marks the fix as a suggestion: `--fix` does not apply it.
+    /// Marks the fix as a suggestion: `--fix` does not apply it unless
+    /// suggestion fixes are explicitly enabled.
     #[inline]
     #[must_use]
     pub fn suggestion(mut self) -> Self {

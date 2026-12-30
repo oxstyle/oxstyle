@@ -310,7 +310,11 @@ impl Ignores {
 pub struct LintSettings {
     pub custom_syntax: Option<Syntax>,
     pub quiet: bool,
+    /// `Some(mode)` fixes; `None` leaves fixing to the config's `fix` option.
     pub fix: Option<FixMode>,
+    /// Apply suggestion fixes in addition to safe fixes while fixing. Implies
+    /// fixing in strict mode when `fix` is `None`.
+    pub fix_suggestions: bool,
     pub compute_edit_info: bool,
     /// Whether the config's `ignoreFiles` apply to files in this run.
     pub ignore_config_files: bool,
@@ -324,6 +328,7 @@ impl Default for LintSettings {
             custom_syntax: None,
             quiet: false,
             fix: None,
+            fix_suggestions: false,
             compute_edit_info: false,
             ignore_config_files: true,
             collect_timings: false,
@@ -635,11 +640,12 @@ pub(crate) fn try_lint_source(
     let quiet = settings.quiet || resolved.options.quiet;
     let fix = settings
         .fix
-        .or_else(|| resolved.options.fix.then_some(FixMode::Strict));
+        .or_else(|| (settings.fix_suggestions || resolved.options.fix).then_some(FixMode::Strict));
     let compute_edit_info = settings.compute_edit_info || resolved.options.compute_edit_info;
     let run = RunOptions {
         quiet,
         fix,
+        fix_suggestions: settings.fix_suggestions,
         compute_edit_info,
         collect_timings: settings.collect_timings,
     };
@@ -1149,6 +1155,26 @@ mod tests {
     }
 
     #[test]
+    fn fix_suggestions_implies_strict_fixing_even_when_config_fix_is_false() {
+        let config = loaded(json!({
+            "fix": false,
+            "rules": { "color-hex-length": "short" }
+        }));
+        let linted = super::lint_source(
+            SOURCE,
+            None,
+            &config,
+            LintSettings {
+                fix_suggestions: true,
+                ..LintSettings::default()
+            },
+        );
+        assert!(linted.autofixed);
+        assert_eq!(linted.fixed.as_deref(), Some("a { color: #fff; }"));
+        assert!(linted.warnings.is_empty());
+    }
+
+    #[test]
     fn lax_fix_marks_safe_parse_repairs_as_autofixed() {
         let config = loaded(json!({ "rules": { "length-zero-no-unit": true } }));
         let linted = super::lint_source("a { top: 0px } a {", None, &config, fixing());
@@ -1193,6 +1219,36 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "\"foo\" cache strategy is unsupported. Specify either \"metadata\" or \"content\""
+        );
+    }
+
+    #[test]
+    fn cache_keys_include_the_fix_suggestions_setting() {
+        let dir = TempDir::new("cache-fix-suggestions");
+        let clean = dir.write("clean.css", b"a { color: red; }");
+        let inputs = vec![(clean, 0)];
+        let config = || loaded(json!({"rules": {"block-no-empty": true}}));
+        let settings = || LintSettings {
+            fix_suggestions: true,
+            ..LintSettings::default()
+        };
+        let mut cache = super::FileCache::new(None, "metadata", &dir.0).unwrap();
+        let first =
+            super::lint_files_cached(&inputs, &[config()], settings(), &mut cache, true).unwrap();
+        assert!(!first[0].as_ref().unwrap().cached);
+
+        let mut cache = super::FileCache::new(None, "metadata", &dir.0).unwrap();
+        let second = super::lint_files_cached(
+            &inputs,
+            &[config()],
+            LintSettings::default(),
+            &mut cache,
+            true,
+        )
+        .unwrap();
+        assert!(
+            !second[0].as_ref().unwrap().cached,
+            "changing fixSuggestions must invalidate the cache"
         );
     }
 

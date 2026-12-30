@@ -80,6 +80,34 @@ export default definePlugin({
     .to_owned()
 }
 
+fn suggestion_plugin_source() -> String {
+    r##"import { definePlugin, defineRule } from "oxstyle/plugin";
+
+export default definePlugin({
+  meta: { name: "acme-style-suggest", version: "1.0.0" },
+  rules: {
+    "suggest/color": defineRule({
+      meta: { messages: { no: "Use currentColor." }, fixable: "suggestion" },
+      interests: { nodes: ["Declaration"], views: ["value"] },
+      visit: {
+        Declaration(decl, context) {
+          if (decl.prop !== "color") return;
+          const token = decl.value.tokens.find((item) => item.text === "#fff");
+          if (!token) return;
+          context.report({
+            node: token,
+            messageId: "no",
+            fix: { kind: "suggestion", edits: [context.edit.replace(token.span, "currentColor")] },
+          });
+        },
+      },
+    }),
+  },
+});
+"##
+    .to_owned()
+}
+
 fn install_plugin_package(dir: &TempDir) {
     // Mirror the published package subpath export for `oxstyle/plugin`.
     let plugin_js = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../napi/src-js/plugin.js");
@@ -138,6 +166,54 @@ fn cli_lints_and_fixes_with_a_native_plugin() {
 
     let fixed = run_cli(dir.path(), &["style.css", "--fix"], None);
     assert_eq!(fixed.status.code(), Some(0), "{:?}", fixed);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("style.css")).unwrap(),
+        "a { color: currentColor; }"
+    );
+}
+
+#[test]
+fn cli_fix_suggestions_opts_into_plugin_suggestion_fixes() {
+    let dir = TempDir::new("suggest");
+    install_plugin_package(&dir);
+    dir.write("suggestion.mjs", &suggestion_plugin_source());
+    dir.write(
+        ".oxstylerc.json",
+        &serde_json::to_string(&json!({
+            "jsPlugins": ["./suggestion.mjs"],
+            "rules": { "suggest/color": true }
+        }))
+        .unwrap(),
+    );
+    dir.write("style.css", "a { color: #fff; }");
+
+    let safe_only = run_cli(dir.path(), &["style.css", "--fix"], None);
+    assert_eq!(safe_only.status.code(), Some(2), "{:?}", safe_only);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("style.css")).unwrap(),
+        "a { color: #fff; }"
+    );
+
+    let with_suggestions = run_cli(dir.path(), &["style.css", "--fix-suggestions"], None);
+    assert_eq!(
+        with_suggestions.status.code(),
+        Some(0),
+        "{:?}",
+        with_suggestions
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("style.css")).unwrap(),
+        "a { color: currentColor; }"
+    );
+
+    // Combining the flag with an explicit mode keeps the chosen syntax mode.
+    dir.write("style.css", "a { color: #fff; }");
+    let lax = run_cli(
+        dir.path(),
+        &["style.css", "--fix=lax", "--fix-suggestions"],
+        None,
+    );
+    assert_eq!(lax.status.code(), Some(0), "{:?}", lax);
     assert_eq!(
         fs::read_to_string(dir.path().join("style.css")).unwrap(),
         "a { color: currentColor; }"

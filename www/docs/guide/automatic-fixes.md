@@ -30,7 +30,7 @@ When fixing files, Oxstyle writes changed files back to disk and reports any rem
 
 ### Stdin and stdout
 
-With `--stdin --fix`, fixed stylesheet content is written to stdout while the report stays on stderr:
+With `--stdin --fix` (or `--stdin --fix-suggestions`), fixed stylesheet content is written to stdout while the report stays on stderr:
 
 ```sh
 npx oxstyle --stdin --stdin-filename styles.css --fix < styles.css > styles.fixed.css
@@ -40,15 +40,44 @@ Use `--stdin-filename` so syntax detection and config lookup use the file's exte
 
 ### Config files
 
-Set `fix: true` in a config file to apply fixes by default. The CLI `--fix[=strict|lax]` flag overrides the config mode when present. The Node API accepts `fix: true`, `fix: false`, `"strict"` or `"lax"`.
+Set `fix: true` in a config file to apply safe fixes by default. The CLI `--fix[=strict|lax]` flag overrides the config mode when present. The Node API accepts `fix: true`, `fix: false`, `"strict"` or `"lax"`. Config `fix: true` keeps the safe-only default; suggestion fixes require the explicit CLI `--fix-suggestions` flag or Node API `fixSuggestions: true` option.
+
+### Suggestion fixes (opt-in)
+
+Suggestion fixes are not applied by `--fix`. Opt in explicitly with `--fix-suggestions`:
+
+```sh
+npx oxstyle "src/**/*.css" --fix-suggestions
+npx oxstyle "src/**/*.css" --fix=lax --fix-suggestions
+```
+
+`--fix-suggestions` implies fixing in strict mode when `--fix` is absent and composes with `--fix=strict|lax` when both are given. The same works for stdin:
+
+```sh
+npx oxstyle --stdin --stdin-filename styles.css --fix-suggestions < styles.css > styles.fixed.css
+```
+
+In the Node API, pass `fixSuggestions: true` with or without `fix`:
+
+```js
+const result = await lint({
+  files: "src/**/*.css",
+  fixSuggestions: true,
+  // `fix: "lax"` is optional; suggestions imply strict fixing on their own.
+});
+```
+
+`fix: false` and `fixSuggestions: true` conflict and reject with an invalid-argument error. Suggestion fixes only apply while fixing; `--compute-edit-info` remains ignored when fixing, just as with `--fix`.
+
+**Suggestion fixes may change behavior.** Only enable this option when you want to review or accept non-safe rewrites; run it on version-controlled files so the diff is inspectable.
 
 ## Fix kinds
 
-- **Safe fixes** are applied by `--fix`. A diagnostic can contain multiple edits; they are normalized so edits from one warning never interleave with another warning's edits.
-- **Suggestion fixes** are not applied by `--fix`; edit info and editor quick fixes expose any fix attached to a warning.
+- **Safe fixes** are applied by `--fix` (and by `--fix-suggestions`). A diagnostic can contain multiple edits; they are normalized so edits from one warning never interleave with another warning's edits.
+- **Suggestion fixes** are applied only by `--fix-suggestions` / `fixSuggestions: true`; with plain `--fix`, edit info and editor quick fixes expose any fix attached to a warning without rewriting files.
 - **Conditional fixes**: marked in the [rules explorer](/rules/). The rule provides fixes only under certain conditions or option values.
 
-If a pass introduces a fatal parse error or increases the number of syntax errors, the pass is rolled back and fixing stops. Fixes that are already applied in earlier valid passes remain.
+If a pass introduces a fatal parse error or increases the number of syntax errors, the pass is rolled back and fixing stops. Fixes that are already applied in earlier valid passes remain. This applies to suggestion fixes too.
 
 ## Disable a fix for one rule
 
@@ -79,7 +108,7 @@ Each fixable warning gets a `fix` object like:
 }
 ```
 
-Ranges are zero-based UTF-16 code-unit ranges into the linted source. With `--fix`, edit info is ignored because the file is already rewritten. The Node API also accepts `computeEditInfo: true`.
+Ranges are zero-based UTF-16 code-unit ranges into the linted source. With `--fix` or `--fix-suggestions`, edit info is ignored because the file is already rewritten. The Node API also accepts `computeEditInfo: true`.
 
 ## Editor fixes
 

@@ -84,9 +84,12 @@ The package installs the `oxstyle` binary alongside the Node API:
 
 ```sh
 npx oxstyle "src/**/*.css" --fix
+npx oxstyle "src/**/*.css" --fix-suggestions
 npx oxstyle src/styles --formatter json
 npx oxstyle --help
 ```
+
+`--fix` applies safe fixes only. To also apply suggestion fixes, pass `--fix-suggestions` on the CLI or `fixSuggestions: true` to `lint()`. Suggestion fixes may change behavior; `fix: false` conflicts with `fixSuggestions: true`.
 
 ## Documentation
 
