@@ -974,7 +974,7 @@ dependencies = [
  "cow-utils",
  "memchr",
  "oxstyle",
- "oxstyle_report",
+ "oxstyle_diagnostics",
  "rustc-hash",
  "serde",
  "serde_json",
