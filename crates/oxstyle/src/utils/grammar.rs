@@ -1797,7 +1797,7 @@ mod tests {
         assert!(color.matches("red", &resolver));
         assert!(color.matches("--alpha(red / 50%)", &resolver));
         assert!(!color.matches("--alpha(red)", &resolver));
-        assert!(!color.matches("--alph(red)", &resolver));
+        assert!(!color.matches("--beta(red)", &resolver));
         assert!(!color.matches("--alpha(red / 2px)", &resolver));
     }
 
