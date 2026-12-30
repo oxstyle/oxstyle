@@ -38,9 +38,9 @@ Accepted names and aliases:
 | `sass`, `sugarss`, `postcss-sass` | Sass |
 | `less`, `postcss-less` | Less |
 
-The same built-in names are accepted by the Node API `customSyntax` option, the config `customSyntax` property and the LSP `customSyntax` setting. An unknown name is a usage error. The CLI and Node API `customSyntax` option take precedence over the config value.
+The same built-in names are accepted by the Node API `customSyntax` option, the config `customSyntax` property and the LSP `customSyntax` setting. An unknown name is an error that lists the supported built-in names. The CLI and Node API `customSyntax` option take precedence over the config value.
 
-JavaScript custom syntax modules are not loaded. A `customSyntax` key in a config file accepts only the built-in names above.
+JavaScript custom syntax modules are not loaded. A `customSyntax` key in a config file accepts only the built-in names above. An unsupported package such as `postcss-html` should be removed: HTML, Vue, Svelte and Astro files are detected from their extensions and their embedded `<style>` blocks and inline styles are linted natively, so no `postcss-html` override is needed.
 
 For embedded markup files, `--custom-syntax` sets the default syntax for `<style>` blocks without a `lang` attribute. A section's `lang` attribute still selects its own syntax.
 

@@ -3,7 +3,7 @@
 use rustc_hash::FxHashMap;
 use std::{fmt, path::Path};
 
-use oxstyle::{Linted, RunFile, RunRule};
+use oxstyle::{Linted, RunFile, RunRule, diagnostic::is_synthetic_rule_id};
 use serde::{Serialize, Serializer};
 
 use crate::format::{Context, render};
@@ -98,27 +98,33 @@ impl RuleMetadata {
     /// `stylelint-less` or stylelint-stylistic rule.
     #[must_use]
     pub fn new(name: &str, fixable: Fixable) -> Self {
-        let url = if let Some(rule) = name.strip_prefix("order/") {
-            format!(
+        let url = if is_synthetic_rule_id(name) {
+            None
+        } else if let Some(rule) = name.strip_prefix("order/") {
+            Some(format!(
                 "https://github.com/hudochenkov/stylelint-order/blob/master/rules/{rule}/README.md"
-            )
+            ))
         } else if let Some(rule) = name.strip_prefix("scss/") {
-            format!("https://github.com/stylelint-scss/stylelint-scss/blob/master/src/rules/{rule}")
+            Some(format!(
+                "https://github.com/stylelint-scss/stylelint-scss/blob/master/src/rules/{rule}"
+            ))
         } else if let Some(rule) = name.strip_prefix("less/") {
-            format!(
+            Some(format!(
                 "https://github.com/stylelint-less/stylelint-less/blob/main/packages/stylelint-less/src/rules/{rule}"
-            )
+            ))
         } else if let Some(rest) = name.strip_prefix("@stylistic/") {
             let rule = rest
                 .strip_prefix("scss/")
                 .or_else(|| rest.strip_prefix("less/"))
                 .unwrap_or(rest);
-            format!("https://stylelint-stylistic.github.io/rules/{rule}")
+            Some(format!(
+                "https://stylelint-stylistic.github.io/rules/{rule}"
+            ))
         } else {
-            format!("https://stylelint.io/user-guide/rules/{name}/")
+            Some(format!("https://stylelint.io/user-guide/rules/{name}/"))
         };
         Self {
-            url: Some(url),
+            url,
             deprecated: false,
             fixable,
         }
@@ -239,6 +245,9 @@ impl Report {
         for file in files {
             let (result, rules) = from_run_file(file, include_config_issues);
             for rule in rules {
+                if is_synthetic_rule_id(&rule.name) {
+                    continue;
+                }
                 let fixable = if rule.fixable {
                     Fixable::Yes
                 } else {
@@ -361,19 +370,27 @@ fn from_run_file(file: RunFile, include_config_issues: bool) -> (LintResult, Vec
         cached,
         rule_timings: _,
     } = linted;
-    let invalid_option_warnings = if include_config_issues {
+    let config_errored = include_config_issues
+        && file
+            .invalid_option_warnings
+            .iter()
+            .any(|entry| entry.issue.is_error());
+    let invalid_option_warnings: Vec<InvalidOptionWarning> = if include_config_issues {
         file.invalid_option_warnings
             .into_iter()
-            .map(|text| InvalidOptionWarning { text })
+            .map(|entry| InvalidOptionWarning { text: entry.text() })
             .collect()
     } else {
         Vec::new()
     };
-    let custom_urls: Option<FxHashMap<&str, &str>> = if rules.iter().any(|rule| rule.url.is_some())
+    let custom_urls: Option<FxHashMap<&str, &str>> = if rules
+        .iter()
+        .any(|rule| !is_synthetic_rule_id(&rule.name) && rule.url.is_some())
     {
         Some(
             rules
                 .iter()
+                .filter(|rule| !is_synthetic_rule_id(&rule.name))
                 .filter_map(|rule| rule.url.as_deref().map(|url| (rule.name.as_str(), url)))
                 .collect(),
         )
@@ -409,8 +426,9 @@ fn from_run_file(file: RunFile, include_config_issues: bool) -> (LintResult, Vec
         .into_iter()
         .map(|(rule, count)| FixedRule { rule, count })
         .collect();
-    // Config invalid-option warnings make the result errored in the API shape.
-    let errored = !invalid_option_warnings.is_empty()
+    // Only error-level config issues error the result; warning-only config
+    // capability notices match the CLI's non-fatal behavior.
+    let errored = config_errored
         || warnings
             .iter()
             .any(|warning| warning.severity == Some(Severity::Error));
@@ -433,8 +451,8 @@ fn from_run_file(file: RunFile, include_config_issues: bool) -> (LintResult, Vec
 #[cfg(test)]
 mod tests {
     use oxstyle::{
-        Linted, RunFile, RunRule,
-        diagnostic::{EditInfo, StylelintWarning},
+        Linted, RunConfigIssue, RunFile, RunRule,
+        diagnostic::{EditInfo, Issue, StylelintWarning},
     };
 
     use super::*;
@@ -468,7 +486,10 @@ mod tests {
                 cached: false,
                 rule_timings: Vec::new(),
             }),
-            invalid_option_warnings: vec!["config warning".into()],
+            invalid_option_warnings: vec![RunConfigIssue {
+                config_path: Some("stylelint.config.json".into()),
+                issue: Issue::warning("rules.x", "config warning"),
+            }],
         }
     }
 
@@ -481,7 +502,10 @@ mod tests {
         assert!(!result.ignored);
         assert!(!result.autofixed);
         assert_eq!(result.invalid_option_warnings.len(), 1);
-        assert_eq!(result.invalid_option_warnings[0].text, "config warning");
+        assert_eq!(
+            result.invalid_option_warnings[0].text,
+            "stylelint.config.json: rules.x: config warning"
+        );
         assert_eq!(result.warnings.len(), 1);
         let warning = &result.warnings[0];
         assert_eq!(warning.line, Some(1));
@@ -515,6 +539,69 @@ mod tests {
             without_config.results[0].errored,
             "an error warning errors the result even without config issues"
         );
+    }
+
+    #[test]
+    fn config_warnings_do_not_error_but_config_errors_do() {
+        let mut warning_only = file("warning");
+        warning_only
+            .linted
+            .as_mut()
+            .expect("linted")
+            .warnings
+            .clear();
+        let report = Report::from_run_files([warning_only]);
+        assert!(!report.results[0].errored);
+        assert!(!report.errored());
+        assert_eq!(report.results[0].invalid_option_warnings.len(), 1);
+        assert!(
+            report.results[0].invalid_option_warnings[0]
+                .text
+                .contains("stylelint.config.json"),
+            "{:?}",
+            report.results[0].invalid_option_warnings
+        );
+
+        let mut error_only = file("warning");
+        {
+            let linted = error_only.linted.as_mut().expect("linted");
+            linted.warnings.clear();
+            error_only.invalid_option_warnings[0].issue = Issue::error("rules.x", "broken");
+        }
+        let report = Report::from_run_files([error_only]);
+        assert!(report.results[0].errored);
+        assert!(report.errored());
+        assert!(
+            report.results[0].invalid_option_warnings[0]
+                .text
+                .contains("broken")
+        );
+    }
+
+    #[test]
+    fn synthetic_rule_ids_do_not_create_metadata_or_urls() {
+        for name in ["configuration", "suppressions", "CssSyntaxError"] {
+            assert_eq!(RuleMetadata::new(name, Fixable::No).url, None, "{name}");
+        }
+        let mut run = file("warning");
+        {
+            let linted = run.linted.as_mut().expect("linted");
+            linted.warnings.clear();
+            linted.rules = vec![
+                RunRule {
+                    name: "suppressions".into(),
+                    fixable: false,
+                    url: Some("https://example.com/dead".into()),
+                },
+                RunRule {
+                    name: "configuration".into(),
+                    fixable: false,
+                    url: Some("https://example.com/dead".into()),
+                },
+            ];
+        }
+        let report = Report::from_run_files([run]);
+        assert!(report.rule_metadata.is_empty());
     }
 
     #[test]

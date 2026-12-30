@@ -118,6 +118,55 @@ test('reports syntax errors, invalidOptionWarnings, and rejects bad options', as
   await assert.rejects(() => lint({ code, files: '*.css' }), /Cannot use both/)
 })
 
+test('config capability warnings are non-fatal and keep the config path', async (t) => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oxstyle-config-warning-')))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  writeFileSync(join(cwd, '.oxstylerc.json'), JSON.stringify({
+    plugins: ['stylelint-prettier'],
+    rules: {},
+  }))
+  writeFileSync(join(cwd, 'a.css'), 'a {}')
+
+  const result = await lint({ cwd, files: 'a.css' })
+  assert.equal(result.errored, false)
+  assert.equal(result.results[0].errored, false)
+  assert.equal(result.results[0].invalidOptionWarnings.length, 1)
+  const warning = result.results[0].invalidOptionWarnings[0].text
+  assert.match(warning, /\.oxstylerc\.json/)
+  assert.match(warning, /stylelint-prettier/)
+  assert.match(warning, /JavaScript plugins are not executed/)
+  assert.equal(JSON.parse(result.report)[0].errored, false)
+
+  const syntaxError = await lint({ code, customSyntax: 'postcss-html' }).then(
+    () => null,
+    (error) => error,
+  )
+  assert.equal(syntaxError.code, 'InvalidArg')
+  assert.match(syntaxError.message, /Unsupported customSyntax: postcss-html/)
+  assert.match(syntaxError.message, /Supported built-in syntaxes: css/)
+  assert.match(syntaxError.message, /Remove the postcss-html override/)
+})
+
+test('invalid languageOptions report exact nested paths through the Node API', async () => {
+  const result = await lint({
+    code,
+    config: {
+      languageOptions: {
+        syntax: { atRules: { theme: { prelude: 1 } } },
+        directionality: { block: 'top-to-bottom', inline: 'bottom-to-top' },
+      },
+      rules: {},
+    },
+  })
+  const text = result.results[0].invalidOptionWarnings.map((warning) => warning.text).join('\n')
+  assert.match(text, /languageOptions\.syntax\.atRules\.theme\.prelude: must be a string/)
+  assert.match(text, /languageOptions\.directionality: .*perpendicular axes/)
+  assert.doesNotMatch(text, /languageOptions\.directionality\.block/)
+  assert.doesNotMatch(text, /invalid type|unknown field/)
+  assert.equal(result.errored, true)
+  assert.equal(result.results[0].errored, true)
+})
+
 test('maps typed errors to node error codes', async (t) => {
   await assert.rejects(
     () => lint({ code, customSyntax: 'html' }),
@@ -285,6 +334,9 @@ test('pruneSuppressions removes stale entries and reports stale diagnostics', as
   const diagnostic = stale.results[0].warnings[0]
   assert.equal(diagnostic.rule, 'suppressions')
   assert.equal(diagnostic.severity, 'warning')
+  assert.equal(diagnostic.url, undefined)
+  assert.equal(stale.ruleMetadata.suppressions, undefined)
+  assert.doesNotMatch(stale.report, /stylelint\.io\/user-guide\/rules\/suppressions/)
   assert.match(diagnostic.text, /Stale suppressions in 1 file/)
   assert.match(diagnostic.text, /color-no-invalid-hex/)
   assert.match(diagnostic.text, /--prune-suppressions/)

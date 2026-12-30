@@ -426,12 +426,12 @@ fn load_module(path: &Path, cwd: &Path) -> Result<Value, ConfigError> {
     if cwd.is_dir() {
         command.current_dir(cwd);
     }
-    let output = command.output().map_err(|error| {
-        parse_error(
-            path,
-            format!("Cannot start Node.js to load the configuration: {error}"),
-        )
-    })?;
+    let output = command
+        .output()
+        .map_err(|error| ConfigError::NodeUnavailable {
+            path: path.to_path_buf(),
+            source: error,
+        })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();

@@ -3,8 +3,11 @@
 //! Configuration validation produces [`Issue`]s without I/O; lint rules produce
 //! [`Diagnostic`]s that the engine turns into [`StylelintWarning`]s.
 
-use std::fmt;
-use std::time::Duration;
+use std::{
+    fmt::{self, Write as _},
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use memchr::memchr_iter;
 use oxc_css_parser::Span;
@@ -310,11 +313,328 @@ pub struct StylelintResult<'a> {
     pub warnings: Vec<StylelintWarning>,
 }
 
-/// Severity of a configuration [`Issue`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Severity of a native (non-rule) diagnostic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Level {
     Error,
     Warning,
+    Note,
+}
+
+impl Level {
+    /// Stable lower-case name used by native diagnostic output.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Note => "note",
+        }
+    }
+
+    /// Whether this level fails configuration validation.
+    #[must_use]
+    pub const fn is_error(self) -> bool {
+        matches!(self, Self::Error)
+    }
+}
+
+/// Stable identifier for a native (non-rule) diagnostic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DiagnosticCode {
+    ConfigInvalid,
+    ConfigWarning,
+    ConfigUnsupportedCustomSyntax,
+    ConfigIgnoredPlugin,
+    ConfigLanguageOptions,
+    ConfigUnknownRule,
+    ConfigInvalidRuleOption,
+    ConfigMissingNode,
+    ConfigFileError,
+    UsageInvalid,
+    UsageUnsupportedCustomSyntax,
+    IoError,
+    LintError,
+}
+
+impl DiagnosticCode {
+    /// Stable kebab-case code, suitable for machine output and tests.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ConfigInvalid => "config-invalid",
+            Self::ConfigWarning => "config-warning",
+            Self::ConfigUnsupportedCustomSyntax => "config-unsupported-custom-syntax",
+            Self::ConfigIgnoredPlugin => "config-ignored-plugin",
+            Self::ConfigLanguageOptions => "config-invalid-language-options",
+            Self::ConfigUnknownRule => "config-unknown-rule",
+            Self::ConfigInvalidRuleOption => "config-invalid-rule-option",
+            Self::ConfigMissingNode => "config-missing-node",
+            Self::ConfigFileError => "config-file-error",
+            Self::UsageInvalid => "usage-invalid",
+            Self::UsageUnsupportedCustomSyntax => "usage-unsupported-custom-syntax",
+            Self::IoError => "io-error",
+            Self::LintError => "lint-error",
+        }
+    }
+}
+
+impl fmt::Display for DiagnosticCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// 1-based source range, used only when a real range exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceRange {
+    pub line: usize,
+    pub column: usize,
+    pub end_line: Option<usize>,
+    pub end_column: Option<usize>,
+}
+
+impl SourceRange {
+    #[must_use]
+    pub const fn point(line: usize, column: usize) -> Self {
+        Self {
+            line,
+            column,
+            end_line: None,
+            end_column: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn span(line: usize, column: usize, end_line: usize, end_column: usize) -> Self {
+        Self {
+            line,
+            column,
+            end_line: Some(end_line),
+            end_column: Some(end_column),
+        }
+    }
+}
+
+/// Where a native diagnostic came from. Missing fields stay absent instead of
+/// inventing positions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiagnosticLocation {
+    /// Config or source path, when known.
+    pub path: Option<PathBuf>,
+    /// JSON path inside a config file, e.g. `rules.color-hex-length`.
+    pub json_path: Option<String>,
+    /// Real source range when available; omitted for config diagnostics.
+    pub range: Option<SourceRange>,
+}
+
+impl DiagnosticLocation {
+    #[must_use]
+    pub fn config(path: Option<&Path>, json_path: Option<String>) -> Self {
+        Self {
+            path: path.map(Path::to_path_buf),
+            json_path,
+            range: None,
+        }
+    }
+
+    #[must_use]
+    pub fn source(path: Option<&Path>, range: SourceRange) -> Self {
+        Self {
+            path: path.map(Path::to_path_buf),
+            json_path: None,
+            range: Some(range),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.path.is_none() && self.json_path.is_none() && self.range.is_none()
+    }
+}
+
+/// Suggested action for a native diagnostic.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Remediation {
+    /// Human-readable guidance.
+    pub text: Option<String>,
+    /// Runnable command that resolves the problem.
+    pub command: Option<String>,
+    /// Documentation link for more detail.
+    pub docs: Option<String>,
+}
+
+impl Remediation {
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: Some(text.into()),
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn command(command: impl Into<String>) -> Self {
+        Self {
+            command: Some(command.into()),
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn docs(docs: impl Into<String>) -> Self {
+        Self {
+            docs: Some(docs.into()),
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_command(mut self, command: impl Into<String>) -> Self {
+        self.command = Some(command.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_docs(mut self, docs: impl Into<String>) -> Self {
+        self.docs = Some(docs.into());
+        self
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.text.is_none() && self.command.is_none() && self.docs.is_none()
+    }
+}
+
+/// Structured diagnostic for configuration, CLI and frontend failures.
+///
+/// Rule findings keep Stylelint's warning shape; this model is only for native
+/// diagnostics around them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeDiagnostic {
+    pub code: DiagnosticCode,
+    pub severity: Level,
+    pub location: Option<DiagnosticLocation>,
+    /// What happened, without a location prefix.
+    pub summary: String,
+    /// Optional cause or additional context.
+    pub detail: Option<String>,
+    /// Optional actionable guidance.
+    pub remediation: Option<Remediation>,
+}
+
+impl NativeDiagnostic {
+    #[must_use]
+    pub fn new(code: DiagnosticCode, severity: Level, summary: impl Into<String>) -> Self {
+        Self {
+            code,
+            severity,
+            location: None,
+            summary: summary.into(),
+            detail: None,
+            remediation: None,
+        }
+    }
+
+    #[must_use]
+    pub fn error(code: DiagnosticCode, summary: impl Into<String>) -> Self {
+        Self::new(code, Level::Error, summary)
+    }
+
+    #[must_use]
+    pub fn warning(code: DiagnosticCode, summary: impl Into<String>) -> Self {
+        Self::new(code, Level::Warning, summary)
+    }
+
+    #[must_use]
+    pub fn note(code: DiagnosticCode, summary: impl Into<String>) -> Self {
+        Self::new(code, Level::Note, summary)
+    }
+
+    #[must_use]
+    pub fn with_location(mut self, location: DiagnosticLocation) -> Self {
+        self.location = (!location.is_empty()).then_some(location);
+        self
+    }
+
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_remediation(mut self, remediation: Remediation) -> Self {
+        self.remediation = (!remediation.is_empty()).then_some(remediation);
+        self
+    }
+
+    /// Renders the location, summary, detail and remediation lines.
+    #[must_use]
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        if let Some(location) = &self.location {
+            if let Some(path) = &location.path {
+                out.push_str(&path.display().to_string());
+            }
+            if let Some(json_path) = &location.json_path
+                && !json_path.is_empty()
+            {
+                if !out.is_empty() {
+                    out.push_str(": ");
+                }
+                out.push_str(json_path);
+            }
+            if let Some(range) = &location.range {
+                if !out.is_empty() {
+                    out.push_str(": ");
+                }
+                let _ = write!(out, "{}:{}", range.line, range.column);
+                if let (Some(end_line), Some(end_column)) = (range.end_line, range.end_column) {
+                    let _ = write!(out, "-{end_line}:{end_column}");
+                }
+            }
+            if !out.is_empty() {
+                out.push_str(": ");
+            }
+        }
+        out.push_str(&self.summary);
+        if let Some(detail) = &self.detail {
+            out.push('\n');
+            out.push_str("  ");
+            out.push_str(detail);
+        }
+        if let Some(remediation) = &self.remediation {
+            if let Some(text) = &remediation.text {
+                out.push('\n');
+                out.push_str("  help: ");
+                out.push_str(text);
+            }
+            if let Some(command) = &remediation.command {
+                out.push('\n');
+                out.push_str("  run: ");
+                out.push_str(command);
+            }
+            if let Some(docs) = &remediation.docs {
+                out.push('\n');
+                out.push_str("  docs: ");
+                out.push_str(docs);
+            }
+        }
+        out
+    }
+}
+
+impl fmt::Display for NativeDiagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.render())
+    }
 }
 
 /// A problem found while loading or validating configuration.
@@ -325,6 +645,9 @@ pub struct Issue {
     /// Empty when the problem concerns the whole file.
     pub path: String,
     pub message: String,
+    code: DiagnosticCode,
+    detail: Option<String>,
+    remediation: Option<Remediation>,
 }
 
 impl Issue {
@@ -333,6 +656,9 @@ impl Issue {
             level: Level::Error,
             path: path.into(),
             message: message.into(),
+            code: DiagnosticCode::ConfigInvalid,
+            detail: None,
+            remediation: None,
         }
     }
 
@@ -341,12 +667,84 @@ impl Issue {
             level: Level::Warning,
             path: path.into(),
             message: message.into(),
+            code: DiagnosticCode::ConfigWarning,
+            detail: None,
+            remediation: None,
+        }
+    }
+
+    pub fn note(path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            level: Level::Note,
+            path: path.into(),
+            message: message.into(),
+            code: DiagnosticCode::ConfigWarning,
+            detail: None,
+            remediation: None,
         }
     }
 
     #[must_use]
+    pub fn with_code(mut self, code: DiagnosticCode) -> Self {
+        self.code = code;
+        self
+    }
+
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_remediation(mut self, remediation: Remediation) -> Self {
+        self.remediation = (!remediation.is_empty()).then_some(remediation);
+        self
+    }
+
+    #[must_use]
+    pub fn code(&self) -> DiagnosticCode {
+        self.code
+    }
+
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
+    }
+
+    #[must_use]
+    pub fn remediation(&self) -> Option<&Remediation> {
+        self.remediation.as_ref()
+    }
+
+    #[must_use]
     pub fn is_error(&self) -> bool {
-        self.level == Level::Error
+        self.level.is_error()
+    }
+
+    /// Builds the shared native-diagnostic model, attaching the config file
+    /// path when one is known.
+    #[must_use]
+    pub fn to_native(&self, config_path: Option<&Path>) -> NativeDiagnostic {
+        let mut diagnostic = NativeDiagnostic::new(self.code, self.level, self.message.clone());
+        let location = DiagnosticLocation::config(
+            config_path,
+            (!self.path.is_empty()).then(|| self.path.clone()),
+        );
+        diagnostic = diagnostic.with_location(location);
+        if let Some(detail) = &self.detail {
+            diagnostic = diagnostic.with_detail(detail.clone());
+        }
+        if let Some(remediation) = &self.remediation {
+            diagnostic = diagnostic.with_remediation(remediation.clone());
+        }
+        diagnostic
+    }
+
+    /// Replaces the JSON path.
+    pub(crate) fn at_path(mut self, path: String) -> Self {
+        self.path = path;
+        self
     }
 
     /// Prepends `prefix` to the path (`rules.x` becomes `overrides[0].rules.x`).
@@ -362,12 +760,25 @@ impl Issue {
 
 impl fmt::Display for Issue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.path.is_empty() {
-            f.write_str(&self.message)
-        } else {
-            write!(f, "{}: {}", self.path, self.message)
-        }
+        f.write_str(&self.to_native(None).render())
     }
+}
+
+/// Rule IDs Stylelint-compatible reporting uses for non-rule diagnostics.
+/// They have no rule documentation and must not become rule metadata.
+#[must_use]
+pub fn is_synthetic_rule_id(rule: &str) -> bool {
+    matches!(
+        rule,
+        "configuration"
+            | "suppressions"
+            | "CssSyntaxError"
+            | "reportDisables"
+            | "--report-needless-disables"
+            | "--report-invalid-scope-disables"
+            | "--report-descriptionless-disables"
+            | "--report-unscoped-disables"
+    )
 }
 
 /// Line start offsets of one source text. Columns count UTF-16 code units, as in
@@ -555,6 +966,128 @@ mod issue_tests {
         assert_eq!(issue.within("overrides[1]").path, "overrides[1].rules.a");
         assert_eq!(Issue::warning("", "w").to_string(), "w");
         assert_eq!(Issue::warning("", "w").within("x").path, "x");
+        assert_eq!(Issue::note("", "n").level, Level::Note);
+        assert!(!Issue::note("", "n").is_error());
+        assert_eq!(Level::Error.as_str(), "error");
+        assert_eq!(Level::Warning.as_str(), "warning");
+        assert_eq!(Level::Note.as_str(), "note");
+    }
+
+    #[test]
+    fn native_diagnostic_renders_location_detail_and_remediation() {
+        let diagnostic = NativeDiagnostic::error(
+            DiagnosticCode::ConfigUnsupportedCustomSyntax,
+            "Unsupported customSyntax: postcss-html",
+        )
+        .with_location(DiagnosticLocation::config(
+            Some(Path::new(".oxstylerc.json")),
+            Some("customSyntax".into()),
+        ))
+        .with_detail("Supported built-in syntaxes: css, scss.")
+        .with_remediation(
+            Remediation::text("Remove the postcss-html override.")
+                .with_command("oxstyle --fix")
+                .with_docs("https://oxstyle.vercel.app/guide/syntaxes"),
+        );
+        assert_eq!(diagnostic.code.as_str(), "config-unsupported-custom-syntax");
+        assert_eq!(diagnostic.severity, Level::Error);
+        assert_eq!(
+            diagnostic.code.to_string(),
+            "config-unsupported-custom-syntax"
+        );
+        let rendered = diagnostic.render();
+        assert!(
+            rendered.starts_with(
+                ".oxstylerc.json: customSyntax: Unsupported customSyntax: postcss-html\n"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("  Supported built-in syntaxes"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("  help: Remove the postcss-html override."),
+            "{rendered}"
+        );
+        assert!(rendered.contains("  run: oxstyle --fix"), "{rendered}");
+        assert!(
+            rendered.contains("  docs: https://oxstyle.vercel.app/guide/syntaxes"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn native_diagnostic_omits_missing_location_fields_and_positions() {
+        let diagnostic =
+            NativeDiagnostic::warning(DiagnosticCode::ConfigIgnoredPlugin, "Plugin is ignored");
+        assert_eq!(diagnostic.render(), "Plugin is ignored");
+        assert!(diagnostic.location.is_none());
+
+        let source =
+            NativeDiagnostic::note(DiagnosticCode::ConfigWarning, "See docs").with_location(
+                DiagnosticLocation::source(Some(Path::new("a.css")), SourceRange::point(2, 3)),
+            );
+        let rendered = source.render();
+        assert_eq!(rendered, "a.css: 2:3: See docs");
+        assert!(!rendered.contains("endLine") && !rendered.contains("-"));
+
+        let range = SourceRange::span(2, 3, 2, 5);
+        assert_eq!(range.end_line, Some(2));
+        assert_eq!(range.end_column, Some(5));
+        assert_eq!(DiagnosticLocation::default().range, None);
+    }
+
+    #[test]
+    fn issue_to_native_attaches_config_path_and_extras() {
+        let issue = Issue::error("rules.x", "Unknown rule x")
+            .with_code(DiagnosticCode::ConfigUnknownRule)
+            .with_detail("Rules from JavaScript plugins are not executed.")
+            .with_remediation(Remediation::text("Remove the rule."));
+        assert_eq!(issue.code(), DiagnosticCode::ConfigUnknownRule);
+        assert_eq!(
+            issue.detail(),
+            Some("Rules from JavaScript plugins are not executed.")
+        );
+        assert!(issue.remediation().is_some());
+        assert!(
+            issue
+                .to_string()
+                .contains("rules.x: Unknown rule x\n  Rules")
+        );
+        assert!(issue.to_string().contains("  help: Remove the rule."));
+
+        let native = issue.to_native(Some(Path::new("config.json")));
+        assert_eq!(native.code, DiagnosticCode::ConfigUnknownRule);
+        let location = native.location.as_ref().expect("location");
+        assert_eq!(location.path.as_deref(), Some(Path::new("config.json")));
+        assert_eq!(location.json_path.as_deref(), Some("rules.x"));
+        assert!(location.range.is_none());
+
+        let empty = Issue::error("", "whole file");
+        assert_eq!(empty.to_string(), "whole file");
+        let location = empty.to_native(None).location;
+        assert!(location.is_none());
+    }
+
+    #[test]
+    fn synthetic_rule_ids_are_recognized() {
+        for rule in [
+            "configuration",
+            "suppressions",
+            "CssSyntaxError",
+            "reportDisables",
+            "--report-needless-disables",
+            "--report-invalid-scope-disables",
+            "--report-descriptionless-disables",
+            "--report-unscoped-disables",
+        ] {
+            assert!(is_synthetic_rule_id(rule), "{rule}");
+        }
+        for rule in ["block-no-empty", "scss/at-rule-no-unknown", ""] {
+            assert!(!is_synthetic_rule_id(rule), "{rule}");
+        }
+        assert!(Remediation::default().is_empty());
     }
 }
 

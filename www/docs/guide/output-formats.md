@@ -184,7 +184,7 @@ The report is an array with one object per linted file:
 ]
 ```
 
-Fields match Stylelint's JSON formatter, including key order, `errored`, `ignored`, and `autofixed` (when true). `source` is the resolved path for CLI file runs, the absolute virtual path for stdin with `--stdin-filename`, or `<input css 1>` for stdin without a filename. Parse failures are reported in `warnings` with rule `CssSyntaxError`, so `parseErrors` is normally empty.
+Fields match Stylelint's JSON formatter, including key order, `errored`, `ignored`, and `autofixed` (when true). `source` is the resolved path for CLI file runs, the absolute virtual path for stdin with `--stdin-filename`, or `<input css 1>` for stdin without a filename. Parse failures are reported in `warnings` with rule `CssSyntaxError`, so `parseErrors` is normally empty. Validation issues from configuration appear in `invalidOptionWarnings` (with the config path and nested JSON path when known); warning-level config capability notices do not set `errored` to `true`, and CLI JSON runs keep stderr as one valid JSON document. Synthetic diagnostic IDs such as `configuration` and `suppressions` do not get rule documentation URLs or `ruleMetadata` entries.
 
 ### Fix edit info
 

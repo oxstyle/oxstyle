@@ -7,7 +7,7 @@
 use serde_json::Value;
 
 use super::{RuleSetting, is_known_rule};
-use crate::diagnostic::Issue;
+use crate::diagnostic::{DiagnosticCode, Issue, Remediation};
 
 #[derive(Clone, Copy)]
 enum Primary {
@@ -313,12 +313,37 @@ fn false_primary_message(name: &str) -> String {
 }
 
 /// `setting` is `None` when the rule is switched off; the name is still checked.
-pub(crate) fn validate_setting(name: &str, setting: Option<&RuleSetting>, issues: &mut Vec<Issue>) {
+pub(crate) fn validate_setting(
+    name: &str,
+    setting: Option<&RuleSetting>,
+    ignored_plugins: &[String],
+    issues: &mut Vec<Issue>,
+) {
     if !is_known_rule(name) {
-        issues.push(Issue::error(
-            format!("rules.{name}"),
-            format!("Unknown rule {name}"),
-        ));
+        let detail = if ignored_plugins.is_empty() {
+            "If this rule comes from a JavaScript plugin, that plugin is not executed by oxstyle. Built-in rules and the built-in plugin namespaces scss/, less/, order/ and @stylistic/ are available.".to_owned()
+        } else {
+            format!(
+                "Rules from JavaScript plugins are not executed; ignored plugins: {}. Built-in rules and the built-in plugin namespaces scss/, less/, order/ and @stylistic/ are available.",
+                ignored_plugins.join(", ")
+            )
+        };
+        let remediation = if ignored_plugins.is_empty() {
+            format!(
+                "Use a built-in rule name, or remove \"{name}\" from \"rules\" if it comes from a JavaScript plugin."
+            )
+        } else {
+            format!(
+                "Remove {} from \"plugins\" and \"{name}\" from \"rules\", or keep that check in Stylelint.",
+                ignored_plugins.join(", ")
+            )
+        };
+        issues.push(
+            Issue::error(format!("rules.{name}"), format!("Unknown rule {name}"))
+                .with_code(DiagnosticCode::ConfigUnknownRule)
+                .with_detail(detail)
+                .with_remediation(Remediation::text(remediation)),
+        );
         return;
     }
     let Some(setting) = setting else { return };
@@ -331,10 +356,10 @@ pub(crate) fn validate_setting(name: &str, setting: Option<&RuleSetting>, issues
     // `false` is reported once, with the dedicated text, instead of as a shape mismatch.
     if let Some(primary) = &setting.primary {
         if *primary == Value::Bool(false) {
-            issues.push(Issue::error(
-                format!("rules.{name}"),
-                false_primary_message(name),
-            ));
+            issues.push(
+                Issue::error(format!("rules.{name}"), false_primary_message(name))
+                    .with_code(DiagnosticCode::ConfigInvalidRuleOption),
+            );
         } else if let Some(spec) = spec
             && !spec.primary.accepts(primary)
         {
@@ -344,7 +369,10 @@ pub(crate) fn validate_setting(name: &str, setting: Option<&RuleSetting>, issues
             } else {
                 format!("Invalid primary option for rule {name}")
             };
-            issues.push(Issue::error(format!("rules.{name}"), message));
+            issues.push(
+                Issue::error(format!("rules.{name}"), message)
+                    .with_code(DiagnosticCode::ConfigInvalidRuleOption),
+            );
         }
     }
 
@@ -359,18 +387,27 @@ pub(crate) fn validate_setting(name: &str, setting: Option<&RuleSetting>, issues
         }
         let path = || format!("rules.{name}.{key}");
         match spec {
-            Some(spec) if !spec.secondary.contains(&key.as_str()) => issues.push(Issue::error(
-                path(),
-                format!("Invalid secondary option {key:?} for rule {name}"),
-            )),
-            Some(_) if !valid_secondary_value(name, key, value) => issues.push(Issue::error(
-                path(),
-                format!("Invalid value for secondary option {key:?} of rule {name}"),
-            )),
-            None if !is_known_secondary_key(key) => issues.push(Issue::warning(
-                path(),
-                format!("Unknown secondary option {key:?} for rule {name}"),
-            )),
+            Some(spec) if !spec.secondary.contains(&key.as_str()) => issues.push(
+                Issue::error(
+                    path(),
+                    format!("Invalid secondary option {key:?} for rule {name}"),
+                )
+                .with_code(DiagnosticCode::ConfigInvalidRuleOption),
+            ),
+            Some(_) if !valid_secondary_value(name, key, value) => issues.push(
+                Issue::error(
+                    path(),
+                    format!("Invalid value for secondary option {key:?} of rule {name}"),
+                )
+                .with_code(DiagnosticCode::ConfigInvalidRuleOption),
+            ),
+            None if !is_known_secondary_key(key) => issues.push(
+                Issue::warning(
+                    path(),
+                    format!("Unknown secondary option {key:?} for rule {name}"),
+                )
+                .with_code(DiagnosticCode::ConfigInvalidRuleOption),
+            ),
             _ => {}
         }
     }
@@ -465,7 +502,7 @@ mod tests {
 
     fn run(name: &str, setting: &RuleSetting) -> Vec<Issue> {
         let mut issues = Vec::new();
-        validate_setting(name, Some(setting), &mut issues);
+        validate_setting(name, Some(setting), &[], &mut issues);
         issues
     }
 
@@ -612,7 +649,7 @@ mod tests {
     #[test]
     fn a_rule_that_is_off_is_not_checked_for_false() {
         let mut issues = Vec::new();
-        validate_setting("block-no-empty", None, &mut issues);
+        validate_setting("block-no-empty", None, &[], &mut issues);
         assert!(issues.is_empty(), "{issues:?}");
     }
 
