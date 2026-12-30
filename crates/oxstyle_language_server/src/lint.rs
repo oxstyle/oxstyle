@@ -217,6 +217,7 @@ impl CachedWorkspace {
             report_invalid_scope_disables: settings.report_invalid_scope_disables,
             report_descriptionless_disables: settings.report_descriptionless_disables,
             report_unscoped_disables: settings.report_unscoped_disables,
+            report_disable_severity: None,
             compute_edit_info: None,
         }
         .patch();
