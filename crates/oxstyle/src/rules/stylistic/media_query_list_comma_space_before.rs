@@ -177,7 +177,7 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticMediaQueryListCommaSpaceBefore;
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject, reject_start};
+    use crate::tester::{Tester, reject, reject_start, reject_warnings_start as reject_starts};
 
     const NAME: &str = StylisticMediaQueryListCommaSpaceBefore::NAME;
     const LESS_NAME: &str = "@stylistic/less/media-query-list-comma-space-before";
@@ -189,27 +189,6 @@ mod tests {
         "Unexpected whitespace before \",\" in a single-line list";
 
     /// Builds a reject case asserting only start line/column for each warning, like the upstream fixtures.
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let fixed = fixed.into();
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .iter()
-                .map(|&(message, (line, column))| ExpectedWarning {
-                    message: message.to_owned(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
-
     #[test]
     fn stylelint_always() {
         let pass = [
@@ -298,7 +277,7 @@ mod tests {
             reject_starts(
                 "@media tv,tv,tv,print {}",
                 Some("@media tv ,tv ,tv ,print {}"),
-                &[
+                [
                     (EXPECTED_BEFORE, (1, 10)),
                     (EXPECTED_BEFORE, (1, 13)),
                     (EXPECTED_BEFORE, (1, 16)),
@@ -403,7 +382,7 @@ mod tests {
             reject_starts(
                 "@media tv ,tv ,tv ,print {}",
                 Some("@media tv,tv,tv,print {}"),
-                &[
+                [
                     (REJECTED_BEFORE, (1, 11)),
                     (REJECTED_BEFORE, (1, 15)),
                     (REJECTED_BEFORE, (1, 19)),
@@ -551,7 +530,7 @@ mod tests {
         let fail = [reject_starts(
             "@media a url (,\nb[c) {}",
             Some("@media a url ( ,b[c) {}"),
-            &[
+            [
                 (EXPECTED_BEFORE, (1, 15)),
                 (
                     "Unexpected whitespace after \",\" (@stylistic/media-query-list-comma-space-after)",
@@ -571,7 +550,7 @@ mod tests {
         let fail = [reject_starts(
             "@media a url ( ,\nb[c) {}",
             Some("@media a url (, b[c) {}"),
-            &[
+            [
                 (REJECTED_BEFORE, (1, 16)),
                 (
                     "Expected single space after \",\" (@stylistic/media-query-list-comma-space-after)",

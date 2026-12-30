@@ -725,27 +725,9 @@ crate::impl_rule_runner!(StylisticUnitCase, run_once);
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject, reject_start, reject_warnings};
-
-    fn reject_starts<'a, M: Into<String>>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: Vec<(M, (usize, usize))>,
-    ) -> FailCase<'a> {
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .into_iter()
-                .map(|(message, (line, column))| ExpectedWarning {
-                    message: message.into(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
+    use crate::tester::{
+        Tester, reject, reject_start, reject_warnings, reject_warnings_start as reject_starts,
+    };
 
     #[test]
     fn stylelint_css_lower() {

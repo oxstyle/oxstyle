@@ -393,12 +393,8 @@ impl ShorthandPropertyNoRedundantValues {
 
 #[cfg(test)]
 mod tests {
-    use crate::tester::{Tester, reject, reject_start};
+    use crate::tester::{Tester, expected, reject, reject_start};
     use serde_json::json;
-
-    fn expected(actual: &str, expected: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected}\"")
-    }
 
     #[test]
     fn default_options() {

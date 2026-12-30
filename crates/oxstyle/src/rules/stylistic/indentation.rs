@@ -1636,30 +1636,13 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticIndentation;
-    use crate::tester::{FailCase, Tester, reject_message, reject_messages};
+    use crate::tester::{FailCase, Tester, reject_message, reject_warnings_start as reject_starts};
 
     const NAME: &str = StylisticIndentation::NAME;
     const LESS_NAME: &str = "@stylistic/less/indentation";
     const SCSS_NAME: &str = "@stylistic/scss/indentation";
 
     /// Builds a fail case whose warnings assert only the upstream line/column start.
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: Vec<(&str, (usize, usize))>,
-    ) -> FailCase<'a> {
-        let positions: Vec<(usize, usize)> = warnings.iter().map(|(_, pos)| *pos).collect();
-        let messages: Vec<String> = warnings
-            .into_iter()
-            .map(|(message, _)| message.to_owned())
-            .collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, position) in case.warnings.iter_mut().zip(positions) {
-            warning.span = Some((position, None));
-        }
-        case
-    }
-
     /// Builds a single-warning fail case asserting only the upstream start position.
     fn reject_line<'a>(
         code: &'a str,

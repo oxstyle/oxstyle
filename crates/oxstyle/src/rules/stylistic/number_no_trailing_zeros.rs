@@ -123,7 +123,7 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticNumberNoTrailingZeros;
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject_start};
+    use crate::tester::{Tester, reject_start, reject_warnings_start as reject_starts};
 
     const NAME: &str = StylisticNumberNoTrailingZeros::NAME;
     const SCSS_NAME: &str = "@stylistic/scss/number-no-trailing-zeros";
@@ -131,27 +131,6 @@ mod tests {
     const REJECTED: &str = "Unexpected trailing zero(s)";
 
     /// Builds a reject case asserting only start line/column for each warning, like the upstream fixtures.
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let fixed = fixed.into();
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .iter()
-                .map(|&(message, (line, column))| ExpectedWarning {
-                    message: message.to_owned(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
-
     #[test]
     fn stylelint_true() {
         let pass = [
@@ -225,7 +204,7 @@ mod tests {
             reject_starts(
                 "a { transform: translate(2.0px, 0.40px); }",
                 Some("a { transform: translate(2px, 0.4px); }"),
-                &[(REJECTED, (1, 28)), (REJECTED, (1, 36))],
+                [(REJECTED, (1, 28)), (REJECTED, (1, 36))],
             ),
             reject_start(
                 "a { padding: 10px 1px 10.010px 3.00003em; }",
@@ -242,7 +221,7 @@ mod tests {
             reject_starts(
                 "a { padding: 10px 1px 10.010px 3.000030em; }",
                 Some("a { padding: 10px 1px 10.01px 3.00003em; }"),
-                &[(REJECTED, (1, 28)), (REJECTED, (1, 39))],
+                [(REJECTED, (1, 28)), (REJECTED, (1, 39))],
             ),
             reject_start(
                 "@media (min-width: 100.0px) {}",
@@ -259,7 +238,7 @@ mod tests {
             reject_starts(
                 "a { b: 1.50px /* c */ 2.50em 3.50rem; }",
                 Some("a { b: 1.5px /* c */ 2.5em 3.5rem; }"),
-                &[
+                [
                     (REJECTED, (1, 11)),
                     (REJECTED, (1, 26)),
                     (REJECTED, (1, 33)),
@@ -320,12 +299,12 @@ mod tests {
             reject_starts(
                 "a { b: f(1.50px // c) calc(\n\t1.50em); }",
                 Some("a { b: f(1.5px // c) calc(\n\t1.5em); }"),
-                &[(REJECTED, (1, 13)), (REJECTED, (2, 5))],
+                [(REJECTED, (1, 13)), (REJECTED, (2, 5))],
             ),
             reject_starts(
                 "a { b: 1.50px // 1.50px\n\t1.50em; }",
                 Some("a { b: 1.5px // 1.50px\n\t1.5em; }"),
-                &[(REJECTED, (1, 11)), (REJECTED, (2, 5))],
+                [(REJECTED, (1, 11)), (REJECTED, (2, 5))],
             ),
             reject_start("@foo: 1.50px;", Some("@foo: 1.5px;"), REJECTED, (1, 10)),
             reject_start(
@@ -337,7 +316,7 @@ mod tests {
             reject_starts(
                 "@foo: 1.50px /* c */ 2.50em;",
                 Some("@foo: 1.5px /* c */ 2.5em;"),
-                &[(REJECTED, (1, 10)), (REJECTED, (1, 25))],
+                [(REJECTED, (1, 10)), (REJECTED, (1, 25))],
             ),
         ];
         Tester::new(LESS_NAME, json!([true]), pass, fail)

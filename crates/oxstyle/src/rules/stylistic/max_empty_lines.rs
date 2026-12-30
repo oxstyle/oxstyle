@@ -316,27 +316,11 @@ crate::impl_rule_runner!(StylisticMaxEmptyLines, run_once);
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{FailCase, Tester, reject_messages, reject_start};
+    use crate::tester::{FailCase, Tester, reject_messages, reject_start, reject_warnings_start};
 
     const CSS_RULE_NAME: &str = "@stylistic/max-empty-lines";
     const SCSS_RULE_NAME: &str = "@stylistic/scss/max-empty-lines";
     const LESS_RULE_NAME: &str = "@stylistic/less/max-empty-lines";
-
-    fn reject_warnings_start<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: Vec<(String, usize, usize)>,
-    ) -> FailCase<'a> {
-        let messages = warnings
-            .iter()
-            .map(|(message, _, _)| message.clone())
-            .collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, (_, line, column)) in case.warnings.iter_mut().zip(warnings) {
-            warning.span = Some(((line, column), None));
-        }
-        case
-    }
 
     #[test]
     fn stylelint_max_0_a_blank_line_opening_stylesheet() {

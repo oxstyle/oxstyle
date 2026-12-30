@@ -1817,7 +1817,9 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticMediaQueryListCommaNewlineAfter;
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject, reject_start, reject_warnings};
+    use crate::tester::{
+        Tester, reject, reject_start, reject_warnings, reject_warnings_start as reject_starts,
+    };
 
     const NAME: &str = StylisticMediaQueryListCommaNewlineAfter::NAME;
     const SCSS_NAME: &str = "@stylistic/scss/media-query-list-comma-newline-after";
@@ -1828,27 +1830,6 @@ mod tests {
         "Unexpected whitespace after \",\" in a multi-line list";
 
     /// Builds a reject case asserting only start line/column for each warning, like the upstream fixtures.
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let fixed = fixed.into();
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .iter()
-                .map(|&(message, (line, column))| ExpectedWarning {
-                    message: message.to_owned(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
-
     #[test]
     fn stylelint_always() {
         let pass = [
@@ -1972,7 +1953,7 @@ mod tests {
             reject_starts(
                 "@media tv,tv,tv,print {}",
                 Some("@media tv,\ntv,\ntv,\nprint {}"),
-                &[
+                [
                     (EXPECTED_AFTER, (1, 10)),
                     (EXPECTED_AFTER, (1, 13)),
                     (EXPECTED_AFTER, (1, 16)),
@@ -1994,7 +1975,7 @@ mod tests {
             reject_starts(
                 "@media a,url (b[c,d) g {}",
                 Some("@media a,\nurl (b[c,\nd) g {}"),
-                &[(EXPECTED_AFTER, (1, 9)), (EXPECTED_AFTER, (1, 18))],
+                [(EXPECTED_AFTER, (1, 9)), (EXPECTED_AFTER, (1, 18))],
             ),
             reject_start("@media a (a,{b) {}", None, EXPECTED_AFTER, (1, 12)),
             reject_start(
@@ -2033,7 +2014,7 @@ mod tests {
             reject_starts(
                 "@media\n,a, b {}",
                 Some("@media\n,\na,\n b {}"),
-                &[
+                [
                     (EXPECTED_AFTER_MULTI_LINE, (2, 1)),
                     (EXPECTED_AFTER_MULTI_LINE, (2, 3)),
                 ],
@@ -2154,7 +2135,7 @@ mod tests {
             reject_starts(
                 "@media tv,\ntv,\ntv,\nprint {\n}",
                 Some("@media tv,tv,tv,print {\n}"),
-                &[
+                [
                     (REJECTED_AFTER_MULTI_LINE, (1, 10)),
                     (REJECTED_AFTER_MULTI_LINE, (2, 3)),
                     (REJECTED_AFTER_MULTI_LINE, (3, 3)),
