@@ -491,6 +491,248 @@ fn a_true_flag_replaces_the_configured_report_as_a_whole() {
 }
 
 #[test]
+fn report_disable_severity_parses_error_and_warning_and_rejects_other_values() {
+    let cli = Cli::try_parse_from(["oxstyle", "--report-disable-severity", "error"]).unwrap();
+    assert_eq!(
+        cli.report_disable_severity,
+        Some(super::ReportSeverityArg::Error)
+    );
+    let cli = Cli::try_parse_from(["oxstyle", "--report-disable-severity", "warning"]).unwrap();
+    assert_eq!(
+        cli.report_disable_severity,
+        Some(super::ReportSeverityArg::Warning)
+    );
+
+    let error = Cli::try_parse_from(["oxstyle", "--report-disable-severity", "loud"])
+        .err()
+        .expect("invalid severity is rejected");
+    assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+    assert!(Cli::try_parse_from(["oxstyle", "--report-disable-severity"]).is_err());
+}
+
+#[test]
+fn cli_report_severity_applies_to_every_report_check() {
+    let cli = Cli::try_parse_from([
+        "oxstyle",
+        "--report-needless-disables",
+        "--report-invalid-scope-disables",
+        "--report-descriptionless-disables",
+        "--report-unscoped-disables",
+        "--report-disable-severity",
+        "warning",
+    ])
+    .unwrap();
+    let config = loaded_with(
+        json!({"rules": {"block-no-empty": true}}),
+        super::cli_patch(&cli),
+    );
+    let source = "/* stylelint-disable block-no-empty */\n/* stylelint-disable unknown-rule */\n/* stylelint-disable */\na { color: red; }\n";
+    let (report, _) = lint_source(source, None, &config, &cli);
+    let warnings = &report.results[0].warnings;
+    for rule in [
+        "--report-needless-disables",
+        "--report-invalid-scope-disables",
+        "--report-descriptionless-disables",
+        "--report-unscoped-disables",
+    ] {
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.rule.as_deref() == Some(rule)),
+            "missing {rule}: {warnings:?}"
+        );
+    }
+    assert!(
+        warnings
+            .iter()
+            .all(|warning| warning.severity == Some(Severity::Warning)),
+        "{warnings:?}"
+    );
+}
+
+fn report_severity(cli_args: &[&str], config: Value, source: &str, rule: &str) -> Option<Severity> {
+    let cli = Cli::try_parse_from(cli_args).unwrap();
+    let patched = loaded_with(config, super::cli_patch(&cli));
+    let (report, _) = lint_source(source, None, &patched, &cli);
+    report.results[0]
+        .warnings
+        .iter()
+        .find(|warning| warning.rule.as_deref() == Some(rule))
+        .and_then(|warning| warning.severity.clone())
+}
+
+#[test]
+fn cli_report_severity_overrides_config_and_default_severity() {
+    let needless_source = "/* stylelint-disable block-no-empty */\na { color: red; }\n";
+    let needless = "--report-needless-disables";
+    let warning_config = json!({
+        "rules": {"block-no-empty": true},
+        "reportNeedlessDisables": [true, {"severity": "warning"}],
+    });
+    let error_config = json!({
+        "rules": {"block-no-empty": true},
+        "reportNeedlessDisables": [true, {"severity": "error"}],
+    });
+    let default_warning_config = json!({
+        "rules": {"block-no-empty": true},
+        "defaultSeverity": "warning",
+        "reportNeedlessDisables": true,
+    });
+
+    assert_eq!(
+        report_severity(
+            &["oxstyle"],
+            warning_config.clone(),
+            needless_source,
+            needless
+        ),
+        Some(Severity::Warning)
+    );
+    assert_eq!(
+        report_severity(
+            &["oxstyle", "--report-disable-severity", "error"],
+            warning_config,
+            needless_source,
+            needless
+        ),
+        Some(Severity::Error)
+    );
+    assert_eq!(
+        report_severity(
+            &["oxstyle", "--report-disable-severity", "warning"],
+            error_config,
+            needless_source,
+            needless
+        ),
+        Some(Severity::Warning)
+    );
+    assert_eq!(
+        report_severity(
+            &["oxstyle"],
+            default_warning_config.clone(),
+            needless_source,
+            needless
+        ),
+        Some(Severity::Warning)
+    );
+    assert_eq!(
+        report_severity(
+            &["oxstyle", "--report-disable-severity", "error"],
+            default_warning_config,
+            needless_source,
+            needless
+        ),
+        Some(Severity::Error)
+    );
+}
+
+#[test]
+fn cli_report_severity_keeps_config_enabled_except_and_disabled_settings() {
+    let source = "/* stylelint-disable block-no-empty */\na { color: red; }\n";
+    let needless = "--report-needless-disables";
+    let except_config = json!({
+        "rules": {"block-no-empty": true},
+        "reportNeedlessDisables": [true, {"except": ["block-no-empty"]}],
+    });
+    assert_eq!(
+        report_severity(
+            &["oxstyle", "--report-disable-severity", "warning"],
+            except_config,
+            source,
+            needless
+        ),
+        None
+    );
+
+    let disabled_config = json!({
+        "rules": {"block-no-empty": true},
+        "reportNeedlessDisables": false,
+        "defaultSeverity": "warning",
+    });
+    assert_eq!(
+        report_severity(
+            &["oxstyle", "--report-disable-severity", "error"],
+            disabled_config,
+            source,
+            needless
+        ),
+        None
+    );
+
+    let unset_config = json!({"rules": {"block-no-empty": true}});
+    assert_eq!(
+        report_severity(
+            &["oxstyle", "--report-disable-severity", "warning"],
+            unset_config,
+            source,
+            needless
+        ),
+        None
+    );
+}
+
+#[test]
+fn cli_report_flag_with_severity_enables_the_report_and_replaces_config_options() {
+    let source = "/* stylelint-disable block-no-empty */\na { color: red; }\n";
+    let config = json!({
+        "rules": {"block-no-empty": true},
+        "reportNeedlessDisables": [true, {"except": ["block-no-empty"], "severity": "error"}],
+    });
+    assert_eq!(
+        report_severity(
+            &["oxstyle"],
+            config.clone(),
+            source,
+            "--report-needless-disables"
+        ),
+        None
+    );
+    assert_eq!(
+        report_severity(
+            &[
+                "oxstyle",
+                "--report-needless-disables",
+                "--report-disable-severity",
+                "warning",
+            ],
+            config,
+            source,
+            "--report-needless-disables"
+        ),
+        Some(Severity::Warning)
+    );
+}
+
+#[test]
+fn unchanged_defaults_keep_error_and_default_severity_fallback() {
+    let source = "/* stylelint-disable block-no-empty */\na { color: red; }\n";
+    let needless = "--report-needless-disables";
+    let config = json!({"rules": {"block-no-empty": true}});
+    assert_eq!(
+        report_severity(
+            &["oxstyle", "--report-needless-disables"],
+            config.clone(),
+            source,
+            needless
+        ),
+        Some(Severity::Error)
+    );
+    let default_warning = json!({
+        "rules": {"block-no-empty": true},
+        "defaultSeverity": "warning",
+    });
+    assert_eq!(
+        report_severity(
+            &["oxstyle", "--report-needless-disables"],
+            default_warning,
+            source,
+            needless
+        ),
+        Some(Severity::Warning)
+    );
+}
+
+#[test]
 fn colour_and_validate_flags_parse() {
     assert!(Cli::try_parse_from(["oxstyle", "--color", "--no-color"]).is_err());
     let cli = Cli::try_parse_from(["oxstyle", "--no-color"]).unwrap();

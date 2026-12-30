@@ -1,5 +1,7 @@
 //! Specifies the order of content within declaration blocks (`order/order`).
 
+use std::fmt;
+
 use rustc_hash::FxHashMap;
 
 use regex::Regex;
@@ -241,49 +243,99 @@ fn keyword_description(keyword: &str) -> &str {
     }
 }
 
-fn rule_pattern_description(pattern: &RulePattern) -> String {
-    if let Some(name) = &pattern.name {
-        return format!("rule \"{name}\"");
-    }
-    if let Some((_, raw)) = &pattern.selector {
-        return format!("rule with selector matching \"{raw}\"");
-    }
-    "rule".to_owned()
+struct Description<'r, 's, 'c> {
+    order: &'r Order,
+    child: &'c Child<'s>,
 }
 
-fn at_rule_pattern_description(pattern: &AtRulePattern) -> String {
-    let mut text = match &pattern.name {
-        Some(name) => format!("@{name}"),
-        None => "at-rule".to_owned(),
-    };
-    if let Some((_, raw)) = &pattern.parameter {
-        text.push_str(" \"");
-        text.push_str(raw);
-        text.push('"');
-    }
-    if let Some(has_block) = pattern.has_block {
-        if has_block {
-            text.push_str(" with a block");
-        } else {
-            text = format!("blockless {text}");
+impl fmt::Display for Description<'_, '_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.child.kind {
+            ChildKind::AtVariable => f.write_str(keyword_description("at-variables")),
+            ChildKind::LessMixin => f.write_str(keyword_description("less-mixins")),
+            ChildKind::Declaration {
+                is_custom,
+                is_dollar,
+                is_standard,
+                ..
+            } => {
+                let text = if is_custom {
+                    keyword_description("custom-properties")
+                } else if is_dollar {
+                    keyword_description("dollar-variables")
+                } else if is_standard {
+                    keyword_description("declarations")
+                } else {
+                    "undefined"
+                };
+                f.write_str(text)
+            }
+            ChildKind::Rule { selector } => {
+                if let Some(pattern) = self.order.rule_pattern(selector) {
+                    if let Some(name) = &pattern.name {
+                        return write!(f, "rule \"{name}\"");
+                    }
+                    if let Some((_, raw)) = &pattern.selector {
+                        return write!(f, "rule with selector matching \"{raw}\"");
+                    }
+                    f.write_str("rule")
+                } else if selector.is_empty() {
+                    f.write_str("rule")
+                } else {
+                    write!(f, "rule with selector matching \"{selector}\"")
+                }
+            }
+            ChildKind::AtRule {
+                name,
+                params,
+                has_block,
+            } => {
+                let parameter = if params.is_empty() {
+                    "undefined"
+                } else {
+                    params
+                };
+                if let Some(pattern) = self.order.at_rule_pattern(name, Some(parameter), has_block)
+                {
+                    if pattern.has_block == Some(false) {
+                        f.write_str("blockless ")?;
+                    }
+                    match &pattern.name {
+                        Some(pattern_name) => {
+                            f.write_str("@")?;
+                            f.write_str(pattern_name)?;
+                        }
+                        None => f.write_str("at-rule")?,
+                    }
+                    if let Some((_, raw)) = &pattern.parameter {
+                        f.write_str(" \"")?;
+                        f.write_str(raw)?;
+                        f.write_str("\"")?;
+                    }
+                    if pattern.has_block == Some(true) {
+                        f.write_str(" with a block")?;
+                    }
+                    Ok(())
+                } else {
+                    if !has_block {
+                        f.write_str("blockless ")?;
+                    }
+                    f.write_str("@")?;
+                    f.write_str(name)?;
+                    if !params.is_empty() {
+                        f.write_str(" \"")?;
+                        f.write_str(params)?;
+                        f.write_str("\"")?;
+                    }
+                    if has_block {
+                        f.write_str(" with a block")?;
+                    }
+                    Ok(())
+                }
+            }
+            ChildKind::Comment | ChildKind::Other => f.write_str("undefined"),
         }
     }
-    text
-}
-
-fn at_rule_description(name: &str, params: &str, has_block: bool) -> String {
-    let mut text = format!("@{name}");
-    if !params.is_empty() {
-        text.push_str(" \"");
-        text.push_str(params);
-        text.push('"');
-    }
-    if has_block {
-        text.push_str(" with a block");
-    } else {
-        text = format!("blockless {text}");
-    }
-    text
 }
 
 impl Order {
@@ -378,55 +430,6 @@ impl Order {
         }
     }
 
-    fn describe(&self, child: &Child<'_>) -> String {
-        match child.kind {
-            ChildKind::AtVariable => keyword_description("at-variables").to_owned(),
-            ChildKind::LessMixin => keyword_description("less-mixins").to_owned(),
-            ChildKind::Declaration {
-                is_custom,
-                is_dollar,
-                is_standard,
-                ..
-            } => {
-                if is_custom {
-                    keyword_description("custom-properties").to_owned()
-                } else if is_dollar {
-                    keyword_description("dollar-variables").to_owned()
-                } else if is_standard {
-                    keyword_description("declarations").to_owned()
-                } else {
-                    "undefined".to_owned()
-                }
-            }
-            ChildKind::Rule { selector } => {
-                if let Some(pattern) = self.rule_pattern(selector) {
-                    rule_pattern_description(pattern)
-                } else if selector.is_empty() {
-                    "rule".to_owned()
-                } else {
-                    format!("rule with selector matching \"{selector}\"")
-                }
-            }
-            ChildKind::AtRule {
-                name,
-                params,
-                has_block,
-            } => {
-                let parameter = if params.is_empty() {
-                    "undefined"
-                } else {
-                    params
-                };
-                if let Some(pattern) = self.at_rule_pattern(name, Some(parameter), has_block) {
-                    at_rule_pattern_description(pattern)
-                } else {
-                    at_rule_description(name, params, has_block)
-                }
-            }
-            ChildKind::Comment | ChildKind::Other => "undefined".to_owned(),
-        }
-    }
-
     fn check_container(&self, container: &Container<'_>, ctx: &mut LintContext<'_>) {
         if !has_children(container) {
             return;
@@ -471,8 +474,11 @@ impl Order {
                         child.report_span,
                         format!(
                             "Expected {} to come before {}",
-                            self.describe(child),
-                            self.describe(prior_child)
+                            Description { order: self, child },
+                            Description {
+                                order: self,
+                                child: prior_child,
+                            }
                         ),
                         fix,
                     );
@@ -607,7 +613,7 @@ fn sort_node(container: &Container<'_>, rule: &Order) -> Option<String> {
 
         // beforeNode: comments on preceding lines move with the node.
         let mut initial_index = index as f64;
-        let mut before = Vec::new();
+        let before_start = entries.len();
         let mut i = index;
         while i > 0 {
             i -= 1;
@@ -620,14 +626,13 @@ fn sort_node(container: &Container<'_>, rule: &Order) -> Option<String> {
             }
             initial_index -= 0.0001;
             claimed[i] = true;
-            before.push(SortEntry {
+            entries.push(SortEntry {
                 child_index: i,
                 position,
                 initial_index,
             });
         }
-        before.reverse();
-        entries.extend(before);
+        entries[before_start..].reverse();
 
         // afterNode: shared-line comments after the node move with it.
         let mut initial_index = index as f64;

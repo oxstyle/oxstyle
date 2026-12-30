@@ -89,6 +89,30 @@ Suppressions are experimental: `--suppress` and `--suppress-location` print the 
 | `--report-invalid-scope-disables` | Report disable comments for rules not listed in the config. |
 | `--report-descriptionless-disables` | Report disable comments without a `-- description`. |
 | `--report-unscoped-disables` | Report disable comments not scoped to at least one rule. |
+| `--report-disable-severity <SEVERITY>` | Severity (`error` or `warning`) for every enabled disable report. Overrides configured report severities without enabling a report that is off. |
+
+### Disable report severity
+
+By default a `report*Disables` check uses its configured `severity`, then the config's `defaultSeverity`, then `error`. Use `--report-disable-severity` to override that severity for every enabled check in one CLI run:
+
+```sh
+npx oxstyle --report-needless-disables --report-disable-severity warning "src/**/*.css"
+npx oxstyle --report-disable-severity error "src/**/*.css"
+```
+
+The value must be `error` or `warning`; any other value or a missing value exits `64`. The option uses this precedence: CLI `--report-disable-severity` > config setting `severity` > config `defaultSeverity` > `error`.
+
+The severity flag never enables a check by itself. When the check is enabled in config, the flag changes only its severity and keeps the configured `except` and enabled state. A CLI report flag (for example `--report-needless-disables`) still replaces that check's configured setting as a whole, then uses the CLI severity when one is given:
+
+```json
+{
+  "reportNeedlessDisables": [true, { "severity": "warning", "except": ["color-no-hex"] }]
+}
+```
+
+With that config, `--report-disable-severity error` reports needless disables as errors except for `color-no-hex`. Adding `--report-needless-disables` replaces the setting, so `color-no-hex` is reported too.
+
+Warning-severity disable reports are formatted as warnings, exit `0` unless `--deny-warnings` or `--max-warnings` is exceeded, and are hidden by `--quiet`. Error-severity disable reports exit `2`. This flag is CLI-only; the Node API and LSP settings have no separate severity field. Configure `severity` on the report setting in the config file for those integrations.
 
 ### Cache options
 
