@@ -1,11 +1,11 @@
 //! Specifies lowercase or uppercase hexadecimal colors in Less variables
 //! (`less/color-hex-case`).
 
-use cow_utils::CowUtils;
-
 use serde_json::Value;
 
-use super::common::{hex_words_in_value, is_standard_syntax_at_rule, is_valid_variable, tree};
+use super::common::{
+    for_each_hex_word_in_value, is_standard_syntax_at_rule, is_valid_variable, tree,
+};
 use crate::{context::LintContext, rules::CssRule};
 
 crate::define_oxstyle_rule! {
@@ -68,24 +68,32 @@ impl CssRule for LessColorHexCase {
                 );
                 continue;
             }
-            for (_, word) in hex_words_in_value(source, rule.params_span) {
+            for_each_hex_word_in_value(source, rule.params_span, |word| {
                 let Some(hex) = hex_prefix(word) else {
-                    continue;
+                    return;
                 };
-                let expected = if self.upper {
-                    hex.cow_to_ascii_uppercase()
+                let needs_change = if self.upper {
+                    hex.bytes().any(|byte| byte.is_ascii_lowercase())
                 } else {
-                    hex.cow_to_ascii_lowercase()
+                    hex.bytes().any(|byte| byte.is_ascii_uppercase())
                 };
-                if hex == expected {
-                    continue;
+                if !needs_change {
+                    return;
                 }
-                ctx.report(
-                    Self::NAME,
-                    tree.word_span(id, hex),
-                    format!("Expected \"{hex}\" to be \"{expected}\""),
-                );
-            }
+                let mut message = String::with_capacity(hex.len() * 2 + 20);
+                message.push_str("Expected \"");
+                message.push_str(hex);
+                message.push_str("\" to be \"");
+                for byte in hex.bytes() {
+                    message.push(if self.upper {
+                        byte.to_ascii_uppercase()
+                    } else {
+                        byte.to_ascii_lowercase()
+                    } as char);
+                }
+                message.push('"');
+                ctx.report(Self::NAME, tree.word_span(id, hex), message);
+            });
         }
     }
 }

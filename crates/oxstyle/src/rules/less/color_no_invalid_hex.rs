@@ -2,7 +2,9 @@
 
 use serde_json::Value;
 
-use super::common::{hex_words_in_value, is_standard_syntax_at_rule, is_valid_variable, tree};
+use super::common::{
+    for_each_hex_word_in_value, is_standard_syntax_at_rule, is_valid_variable, tree,
+};
 use crate::{context::LintContext, rules::CssRule, utils::is_valid_hex};
 
 crate::define_oxstyle_rule! {
@@ -58,7 +60,7 @@ impl CssRule for LessColorNoInvalidHex {
                 );
                 continue;
             }
-            for (_, word) in hex_words_in_value(source, rule.params_span) {
+            for_each_hex_word_in_value(source, rule.params_span, |word| {
                 if let Some(hex) = hex_prefix(word)
                     && !is_valid_hex(hex)
                 {
@@ -68,7 +70,7 @@ impl CssRule for LessColorNoInvalidHex {
                         format!("Unexpected invalid hex color \"{hex}\""),
                     );
                 }
-            }
+            });
         }
     }
 }

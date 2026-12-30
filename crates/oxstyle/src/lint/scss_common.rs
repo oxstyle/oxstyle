@@ -609,16 +609,34 @@ pub fn build_tree<'a>(ctx: &mut LintContext<'a>) -> Tree<'a> {
     ctx.scss_tree()
 }
 
+fn count_tree_nodes(statements: &[Statement<'_>]) -> usize {
+    statements
+        .iter()
+        .map(|statement| match statement {
+            Statement::SassIfAtRule(sass_if) => {
+                1 + count_tree_nodes(sass_if.if_clause.block.statements)
+                    + sass_if
+                        .else_if_clauses
+                        .iter()
+                        .map(|clause| 1 + count_tree_nodes(clause.block.statements))
+                        .sum::<usize>()
+                    + sass_if
+                        .else_clause
+                        .as_ref()
+                        .map_or(0, |block| 1 + count_tree_nodes(block.statements))
+            }
+            _ => {
+                1 + statement_block(statement).map_or(0, |block| count_tree_nodes(block.statements))
+            }
+        })
+        .sum()
+}
+
 /// Builds the node tree for the current stylesheet.
 pub(super) fn build_tree_inner<'a>(ctx: &LintContext<'a>) -> Tree<'a> {
     let source = ctx.source;
-    let mut nodes = Vec::with_capacity(
-        ctx.stylesheet
-            .statements
-            .len()
-            .saturating_mul(4)
-            .saturating_add(8),
-    );
+    let mut nodes =
+        Vec::with_capacity(1 + count_tree_nodes(ctx.stylesheet.statements) + ctx.comments.len());
     nodes.push(Node {
         kind: NodeKind::Root,
         text: source,
