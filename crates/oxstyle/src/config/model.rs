@@ -131,6 +131,7 @@ fn overlay_lint(lower: &mut LintPatch, higher: &LintPatch) {
         report_invalid_scope_disables,
         report_descriptionless_disables,
         report_unscoped_disables,
+        report_disable_severity,
         compute_edit_info,
         configuration_comment,
         rule_overrides: _,
@@ -171,6 +172,9 @@ fn overlay_lint(lower: &mut LintPatch, higher: &LintPatch) {
         lower
             .report_unscoped_disables
             .clone_from(report_unscoped_disables);
+    }
+    if report_disable_severity.is_some() {
+        lower.report_disable_severity = *report_disable_severity;
     }
 }
 

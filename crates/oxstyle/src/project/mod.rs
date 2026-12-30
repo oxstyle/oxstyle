@@ -50,7 +50,7 @@ pub use crate::diagnostic::{Linted, RunFile, RunRule};
 use crate::{
     Syntax,
     config::LoadedConfig,
-    diagnostic::StylelintWarning,
+    diagnostic::{Severity, StylelintWarning},
     lint::{DisableReportSetting, LintPatch},
 };
 
@@ -171,6 +171,8 @@ pub struct LintFlags {
     pub report_invalid_scope_disables: Option<bool>,
     pub report_descriptionless_disables: Option<bool>,
     pub report_unscoped_disables: Option<bool>,
+    /// Severity override for all enabled `report*Disables` settings.
+    pub report_disable_severity: Option<Severity>,
     pub compute_edit_info: Option<bool>,
 }
 
@@ -190,6 +192,7 @@ impl LintFlags {
             report_invalid_scope_disables: report(self.report_invalid_scope_disables),
             report_descriptionless_disables: report(self.report_descriptionless_disables),
             report_unscoped_disables: report(self.report_unscoped_disables),
+            report_disable_severity: self.report_disable_severity,
             compute_edit_info: truthy(self.compute_edit_info),
             ..LintPatch::default()
         }
@@ -876,6 +879,7 @@ mod tests {
             report_invalid_scope_disables: Some(false),
             report_descriptionless_disables: Some(false),
             report_unscoped_disables: Some(false),
+            report_disable_severity: None,
             compute_edit_info: Some(false),
         }
         .patch();
@@ -889,11 +893,13 @@ mod tests {
         let patch = LintFlags {
             ignore_disables: Some(true),
             report_unscoped_disables: Some(true),
+            report_disable_severity: Some(Severity::Warning),
             compute_edit_info: Some(true),
             ..LintFlags::default()
         }
         .patch();
         assert_eq!(patch.ignore_disables, Some(true));
+        assert_eq!(patch.report_disable_severity, Some(Severity::Warning));
         assert_eq!(patch.compute_edit_info, Some(true));
         assert_eq!(
             patch.report_unscoped_disables.as_ref().map(|s| s.enabled),
