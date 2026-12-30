@@ -130,7 +130,22 @@ fn sort_custom_properties<'a>(container: &'a Container<'_>) -> Option<String> {
     if !is_allowed_to_process(container) {
         return None;
     }
-    let mut items: Vec<SortItem<'a>> = Vec::with_capacity(container.children.len());
+    let mut item_capacity = 0usize;
+    for child in &container.children {
+        if child.kind.is_comment()
+            || matches!(
+                child.kind,
+                ChildKind::Declaration {
+                    is_custom: true,
+                    is_standard: true,
+                    ..
+                }
+            )
+        {
+            item_capacity += 1;
+        }
+    }
+    let mut items: Vec<SortItem<'a>> = Vec::with_capacity(item_capacity);
     let mut sort_property = vec![false; container.children.len()];
     let mut found = false;
 
@@ -149,7 +164,7 @@ fn sort_custom_properties<'a>(container: &'a Container<'_>) -> Option<String> {
         let name: Cow<'a, str> = ascii_lowercase_cow(prop);
         let base_initial = index as f64;
 
-        let mut before = Vec::new();
+        let before_start = items.len();
         let mut before_index = index;
         let mut offset = 0usize;
         while before_index > 0 {
@@ -163,18 +178,26 @@ fn sort_custom_properties<'a>(container: &'a Container<'_>) -> Option<String> {
             }
             offset += 1;
             sort_property[before_index] = true;
-            before.push(SortItem {
+            items.push(SortItem {
                 name: name.clone(),
                 child_index: before_index,
                 initial_index: base_initial - 0.0001 * offset as f64,
                 _marker: std::marker::PhantomData,
             });
         }
-        before.reverse();
+        items[before_start..].reverse();
 
-        let mut after = Vec::new();
+        let declaration_index = items.len();
+        items.push(SortItem {
+            name,
+            child_index: index,
+            initial_index: base_initial,
+            _marker: std::marker::PhantomData,
+        });
+
         let mut after_index = index;
         let mut after_offset = 0usize;
+        let mut after_name: Option<Cow<'a, str>> = None;
         while after_index + 1 < container.children.len() {
             after_index += 1;
             let candidate = &container.children[after_index];
@@ -186,22 +209,14 @@ fn sort_custom_properties<'a>(container: &'a Container<'_>) -> Option<String> {
             }
             after_offset += 1;
             sort_property[after_index] = true;
-            after.push(SortItem {
+            let name = after_name.get_or_insert_with(|| items[declaration_index].name.clone());
+            items.push(SortItem {
                 name: name.clone(),
                 child_index: after_index,
                 initial_index: base_initial + 0.0001 * after_offset as f64,
                 _marker: std::marker::PhantomData,
             });
         }
-
-        items.extend(before);
-        items.push(SortItem {
-            name,
-            child_index: index,
-            initial_index: base_initial,
-            _marker: std::marker::PhantomData,
-        });
-        items.extend(after);
     }
 
     if !found {

@@ -707,6 +707,7 @@ fn run_lint(options: LinterOptions, include_report: bool) -> Result<LinterResult
         report_invalid_scope_disables: options.report_invalid_scope_disables,
         report_descriptionless_disables: options.report_descriptionless_disables,
         report_unscoped_disables: options.report_unscoped_disables,
+        report_disable_severity: None,
         compute_edit_info: options.compute_edit_info,
     }
     .patch();

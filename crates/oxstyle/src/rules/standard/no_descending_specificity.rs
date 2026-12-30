@@ -127,39 +127,65 @@ fn has_declarations(statements: &[Statement<'_>]) -> bool {
     })
 }
 
+/// Flushes the current compound-selector group into `out` in sorted order.
+fn flush_comparison_group<'a>(
+    out: &mut String,
+    inline: &mut [(&'a str, u8); 8],
+    len: &mut usize,
+    spill: &mut Vec<(&'a str, u8)>,
+) {
+    let group = if spill.is_empty() {
+        &mut inline[..*len]
+    } else {
+        spill.as_mut_slice()
+    };
+    group.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+    for (raw, _) in group.iter() {
+        out.push_str(raw);
+    }
+    *len = 0;
+    spill.clear();
+}
+
 /// Computes the normalized comparison key for the final compound selector after stripping
 /// pseudo-classes (while retaining Level 1/2/3/vendor pseudo-elements).
 fn comparison_key(selector: &ComplexSelector<'_>, source: &str) -> Option<String> {
     let ComplexSelectorChild::CompoundSelector(compound) = selector.children.last()? else {
         return None;
     };
-    let mut groups: Vec<Vec<(u8, &str)>> = Vec::new();
-    let mut current: Vec<(u8, &str)> = Vec::new();
+    let mut out = String::with_capacity((compound.span.end - compound.span.start) as usize);
+    let mut inline = [("", 0u8); 8];
+    let mut len = 0usize;
+    let mut spill: Vec<(&str, u8)> = Vec::new();
+    let mut has_node = false;
     for node in compound.children.iter() {
         let span = node.span();
         let raw = &source[span.start as usize..span.end as usize];
         let Some(priority) = simple_priority(node) else {
             continue;
         };
+        has_node = true;
         if matches!(node, SimpleSelector::PseudoElement(_)) {
-            if !current.is_empty() {
-                groups.push(std::mem::take(&mut current));
-            }
-            groups.push(vec![(priority, raw)]);
+            flush_comparison_group(&mut out, &mut inline, &mut len, &mut spill);
+            out.push_str(raw);
             continue;
         }
-        current.push((priority, raw));
+        if spill.is_empty() && len < inline.len() {
+            inline[len] = (raw, priority);
+            len += 1;
+        } else {
+            if spill.is_empty() {
+                spill.extend_from_slice(&inline[..len]);
+                len = 0;
+            }
+            spill.push((raw, priority));
+        }
     }
-    if !current.is_empty() {
-        groups.push(current);
-    }
-    if groups.is_empty() {
+    if !has_node {
         return None;
     }
-    for group in &mut groups {
-        group.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-    }
-    Some(groups.into_iter().flatten().map(|(_, raw)| raw).collect())
+    flush_comparison_group(&mut out, &mut inline, &mut len, &mut spill);
+    Some(out)
 }
 
 /// Priority from Stylelint's `normalizeSelector`; `None` skips ordinary
@@ -182,13 +208,50 @@ fn simple_priority(node: &SimpleSelector<'_>) -> Option<u8> {
 }
 
 /// Recorded entry for a previously seen selector in the same comparison context.
-struct Entry {
-    label: String,
+struct Entry<'a> {
+    raw: &'a str,
+    resolved: Option<String>,
     specificity: Specificity,
     line: usize,
 }
 
-type Seen = FxHashMap<String, Vec<Entry>>;
+impl Entry<'_> {
+    fn label(&self) -> String {
+        match &self.resolved {
+            Some(resolved) => format!("\"{}\" (\"{resolved}\")", self.raw),
+            None => format!("\"{}\"", self.raw),
+        }
+    }
+}
+
+enum Entries<'a> {
+    One(Entry<'a>),
+    Many(Vec<Entry<'a>>),
+}
+
+impl<'a> Entries<'a> {
+    fn find_more_specific(&self, specificity: Specificity) -> Option<&Entry<'a>> {
+        match self {
+            Self::One(entry) => (entry.specificity > specificity).then_some(entry),
+            Self::Many(entries) => entries.iter().find(|entry| entry.specificity > specificity),
+        }
+    }
+
+    fn push(&mut self, entry: Entry<'a>) {
+        match self {
+            Self::Many(entries) => entries.push(entry),
+            Self::One(_) => {
+                let Self::One(first) = std::mem::replace(self, Self::Many(Vec::with_capacity(2)))
+                else {
+                    return;
+                };
+                *self = Self::Many(vec![first, entry]);
+            }
+        }
+    }
+}
+
+type Seen<'a> = FxHashMap<String, Entries<'a>>;
 
 impl CssRule for NoDescendingSpecificity {
     fn from_configuration(primary: Option<&Value>, secondary: Option<&Value>) -> Option<Self> {
@@ -218,7 +281,7 @@ impl NoDescendingSpecificity {
         &self,
         rule: &QualifiedRule<'_>,
         resolved_selectors: Option<&[String]>,
-        seen: &mut Seen,
+        seen: &mut Seen<'a>,
         ctx: &mut LintContext<'a>,
     ) {
         if (self.ignore_selectors_within_list && rule.selector.selectors.len() > 1)
@@ -241,27 +304,33 @@ impl NoDescendingSpecificity {
                     return;
                 };
                 let spec = specificity(selector);
-                let entries = seen.entry(key).or_default();
-                let label = if raw == resolved {
-                    format!("\"{raw}\"")
-                } else {
-                    format!("\"{raw}\" (\"{resolved}\")")
-                };
-                if let Some(prev) = entries.iter().find(|prev| prev.specificity > spec) {
-                    ctx.report(
-                        Self::NAME,
-                        sel.span,
-                        format!(
-                            "Expected selector {label} to come before selector {}, at line {}",
-                            prev.label, prev.line
-                        ),
-                    );
-                }
-                entries.push(Entry {
-                    label,
+                let entry = Entry {
+                    raw,
+                    resolved: (raw != resolved).then(|| resolved.to_owned()),
                     specificity: spec,
                     line,
-                });
+                };
+                match seen.entry(key) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(Entries::One(entry));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => {
+                        let entries = slot.get_mut();
+                        if let Some(prev) = entries.find_more_specific(spec) {
+                            let label = entry.label();
+                            let prev_label = prev.label();
+                            let prev_line = prev.line;
+                            ctx.report(
+                                Self::NAME,
+                                sel.span,
+                                format!(
+                                    "Expected selector {label} to come before selector {prev_label}, at line {prev_line}"
+                                ),
+                            );
+                        }
+                        entries.push(entry);
+                    }
+                }
             };
             if raw == resolved {
                 compare(sel, source);
@@ -284,7 +353,7 @@ impl NoDescendingSpecificity {
     fn check_statements<'a>(
         &self,
         statements: &[Statement<'_>],
-        seen: &mut Seen,
+        seen: &mut Seen<'a>,
         parent_selectors: Option<&[String]>,
         ctx: &mut LintContext<'a>,
     ) {

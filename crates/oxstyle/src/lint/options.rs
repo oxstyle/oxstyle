@@ -487,6 +487,10 @@ pub struct LintPatch {
     pub report_invalid_scope_disables: Option<DisableReportSetting>,
     pub report_descriptionless_disables: Option<DisableReportSetting>,
     pub report_unscoped_disables: Option<DisableReportSetting>,
+    /// CLI severity override for every enabled `report*Disables` setting. Applied after
+    /// the report settings above, so it wins over config, `defaultSeverity` and a CLI
+    /// report flag, while preserving each setting's `enabled` and `except` values.
+    pub report_disable_severity: Option<Severity>,
     pub compute_edit_info: Option<bool>,
     pub configuration_comment: Option<String>,
     pub rule_overrides: Vec<RuleOverride>,
@@ -503,6 +507,7 @@ impl LintPatch {
             report_invalid_scope_disables,
             report_descriptionless_disables,
             report_unscoped_disables,
+            report_disable_severity,
             compute_edit_info,
             configuration_comment,
             rule_overrides: _,
@@ -538,6 +543,18 @@ impl LintPatch {
             &mut options.report_unscoped_disables,
             report_unscoped_disables.as_ref(),
         );
+        if let Some(severity) = report_disable_severity {
+            for slot in [
+                &mut options.report_needless_disables,
+                &mut options.report_invalid_scope_disables,
+                &mut options.report_descriptionless_disables,
+                &mut options.report_unscoped_disables,
+            ] {
+                if let Some(setting) = slot.as_mut() {
+                    setting.severity = Some(*severity);
+                }
+            }
+        }
     }
 }
 
@@ -1040,5 +1057,62 @@ mod patch_tests {
         };
         patch.apply(&mut options);
         assert_eq!(options.configuration_comment.as_deref(), Some("oxstyle"));
+    }
+
+    #[test]
+    fn a_severity_override_applies_to_configured_and_patched_reports_only() {
+        let configured = |enabled: bool, severity: Option<Severity>| DisableReportSetting {
+            enabled,
+            severity,
+            ..DisableReportSetting::default()
+        };
+        let mut options = LintOptions {
+            report_needless_disables: Some(configured(true, Some(Severity::Warning))),
+            report_invalid_scope_disables: Some(configured(false, None)),
+            ..LintOptions::default()
+        };
+        let patch = LintPatch {
+            report_descriptionless_disables: Some(report(true)),
+            report_disable_severity: Some(Severity::Error),
+            ..LintPatch::default()
+        };
+        patch.apply(&mut options);
+
+        let needless = options
+            .report_needless_disables
+            .as_ref()
+            .expect("configured needless setting stays");
+        assert!(needless.enabled);
+        assert_eq!(needless.severity(), Severity::Error);
+
+        let invalid_scope = options
+            .report_invalid_scope_disables
+            .as_ref()
+            .expect("configured invalid-scope setting stays");
+        assert!(!invalid_scope.enabled);
+        assert_eq!(invalid_scope.severity(), Severity::Error);
+
+        let descriptionless = options
+            .report_descriptionless_disables
+            .as_ref()
+            .expect("patched descriptionless setting is created");
+        assert!(descriptionless.enabled);
+        assert_eq!(descriptionless.severity(), Severity::Error);
+
+        assert!(options.report_unscoped_disables.is_none());
+    }
+
+    #[test]
+    fn a_severity_override_without_report_patches_enables_nothing() {
+        let mut options = LintOptions::default();
+        let patch = LintPatch {
+            report_disable_severity: Some(Severity::Warning),
+            ..LintPatch::default()
+        };
+        patch.apply(&mut options);
+        assert!(options.report_needless_disables.is_none());
+        assert!(options.report_invalid_scope_disables.is_none());
+        assert!(options.report_descriptionless_disables.is_none());
+        assert!(options.report_unscoped_disables.is_none());
     }
 }

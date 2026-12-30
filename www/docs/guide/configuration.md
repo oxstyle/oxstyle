@@ -159,7 +159,7 @@ These options can be set in a config file. Many also have CLI flags, Node API op
 | `maxWarnings` | none | Warning limit reported by the Node API in `maxWarningsExceeded`. The CLI exit gate uses `--max-warnings`. |
 | `cache` | `false` | Reuse clean results from the cache file. |
 
-The `report*Disables` options accept `true`, `false`, `{ except, severity }` or `[enabled, options]`. With reporting enabled, `except` excludes matching rules from the report; the tuple `[false, { except }]` enables reporting only for the matching rules.
+The `report*Disables` options accept `true`, `false`, `{ except, severity }` or `[enabled, options]`. With reporting enabled, `except` excludes matching rules from the report; the tuple `[false, { except }]` enables reporting only for the matching rules. A report's `severity` overrides `defaultSeverity`. On the CLI, `--report-disable-severity error|warning` overrides the severity of every enabled report check for the run without enabling disabled checks or changing `except`.
 
 `referenceFiles` (string, string[], object, or array of those; resolved relative to the config directory) supplies reference declarations and values to rules that resolve symbols across files, and `languageOptions` adds custom syntax data and directionality. Both are described in the [Config file reference](/guide/config-reference#languageoptions).
 
