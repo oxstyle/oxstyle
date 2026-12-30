@@ -122,13 +122,13 @@ impl CssRule for NoDuplicateSelectors {
         let AstKind::Stylesheet(stylesheet) = node.kind() else {
             return;
         };
-        let allocator = Allocator::default();
+        let mut allocator = Allocator::default();
         check_statements(
             stylesheet.statements,
             &[],
             false,
             &mut FxHashMap::default(),
-            &allocator,
+            &mut allocator,
             self,
             ctx,
         );
@@ -245,10 +245,54 @@ fn normalize_raw(raw: &str) -> String {
     out.trim().to_string()
 }
 
+/// Fast path for simple compound selectors made of tag, class, or id tokens joined by
+/// descendant whitespace. These need no parser-based sorting, argument normalization,
+/// or escape canonicalization; the parser path and `normalize_raw` both collapse the
+/// whitespace and leave the tokens unchanged.
+fn normalize_simple_selector(raw: &str) -> Option<String> {
+    fn is_token(token: &str) -> bool {
+        if token == "*" {
+            return true;
+        }
+        let bytes = token.as_bytes();
+        let Some(&first) = bytes.first() else {
+            return false;
+        };
+        let body = match first {
+            b'.' | b'#' => &bytes[1..],
+            _ => bytes,
+        };
+        !body.is_empty()
+            && body
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    }
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(trimmed.len());
+    for (index, token) in trimmed.split_ascii_whitespace().enumerate() {
+        if !is_token(token) {
+            return None;
+        }
+        if index > 0 {
+            out.push(' ');
+        }
+        out.push_str(token);
+    }
+    Some(out)
+}
+
 /// Normalizes a single selector string into a canonical form for duplicate comparison.
-fn normalize_selector(raw: &str, allocator: &Allocator) -> String {
+fn normalize_selector(raw: &str, allocator: &mut Allocator) -> String {
+    if let Some(normalized) = normalize_simple_selector(raw) {
+        return normalized;
+    }
     let stripped = strip_outer_comments(raw);
     let source = stripped.as_ref();
+    allocator.reset();
     if let Ok(list) = ParserBuilder::new(allocator, source)
         .build()
         .parse::<SelectorList>()
@@ -379,7 +423,7 @@ fn check_selector_list(
     parents: &[String],
     has_non_standard_ancestor: bool,
     seen: &mut FxHashMap<String, usize>,
-    allocator: &Allocator,
+    allocator: &mut Allocator,
     rule: &NoDuplicateSelectors,
     ctx: &mut LintContext<'_>,
 ) -> Vec<String> {
@@ -542,7 +586,7 @@ fn check_statements(
     parents: &[String],
     has_non_standard_ancestor: bool,
     seen: &mut FxHashMap<String, usize>,
-    allocator: &Allocator,
+    allocator: &mut Allocator,
     rule: &NoDuplicateSelectors,
     ctx: &mut LintContext<'_>,
 ) {
