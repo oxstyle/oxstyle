@@ -19,6 +19,8 @@ use serde_json::Value;
 use super::common::{Node, NodeKind, Tree, line_break, point, span, tree};
 use crate::{context::LintContext, diagnostic::Fix, rules::CssRule};
 
+pub(super) use crate::utils::is_css_whitespace_byte;
+
 crate::define_oxstyle_rule! {
     /// Requires or disallows a line break after declaration semicolons.
     ///
@@ -287,11 +289,6 @@ fn is_less_bare_entity_like(value: &str) -> bool {
 pub(super) fn run_starts_with_line_break(run: &str) -> bool {
     run.as_bytes().first().is_some_and(|b| *b == b'\n')
         || (run.starts_with('\r') && run.as_bytes().get(1) == Some(&b'\n'))
-}
-
-/// CSS whitespace, including the form feed.
-pub(super) fn is_css_whitespace_byte(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 /// Only rules, at-rules, and an inline `style` attribute's root are declaration blocks.

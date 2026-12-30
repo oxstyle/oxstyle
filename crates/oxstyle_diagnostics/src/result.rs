@@ -4,6 +4,8 @@ use std::fmt;
 
 use serde::{Serialize, Serializer};
 
+use crate::diagnostic::RuleDescriptor;
+
 /// A warning severity, matching Stylelint's `Severity` union plus unknown values.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Severity {
@@ -86,6 +88,8 @@ pub struct RuleMetadata {
     pub url: Option<String>,
     pub deprecated: bool,
     pub fixable: Fixable,
+    /// Static catalogue metadata for built-in rules, supplied by the engine.
+    pub descriptor: Option<RuleDescriptor>,
 }
 
 impl RuleMetadata {
@@ -116,6 +120,7 @@ impl RuleMetadata {
             url: Some(url),
             deprecated: false,
             fixable,
+            descriptor: None,
         }
     }
 }

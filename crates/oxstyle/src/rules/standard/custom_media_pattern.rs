@@ -18,7 +18,10 @@ use crate::{
     context::LintContext,
     lint::semantic::{AstKind, AstNode},
     rules::CssRule,
-    utils::{ast::at_rule_prelude_span, skip_escape, text::compile_pattern},
+    utils::{
+        ast::at_rule_prelude_span, skip_block_comment_bounded, skip_line_comment_bounded,
+        skip_string_bounded, text::compile_pattern,
+    },
 };
 
 crate::define_oxstyle_rule! {
@@ -166,9 +169,13 @@ fn scan_custom_media(source: &str, mut found: impl FnMut(usize, &str, &str)) {
     let mut i = 0;
     while i < bytes.len() {
         i = match bytes[i] {
-            b'/' if bytes.get(i + 1) == Some(&b'*') => skip_block_comment(bytes, i),
-            b'/' if bytes.get(i + 1) == Some(&b'/') => skip_line_comment(bytes, i),
-            b'"' | b'\'' => skip_string(source, i),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                skip_block_comment_bounded(bytes, i, bytes.len())
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                skip_line_comment_bounded(bytes, i, bytes.len())
+            }
+            b'"' | b'\'' => skip_string_bounded(bytes, i, bytes.len()),
             b'@' => scan_at_sign(source, i, &mut found),
             _ => i + 1,
         };
@@ -207,41 +214,6 @@ fn scan_at_sign(source: &str, at: usize, found: &mut impl FnMut(usize, &str, &st
 /// Returns `true` if `byte` can continue an at-rule name.
 fn is_name_char(byte: u8) -> bool {
     !byte.is_ascii_whitespace() && !matches!(byte, b';' | b'{' | b'}' | b'(' | b')' | b',')
-}
-
-/// Index after the `/* ... */` comment that starts at `start`.
-fn skip_block_comment(bytes: &[u8], start: usize) -> usize {
-    let mut i = start + 2;
-    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-        i += 1;
-    }
-    (i + 2).min(bytes.len())
-}
-
-/// Index of the line break that ends the `//` comment starting at `start`.
-fn skip_line_comment(bytes: &[u8], start: usize) -> usize {
-    let mut i = start + 2;
-    while i < bytes.len() && bytes[i] != b'\n' {
-        i += 1;
-    }
-    i
-}
-
-/// Index after the quoted string that starts at `start`.
-fn skip_string(source: &str, start: usize) -> usize {
-    let bytes = source.as_bytes();
-    let quote = bytes[start];
-    let mut i = start + 1;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i = skip_escape(source, i);
-        } else if bytes[i] == quote {
-            return i + 1;
-        } else {
-            i += 1;
-        }
-    }
-    bytes.len()
 }
 
 crate::impl_rule_runner!(CustomMediaPattern, both = [AtRule]);

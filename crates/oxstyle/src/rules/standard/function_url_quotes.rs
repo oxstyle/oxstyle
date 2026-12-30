@@ -23,8 +23,10 @@ use crate::{
     context::LintContext,
     diagnostic::Fix,
     utils::{
-        OptionMatcher, contains_ascii_case_insensitive, options_matches, parse_option_matchers,
-        skip_comment, skip_escape, skip_line_comment_bounded, skip_quoted,
+        OptionMatcher, contains_ascii_case_insensitive, has_interpolation_opener,
+        has_tpl_interpolation, is_css_ident_char, is_css_whitespace_byte, is_whitespace,
+        options_matches, parse_option_matchers, skip_comment, skip_escape,
+        skip_line_comment_bounded, skip_quoted,
     },
 };
 
@@ -439,11 +441,7 @@ fn has_unescaped_whitespace(s: &str) -> bool {
 #[inline]
 #[must_use]
 fn has_interpolation(s: &str) -> bool {
-    s.contains("#{")
-        || s.contains("@{")
-        || s.contains("${")
-        || s.contains("$(")
-        || crate::utils::has_tpl_interpolation(s)
+    has_interpolation_opener(s) || has_tpl_interpolation(s)
 }
 
 /// Returns `true` if an unquoted URL argument starts with a Sass variable (`$`),
@@ -464,7 +462,7 @@ fn requires_quotes(quoted_url: &str) -> bool {
         return true;
     }
     let content = &quoted_url[1..quoted_url.len() - 1];
-    let rest = content.trim_start_matches(is_css_whitespace_char);
+    let rest = content.trim_start_matches(is_whitespace);
     // If the inner content starts with a quote, `url(` would tokenize as a
     // `<function-token>` rather than a `<url-token>`.
     if rest.starts_with(['\'', '"']) {
@@ -592,22 +590,11 @@ fn declaration_value_slice(raw: &str) -> Option<(usize, &str)> {
     Some((val_start, after_colon))
 }
 
+/// Identifiers here also allow preprocessor sigils (`$`, `@`).
 #[inline]
 #[must_use]
-const fn is_ident_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'$' | b'@') || b >= 0x80
-}
-
-#[inline]
-#[must_use]
-const fn is_css_whitespace_byte(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
-}
-
-#[inline]
-#[must_use]
-const fn is_css_whitespace_char(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c')
+fn is_ident_char(b: u8) -> bool {
+    is_css_ident_char(b) || matches!(b, b'$' | b'@')
 }
 
 #[inline]

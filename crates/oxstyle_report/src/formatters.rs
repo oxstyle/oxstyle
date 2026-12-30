@@ -5,7 +5,6 @@ use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 
-use oxstyle::rules::all_rules;
 use serde::Serialize;
 
 use crate::format::Context;
@@ -1289,7 +1288,7 @@ impl SarifBuilder {
             return index;
         }
         let metadata = ctx.rule_metadata.get(rule_id);
-        let info = all_rules().iter().find(|rule| rule.name == rule_id);
+        let info = metadata.and_then(|metadata| metadata.descriptor);
         let descriptor = SarifReportingDescriptor {
             id: rule_id.to_owned(),
             name: rule_id.to_owned(),
@@ -1300,8 +1299,8 @@ impl SarifBuilder {
                 }),
             help_uri: metadata.and_then(|metadata| metadata.url.clone()),
             properties: info.map(|rule| SarifRuleProperties {
-                category: rule.category.as_str(),
-                fix: rule.fix.as_str(),
+                category: rule.category,
+                fix: rule.fix,
             }),
         };
         let index = self.rules.len();

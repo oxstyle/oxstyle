@@ -4,7 +4,7 @@ use super::skip::{
     FORM_FEED, NON_ASCII_BYTE, is_css_ident_char, skip_braces, skip_escape, skip_parens,
     trim_trailing_ws_and_comments,
 };
-use crate::utils::text::{skip_comment, skip_quoted};
+use crate::utils::text::{is_css_whitespace_byte as is_css_ws_byte, skip_comment, skip_quoted};
 #[cfg(test)]
 use crate::utils::{has_important, text::trim_subslice};
 use oxc_css_parser::{
@@ -371,11 +371,6 @@ pub fn collect_stylesheet_declarations<'a>(
 const IMPORTANT: &[u8] = b"important";
 
 /// Returns `true` for the five CSS whitespace bytes (`space`, tab, LF, CR, form feed).
-#[inline]
-fn is_css_ws_byte(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | FORM_FEED)
-}
-
 /// UTF-8 byte length of a character from its leading byte.
 ///
 /// Lead bytes below `NON_ASCII_BYTE` are ASCII; below `0xE0` they open a two-byte

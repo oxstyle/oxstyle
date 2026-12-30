@@ -57,10 +57,7 @@ pub(super) struct ScanResult {
 }
 
 /// CSS tokenizer whitespace (a vertical tab and no-break space are words).
-#[must_use]
-pub(super) fn is_css_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
-}
+pub(super) use crate::utils::is_css_whitespace_byte as is_css_ws;
 
 fn char_len_at(text: &str, i: usize) -> usize {
     text[i..].chars().next().map_or(1, char::len_utf8)
@@ -1922,34 +1919,9 @@ mod tests {
 
     use super::StylisticValueListCommaNewlineAfter;
 
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject_start, reject_warnings};
+    use crate::tester::{Tester, reject_partial, reject_start, reject_warnings, warning};
 
     const NAME: &str = StylisticValueListCommaNewlineAfter::NAME;
-
-    fn warning(
-        message: &str,
-        start: Option<(usize, usize)>,
-        end: Option<(usize, usize)>,
-    ) -> ExpectedWarning {
-        ExpectedWarning {
-            message: message.to_owned(),
-            span: start.map(|s| (s, end)),
-            edit_info: None,
-        }
-    }
-
-    fn reject_partial<'a>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: Vec<ExpectedWarning>,
-    ) -> FailCase<'a> {
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings,
-        }
-    }
 
     #[test]
     fn stylelint_css_always() {

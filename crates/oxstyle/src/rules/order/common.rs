@@ -17,7 +17,7 @@ use super::shorthand_data::SHORTHAND_DATA;
 use crate::{
     context::LintContext,
     diagnostic::Fix,
-    utils::{at_rule_prelude_span, ident_span},
+    utils::{at_rule_prelude_span, ident_span, is_whitespace},
 };
 
 /// Kind of a PostCSS-compatible child node as seen by stylelint-order.
@@ -607,11 +607,6 @@ fn statement_end(
     }
 }
 
-#[inline]
-fn is_whitespace(c: char) -> bool {
-    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0c'
-}
-
 fn classify_statement<'a>(
     source: &'a str,
     comments: &'a [oxc_css_parser::token::Comment<'a>],
@@ -787,6 +782,10 @@ fn find_pair(bytes: &[u8], from: usize, first: u8, second: u8) -> Option<usize> 
     None
 }
 
+/// Detects `#{...}`, `@{...}`, or `$(...)` interpolation whose body stays on one line.
+///
+/// Unlike `utils::has_interpolation`, a body containing a line feed is not
+/// interpolation, and template `{...}` is not considered.
 fn has_js_interpolation(s: &str) -> bool {
     let bytes = s.as_bytes();
     if !bytes.iter().any(|byte| matches!(byte, b'#' | b'@' | b'$')) {
@@ -956,26 +955,8 @@ pub fn empty_line_fix(child: &Child<'_>, expect_empty: bool, newline: &str) -> F
 #[must_use]
 pub fn compile_pattern(value: &Value) -> Option<(Regex, String)> {
     let raw = value.as_str()?;
-    let regex = parse_slash_regex(raw).or_else(|| Regex::new(raw).ok())?;
+    let regex = crate::utils::compile_pattern(raw)?;
     Some((regex, raw.to_owned()))
-}
-
-fn parse_slash_regex(raw: &str) -> Option<Regex> {
-    let rest = raw.strip_prefix('/')?;
-    let last_slash = rest.rfind('/')?;
-    let pattern = &rest[..last_slash];
-    let flags = &rest[last_slash + 1..];
-    if !flags
-        .bytes()
-        .all(|flag| matches!(flag, b'd' | b'g' | b'i' | b'm' | b's' | b'u' | b'v' | b'y'))
-    {
-        return None;
-    }
-    let mut builder = regex::RegexBuilder::new(pattern);
-    builder.case_insensitive(flags.contains('i'));
-    builder.multi_line(flags.contains('m'));
-    builder.dot_matches_new_line(flags.contains('s'));
-    builder.build().ok()
 }
 
 /// Returns `true` if any child's leading whitespace or the block trailing text contains `${`.

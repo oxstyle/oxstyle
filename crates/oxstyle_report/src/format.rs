@@ -89,8 +89,8 @@ mod tests {
     use super::*;
     use crate::formatters::*;
     use crate::result::{
-        Deprecation, Fixable, FixedRule, InvalidOptionWarning, ParseError, Severity, Warning,
-        WarningFix,
+        Deprecation, Fixable, FixedRule, InvalidOptionWarning, ParseError, RuleDescriptor,
+        Severity, Warning, WarningFix,
     };
     use crate::text::{ASSUMED_COLUMNS, trim_report_end};
 
@@ -518,7 +518,33 @@ mod tests {
 
     #[test]
     fn sarif_report_includes_tool_rules_artifacts_and_utf16_locations() {
-        let metadata = FxHashMap::default();
+        let mut metadata = FxHashMap::default();
+        metadata.insert(
+            "color-no-invalid-hex".to_owned(),
+            RuleMetadata {
+                url: None,
+                deprecated: false,
+                fixable: Fixable::No,
+                descriptor: Some(RuleDescriptor {
+                    description: "Disallow invalid hex colors.",
+                    category: "correctness",
+                    fix: "none",
+                }),
+            },
+        );
+        metadata.insert(
+            "block-no-empty".to_owned(),
+            RuleMetadata {
+                url: None,
+                deprecated: false,
+                fixable: Fixable::No,
+                descriptor: Some(RuleDescriptor {
+                    description: "Disallow empty blocks.",
+                    category: "suspicious",
+                    fix: "none",
+                }),
+            },
+        );
         let ctx = context_at(Path::new("/work"), Path::new("/"), &metadata);
         let mut error = warning(
             Some(1),
@@ -574,6 +600,10 @@ mod tests {
         assert_eq!(results[1]["level"], "warning");
         let rule = &run["tool"]["driver"]["rules"][0];
         assert_eq!(rule["id"], "color-no-invalid-hex");
+        assert_eq!(
+            rule["shortDescription"]["text"],
+            "Disallow invalid hex colors."
+        );
         assert_eq!(rule["properties"]["category"], "correctness");
         assert_eq!(rule["properties"]["fix"], "none");
         let empty: serde_json::Value =
@@ -1226,6 +1256,7 @@ mod tests {
                 url: Some("https://example.com/r".into()),
                 deprecated: false,
                 fixable: Fixable::No,
+                descriptor: None,
             },
         );
         let mut ctx = context_at(Path::new("/work"), Path::new("/"), &metadata);

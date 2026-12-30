@@ -16,8 +16,10 @@ linter.
   `StylelintWarning`) shared with the report and language-server frontends.
 - Canonical result types (`LintResult`, `Warning`, `ParseError`, `Deprecation`,
   `InvalidOptionWarning` and `FixedRule`).
-- Rule metadata and severity vocabulary (`RuleMetadata`, `Fixable`, `RuleSeverity`,
-  `Severity`, `WarningFix`).
+- Rule metadata and severity vocabulary (`RuleMetadata`, `RuleDescriptor`, `Fixable`,
+  `RuleSeverity`, `Severity`, `WarningFix`).
+- Shared formatter identifiers (`Formatter`, `UnknownFormatter`) and terminal-control
+  stripping (`strip_terminal_sequences`).
 
 The crate has no dependency on the linter engine, CSS parser or reporting formatters.
 

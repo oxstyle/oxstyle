@@ -19,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
     context::LintContext,
-    utils::{at_rule_prelude_span, skip_escape},
+    utils::{at_rule_prelude_span, skip_block_comment_bounded, skip_escape},
 };
 use oxc_css_parser::ast::{AtRule, Statement, Stylesheet};
 
@@ -250,7 +250,7 @@ fn tokenize_import_prelude(s: &str) -> Vec<ImportToken<'_>> {
             continue;
         }
         if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i);
+            i = skip_block_comment_bounded(bytes, i, len);
             continue;
         }
         if bytes[i] == b',' {
@@ -324,7 +324,7 @@ fn append_normalized_condition(out: &mut String, raw: &str) {
 
     while i < len {
         if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i);
+            i = skip_block_comment_bounded(bytes, i, len);
             continue;
         }
         if bytes[i].is_ascii_whitespace() {
@@ -374,7 +374,7 @@ fn scan_balanced_parens(s: &str, open_paren_idx: usize) -> (usize, usize) {
                 i = scan_quoted_string(s, i);
             }
             b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
-                i = skip_block_comment(bytes, i);
+                i = skip_block_comment_bounded(bytes, i, len);
             }
             b'(' => {
                 depth += 1;
@@ -394,21 +394,6 @@ fn scan_balanced_parens(s: &str, open_paren_idx: usize) -> (usize, usize) {
     }
 
     (len, len)
-}
-
-/// Skips a `/* ... */` block comment starting at `start_idx`.
-#[inline]
-#[must_use]
-fn skip_block_comment(bytes: &[u8], start_idx: usize) -> usize {
-    let len = bytes.len();
-    let mut i = start_idx + 2;
-    while i + 1 < len {
-        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-            return i + 2;
-        }
-        i += 1;
-    }
-    len
 }
 
 /// Strips matching surrounding single or double quotes from `value`.

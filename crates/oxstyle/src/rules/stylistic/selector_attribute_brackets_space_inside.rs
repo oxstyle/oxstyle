@@ -13,7 +13,7 @@ use oxc_css_parser::Syntax;
 use serde_json::Value;
 
 use super::common::{report_charset_warning, span, tree};
-use crate::{context::LintContext, diagnostic::Fix, rules::CssRule};
+use crate::{context::LintContext, diagnostic::Fix, rules::CssRule, utils::is_css_whitespace_byte};
 
 crate::define_oxstyle_rule! {
     /// Require a single space or disallow whitespace inside attribute selector brackets.
@@ -196,11 +196,6 @@ pub(super) struct SpanRange {
     pub end: usize,
 }
 
-/// Tokenizer whitespace: space, tab, line feed, carriage return or form feed.
-pub(super) fn is_css_whitespace_byte(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
-}
-
 /// Length of the leading run of CSS whitespace in `text`.
 pub(super) fn leading_css_whitespace_len(text: &str) -> usize {
     text.bytes()
@@ -266,24 +261,12 @@ pub(super) fn skip_block_comment(text: &str, index: usize) -> usize {
     if bytes.get(index) != Some(&b'/') || bytes.get(index + 1) != Some(&b'*') {
         return index.saturating_add(1).min(bytes.len());
     }
-    let start = index + 2;
-    match text.get(start..).and_then(|rest| rest.find("*/")) {
-        Some(offset) => start + offset + 2,
-        None => bytes.len(),
-    }
+    crate::utils::skip_block_comment_bounded(bytes, index, bytes.len())
 }
 
 /// Skips a `//` comment to the next break (line feed, carriage return or form feed).
 pub(super) fn skip_line_comment(text: &str, index: usize) -> usize {
-    let bytes = text.as_bytes();
-    let mut cursor = index.saturating_add(2).min(bytes.len());
-    while cursor < bytes.len() {
-        if matches!(bytes[cursor], b'\n' | b'\r' | 0x0c) {
-            return cursor;
-        }
-        cursor += 1;
-    }
-    bytes.len()
+    crate::utils::skip_line_comment_breaks_bounded(text.as_bytes(), index, text.len(), true)
 }
 
 /// Returns the index just past a quoted string opening at `index`.
@@ -569,7 +552,7 @@ crate::impl_rule_runner!(StylisticSelectorAttributeBracketsSpaceInside, run_once
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject_start};
+    use crate::tester::{Tester, reject_start, reject_warnings_start as reject_starts};
 
     const NAME: &str = "@stylistic/selector-attribute-brackets-space-inside";
     const SCSS_NAME: &str = "@stylistic/scss/selector-attribute-brackets-space-inside";
@@ -578,26 +561,6 @@ mod tests {
     const REJECTED_OPENING: &str = "Unexpected whitespace after \"[\"";
     const EXPECTED_CLOSING: &str = "Expected single space before \"]\"";
     const REJECTED_CLOSING: &str = "Unexpected whitespace before \"]\"";
-
-    fn reject_starts<'a, M: Into<String>>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: Vec<(M, (usize, usize))>,
-    ) -> FailCase<'a> {
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings: warnings
-                .into_iter()
-                .map(|(message, (line, column))| ExpectedWarning {
-                    message: message.into(),
-                    span: Some(((line, column), None)),
-                    edit_info: None,
-                })
-                .collect(),
-        }
-    }
 
     #[test]
     fn stylelint_always() {

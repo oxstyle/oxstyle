@@ -16,7 +16,6 @@ categories = ["development-tools", "web-programming"]
 workspace = true
 
 [dependencies]
-oxstyle = { workspace = true }
 oxstyle_diagnostics = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }

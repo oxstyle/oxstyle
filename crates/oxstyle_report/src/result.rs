@@ -1,8 +1,8 @@
 //! Report model and conversion from engine results.
 
 pub use oxstyle_diagnostics::{
-    Deprecation, Fixable, FixedRule, InvalidOptionWarning, LintResult, ParseError, RuleMetadata,
-    Severity, Warning, WarningFix,
+    Deprecation, Fixable, FixedRule, InvalidOptionWarning, LintResult, ParseError, RuleDescriptor,
+    RuleMetadata, Severity, Warning, WarningFix,
 };
 use oxstyle_diagnostics::{Linted, RunFile, RunRule};
 use rustc_hash::FxHashMap;
@@ -44,11 +44,12 @@ impl Report {
                 } else {
                     Fixable::No
                 };
-                if let Some(existing) = rule_metadata.get_mut(&rule.name) {
-                    existing.fixable = fixable;
-                } else {
-                    let metadata = RuleMetadata::new(&rule.name, fixable);
-                    rule_metadata.insert(rule.name, metadata);
+                let metadata = rule_metadata
+                    .entry(rule.name)
+                    .or_insert_with_key(|name| RuleMetadata::new(name, fixable));
+                metadata.fixable = fixable;
+                if let Some(descriptor) = rule.descriptor {
+                    metadata.descriptor = Some(descriptor);
                 }
             }
             results.push(result);
@@ -180,6 +181,12 @@ mod tests {
 
     use super::*;
 
+    const DESCRIPTOR: RuleDescriptor = RuleDescriptor {
+        description: "Enforce short hex colors.",
+        category: "style",
+        fix: "fixable",
+    };
+
     fn file(severity: &'static str) -> RunFile {
         RunFile {
             source: "a.css".into(),
@@ -205,6 +212,7 @@ mod tests {
                     name: "color-hex-length".into(),
                     fixable: true,
                     url: Some("https://example.com/hex".into()),
+                    descriptor: Some(DESCRIPTOR),
                 }],
                 cached: false,
                 rule_timings: Vec::new(),
@@ -249,6 +257,7 @@ mod tests {
             metadata.url.as_deref(),
             Some("https://stylelint.io/user-guide/rules/color-hex-length/")
         );
+        assert_eq!(metadata.descriptor, Some(DESCRIPTOR));
         assert!(!metadata.deprecated);
 
         let without_config = Report::from_run_files_without_config_issues([file("error")]);

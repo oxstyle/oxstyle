@@ -422,20 +422,7 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticSelectorDescendantCombinatorNoNonSpace;
-    use crate::tester::{FailCase, Tester, reject_messages, reject_start};
-
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: &[(&str, (usize, usize))],
-    ) -> FailCase<'a> {
-        let messages = warnings.iter().map(|(m, _)| (*m).to_owned()).collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, (_, (line, column))) in case.warnings.iter_mut().zip(warnings) {
-            warning.span = Some(((*line, *column), None));
-        }
-        case
-    }
+    use crate::tester::{FailCase, Tester, reject_start, reject_warnings_start as reject_starts};
 
     const NAME: &str = StylisticSelectorDescendantCombinatorNoNonSpace::NAME;
 
@@ -562,7 +549,7 @@ mod tests {
             reject_starts(
                 ".foo  /*comment*/  .bar {}",
                 Some(".foo /*comment*/ .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \"  \" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -576,7 +563,7 @@ mod tests {
             reject_starts(
                 ".foo\n/*comment*/\n.bar {}",
                 Some(".foo /*comment*/ .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \"\n\" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -648,7 +635,7 @@ mod tests {
             reject_starts(
                 ".foo /*comment*/\t( )\t.bar {}",
                 Some(".foo /*comment*/\t( ) .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \" /*comment*/\t( )\" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -662,7 +649,7 @@ mod tests {
             reject_starts(
                 ".foo /*comment*/\n( )\n.bar {}",
                 Some(".foo /*comment*/\n( ) .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \" /*comment*/\n( )\" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -676,7 +663,7 @@ mod tests {
             reject_starts(
                 ".baz /*comment*/\t( )\t.qux, .foo  .bar {}",
                 Some(".baz /*comment*/\t( ) .qux, .foo .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \" /*comment*/\t( )\" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -694,7 +681,7 @@ mod tests {
             reject_starts(
                 "a:not(.b /*comment*/\t( )\t.c) {}",
                 Some("a:not(.b /*comment*/\t( ) .c) {}"),
-                &[
+                [
                     (
                         "Unexpected \" /*comment*/\t( )\" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 9),
@@ -708,7 +695,7 @@ mod tests {
             reject_starts(
                 ".foo  /*comment*/\t( )\t.bar {}",
                 Some(".foo  /*comment*/\t( ) .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \"  /*comment*/\t( )\" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -722,7 +709,7 @@ mod tests {
             reject_starts(
                 ".foo /*comment*/\r\n( )\r\n.bar {}",
                 Some(".foo /*comment*/\r\n( ) .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \" /*comment*/\r\n( )\" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -736,7 +723,7 @@ mod tests {
             reject_starts(
                 ".foo /*comment*/\t( ) ( )\t.bar {}",
                 Some(".foo /*comment*/\t( ) ( ) .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \" /*comment*/\t( )\" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -754,7 +741,7 @@ mod tests {
             reject_starts(
                 ".foo (  )  .bar {}",
                 Some(".foo (  ) .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \" (  )\" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -768,7 +755,7 @@ mod tests {
             reject_starts(
                 ".foo ()  ()  .bar {}",
                 Some(".foo ()  () .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \" ()\" (@stylistic/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -824,7 +811,7 @@ mod tests {
             reject_starts(
                 ".foo // comment\n( )\n.bar {}",
                 Some(".foo // comment\n( ) .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \" // comment\n( )\" (@stylistic/scss/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -838,7 +825,7 @@ mod tests {
             reject_starts(
                 ".foo\t// comment\n( )\t.bar {}",
                 Some(".foo\t// comment\n( ) .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \"\t// comment\n( )\" (@stylistic/scss/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -864,7 +851,7 @@ mod tests {
             reject_starts(
                 ".foo  // comment\n  .bar, .baz  .qux {}",
                 Some(".foo // comment\n  .bar, .baz .qux {}"),
-                &[
+                [
                     (
                         "Unexpected \"  \" (@stylistic/scss/selector-descendant-combinator-no-non-space)",
                         (1, 5),
@@ -878,7 +865,7 @@ mod tests {
             reject_starts(
                 ".foo  /* comment */  .bar {}",
                 Some(".foo /* comment */ .bar {}"),
-                &[
+                [
                     (
                         "Unexpected \"  \" (@stylistic/scss/selector-descendant-combinator-no-non-space)",
                         (1, 5),

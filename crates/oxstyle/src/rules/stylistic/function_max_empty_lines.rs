@@ -20,7 +20,7 @@ use crate::{
     context::LintContext,
     diagnostic::Fix,
     rules::{CssRule, scss::common::NodeKind},
-    utils::{is_custom_property, line_break_runs},
+    utils::{is_css_whitespace_byte as is_css_ws, is_custom_property, line_break_runs},
 };
 
 type PendingTextReport = (usize, String, Option<(usize, usize, String)>);
@@ -70,10 +70,6 @@ crate::define_oxstyle_rule! {
         /// Maximum number of empty lines allowed between an adjacent pair of breaks.
         max: i64,
     }
-}
-
-fn is_css_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 fn skip_block_comment_end(text: &str, open: usize) -> usize {
@@ -472,27 +468,11 @@ crate::impl_rule_runner!(StylisticFunctionMaxEmptyLines, run_once);
 mod tests {
     use serde_json::json;
 
-    use crate::tester::{FailCase, Tester, reject_messages, reject_start};
+    use crate::tester::{FailCase, Tester, reject_start, reject_warnings_start};
 
     const CSS_RULE_NAME: &str = "@stylistic/function-max-empty-lines";
     const SCSS_RULE_NAME: &str = "@stylistic/scss/function-max-empty-lines";
     const LESS_RULE_NAME: &str = "@stylistic/less/function-max-empty-lines";
-
-    fn reject_warnings_start<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: Vec<(String, usize, usize)>,
-    ) -> FailCase<'a> {
-        let messages = warnings
-            .iter()
-            .map(|(message, _, _)| message.clone())
-            .collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, (_, line, column)) in case.warnings.iter_mut().zip(warnings) {
-            warning.span = Some(((line, column), None));
-        }
-        case
-    }
 
     #[test]
     fn stylelint_max_0() {
