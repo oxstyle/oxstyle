@@ -16,8 +16,9 @@
 //!    `@font-feature-values`, and `@page` are validated against hand-written approximations
 //!    of their W3C grammars; descriptors without an approximation accept any value.
 //!
-//! The rule works on the raw source and never looks at the AST, so it runs once per
-//! file and only when the source contains an `@` at all.
+//! Brace-based syntaxes are scanned from the raw source; indented Sass reads the
+//! parsed model. The rule runs once per file and only when the source contains an
+//! `@` at all.
 use cow_utils::CowUtils;
 use serde_json::Value;
 
@@ -26,7 +27,7 @@ use crate::{
     context::LintContext,
     rules::CssRule,
     utils::{
-        LENGTH_UNITS, PAGE_CONTEXT_PROPERTIES, for_each_at_rule_descriptor_declaration,
+        LENGTH_UNITS, PAGE_CONTEXT_PROPERTIES, for_each_at_rule_descriptor_declaration_in,
         in_set_ignore_case,
         text::{skip_comment, skip_quoted},
     },
@@ -140,7 +141,9 @@ impl CssRule for AtRuleDescriptorValueNoUnknown {
 
     fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
         let source = ctx.source;
-        for_each_at_rule_descriptor_declaration(source, |decl| {
+        let syntax = ctx.syntax;
+        let stylesheet = ctx.stylesheet;
+        for_each_at_rule_descriptor_declaration_in(source, syntax, stylesheet, |decl| {
             let language = ctx.language();
             let builtin_descriptors = decl.descriptors;
             if builtin_descriptors.is_none() && !language.is_custom_at_rule(decl.at_rule_name) {
@@ -777,6 +780,28 @@ mod tests {
         assert!(!contains_var_or_env_function("\"var(--a)\""));
         assert!(!contains_var_or_env_function("/* var(--a) */ bold"));
         assert!(!contains_var_or_env_function("variable(1) --var(2)"));
+    }
+
+    #[test]
+    fn indented_sass_descriptor_values_use_the_parsed_model() {
+        let pass = &[
+            "@counter-style foo\n  system: cyclic",
+            "@font-face\n  font-family: Foo\n  src: url(x.woff)",
+        ];
+        let fail = &[reject(
+            "@counter-style foo\n  system: unknown",
+            None,
+            rejected_message("system", "unknown"),
+            (2, 11, 2, 18),
+        )];
+        Tester::new(
+            AtRuleDescriptorValueNoUnknown::NAME,
+            json!(true),
+            pass,
+            fail,
+        )
+        .with_custom_syntax("sugarss")
+        .test();
     }
 
     #[test]

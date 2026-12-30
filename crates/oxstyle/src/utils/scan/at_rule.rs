@@ -8,12 +8,12 @@ use super::skip::{
 #[cfg(test)]
 use crate::utils::text::trim_subslice;
 use crate::utils::{
-    NESTING_SUPPORTED_AT_KEYWORDS, at_rule_descriptors, has_interpolation, in_set_ignore_case,
-    text::skip_quoted,
+    NESTING_SUPPORTED_AT_KEYWORDS, at_rule_descriptors, has_interpolation, ident_span,
+    in_set_ignore_case, text::skip_quoted,
 };
 use oxc_css_parser::{
-    Span,
-    ast::{AtRule, Statement},
+    Span, Syntax,
+    ast::{AtRule, Declaration, InterpolableIdent, SassIfAtRule, Statement, Stylesheet},
 };
 
 /// Finds nonempty preludes for `target_name` (without `@`), ignoring ASCII case.
@@ -252,6 +252,286 @@ pub fn for_each_standard_at_rule<'a>(
     }
 }
 
+/// Iterates standard-syntax at-rules, reading names, preludes, and spans from
+/// the parsed model for indented Sass ([`Syntax::Sass`]) and from the raw
+/// source scanner for brace-based syntaxes.
+pub fn for_each_standard_at_rule_in<'s, 'ast>(
+    source: &'s str,
+    syntax: Syntax,
+    stylesheet: &'ast Stylesheet<'ast>,
+    mut f: impl FnMut(ScannedStandardAtRule<'s>),
+) {
+    if syntax == Syntax::Sass {
+        for_each_sass_standard_at_rule(source, stylesheet, |at_rule, _| f(at_rule));
+    } else {
+        for_each_standard_at_rule(source, f);
+    }
+}
+
+/// Iterates standard-syntax at-rules from a parsed indented Sass stylesheet,
+/// passing each at-rule's block statements when it has an indented block.
+pub fn for_each_sass_standard_at_rule<'s, 'ast>(
+    source: &'s str,
+    stylesheet: &'ast Stylesheet<'ast>,
+    mut f: impl FnMut(ScannedStandardAtRule<'s>, Option<&'ast [Statement<'ast>]>),
+) {
+    walk_sass_at_rules(source, stylesheet.statements, 0, &mut f);
+}
+
+fn walk_sass_at_rules<'s, 'ast>(
+    source: &'s str,
+    statements: &'ast [Statement<'ast>],
+    depth: usize,
+    f: &mut impl FnMut(ScannedStandardAtRule<'s>, Option<&'ast [Statement<'ast>]>),
+) {
+    for statement in statements {
+        match statement {
+            Statement::AtRule(at_rule) => {
+                if let Some(scanned) = scanned_from_at_rule(source, at_rule) {
+                    f(
+                        scanned,
+                        at_rule.block.as_ref().map(|block| block.statements),
+                    );
+                }
+                if depth < MAX_NESTING
+                    && let Some(block) = &at_rule.block
+                {
+                    walk_sass_at_rules(source, block.statements, depth + 1, f);
+                }
+            }
+            Statement::UnknownSassAtRule(rule) => {
+                if let Some(scanned) = scanned_from_unknown_sass_at_rule(source, rule) {
+                    f(scanned, rule.block.as_ref().map(|block| block.statements));
+                }
+                if depth < MAX_NESTING
+                    && let Some(block) = &rule.block
+                {
+                    walk_sass_at_rules(source, block.statements, depth + 1, f);
+                }
+            }
+            Statement::SassIfAtRule(sass_if) => {
+                walk_sass_if_at_rules(source, sass_if, depth, f);
+            }
+            Statement::QualifiedRule(rule) => {
+                if depth < MAX_NESTING {
+                    walk_sass_at_rules(source, rule.block.statements, depth + 1, f);
+                }
+            }
+            Statement::UnknownQualifiedRule(rule) => {
+                if depth < MAX_NESTING {
+                    walk_sass_at_rules(source, rule.block.statements, depth + 1, f);
+                }
+            }
+            Statement::KeyframeBlock(block) => {
+                if depth < MAX_NESTING {
+                    walk_sass_at_rules(source, block.block.statements, depth + 1, f);
+                }
+            }
+            Statement::LessConditionalQualifiedRule(rule) => {
+                if depth < MAX_NESTING {
+                    walk_sass_at_rules(source, rule.block.statements, depth + 1, f);
+                }
+            }
+            Statement::LessMixinDefinition(mixin) if depth < MAX_NESTING => {
+                walk_sass_at_rules(source, mixin.block.statements, depth + 1, f);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn walk_sass_if_at_rules<'s, 'ast>(
+    source: &'s str,
+    sass_if: &'ast SassIfAtRule<'ast>,
+    depth: usize,
+    f: &mut impl FnMut(ScannedStandardAtRule<'s>, Option<&'ast [Statement<'ast>]>),
+) {
+    if let Some(name_span) = sass_at_keyword_name_span(source, sass_if.span.start) {
+        let block = &sass_if.if_clause.block;
+        if let Some(scanned) =
+            scanned_sass_at_rule(source, sass_if.span.start, name_span, block.span.start)
+        {
+            f(scanned, Some(block.statements));
+        }
+        if depth < MAX_NESTING {
+            walk_sass_at_rules(source, block.statements, depth + 1, f);
+        }
+    }
+    for (index, else_span) in sass_if.else_spans.iter().enumerate() {
+        let block = if let Some(clause) = sass_if.else_if_clauses.get(index) {
+            &clause.block
+        } else if let Some(block) = &sass_if.else_clause {
+            block
+        } else {
+            break;
+        };
+        let name_span = Span {
+            start: else_span.start + 1,
+            end: else_span.end,
+        };
+        if let Some(scanned) =
+            scanned_sass_at_rule(source, else_span.start, name_span, block.span.start)
+        {
+            f(scanned, Some(block.statements));
+        }
+        if depth < MAX_NESTING {
+            walk_sass_at_rules(source, block.statements, depth + 1, f);
+        }
+    }
+}
+
+fn scanned_from_at_rule<'s>(
+    source: &'s str,
+    at_rule: &AtRule<'_>,
+) -> Option<ScannedStandardAtRule<'s>> {
+    let name_span = at_rule.name.span;
+    let block_start = at_rule.block.as_ref().map(|block| block.span.start);
+    scanned_standard_at_rule(
+        source,
+        at_rule.span.start,
+        name_span,
+        at_rule.span.end,
+        block_start,
+    )
+}
+
+fn scanned_from_unknown_sass_at_rule<'s>(
+    source: &'s str,
+    rule: &oxc_css_parser::ast::UnknownSassAtRule<'_>,
+) -> Option<ScannedStandardAtRule<'s>> {
+    if !matches!(&rule.name, InterpolableIdent::Literal(_)) {
+        return None;
+    }
+    let name_span = ident_span(&rule.name);
+    let block_start = rule.block.as_ref().map(|block| block.span.start);
+    scanned_standard_at_rule(
+        source,
+        rule.span.start,
+        name_span,
+        rule.span.end,
+        block_start,
+    )
+}
+
+fn scanned_sass_at_rule<'s>(
+    source: &'s str,
+    at_start: u32,
+    name_span: Span,
+    block_start: u32,
+) -> Option<ScannedStandardAtRule<'s>> {
+    scanned_standard_at_rule(source, at_start, name_span, block_start, Some(block_start))
+}
+
+/// Reads one at-rule from the parsed model with the same filtering and spans as
+/// [`for_each_standard_at_rule`].
+fn scanned_standard_at_rule<'s>(
+    source: &'s str,
+    at_start: u32,
+    name_span: Span,
+    span_end: u32,
+    block_start: Option<u32>,
+) -> Option<ScannedStandardAtRule<'s>> {
+    let bytes = source.as_bytes();
+    let at = at_start as usize;
+    let name_start = name_span.start as usize;
+    let name_end = name_span.end as usize;
+    if bytes.get(at) != Some(&b'@') || name_start != at + 1 || name_end > bytes.len() {
+        return None;
+    }
+    let name = source.get(name_start..name_end)?;
+    if name.is_empty() || has_interpolation(name) {
+        return None;
+    }
+    // Interpolated at-rule name continued right after the static prefix.
+    if matches!(bytes.get(name_end), Some(b'#' | b'@' | b'$'))
+        && bytes.get(name_end + 1) == Some(&b'{')
+    {
+        return None;
+    }
+    // Less variable declaration; Sass does not normally form this, but keep the
+    // scanner predicate identical to the raw one.
+    if bytes.get(name_end) == Some(&b':') {
+        return None;
+    }
+    let has_block = block_start.is_some();
+    let limit = if let Some(block_start) = block_start {
+        (block_start as usize).min(bytes.len())
+    } else {
+        let end = (span_end as usize).min(bytes.len());
+        let end = if end > name_end && bytes.get(end - 1) == Some(&b';') {
+            end - 1
+        } else {
+            end
+        };
+        end.max(name_end)
+    };
+    let (prelude_start, prelude_end) =
+        trimmed_range(source, name_end, limit).unwrap_or((name_end, name_end));
+    let prelude = source.get(prelude_start..prelude_end)?;
+    if !has_block && (prelude.is_empty() || (prelude_start == name_end && prelude.starts_with('(')))
+    {
+        return None;
+    }
+    Some(ScannedStandardAtRule {
+        name,
+        at_name: source.get(at..name_end)?,
+        span: byte_span(at, name_end),
+        prelude,
+        prelude_span: byte_span(prelude_start, prelude_end),
+        has_block,
+    })
+}
+
+/// Returns the trimmed byte range in `start..end`, treating comments and strings
+/// as token units so leading and trailing comments are not part of a prelude.
+fn trimmed_range(source: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    let bytes = source.as_bytes();
+    let limit = end.min(bytes.len());
+    let from = start.min(limit);
+    let mut pos = from;
+    let mut content_start = None;
+    let mut content_end = from;
+    while pos < limit {
+        let byte = bytes[pos];
+        if byte.is_ascii_whitespace() {
+            pos += 1;
+            continue;
+        }
+        if let Some(next) = skip_any_comment(bytes, pos, from, limit) {
+            pos = next.min(limit);
+            continue;
+        }
+        if matches!(byte, b'"' | b'\'') {
+            content_start.get_or_insert(pos);
+            pos = skip_quoted(bytes, pos).min(limit);
+            content_end = pos;
+            continue;
+        }
+        content_start.get_or_insert(pos);
+        pos += 1;
+        content_end = pos;
+    }
+    let start = content_start?;
+    let end = content_end.max(start);
+    (start < end && source.get(start..end).is_some()).then_some((start, end))
+}
+
+fn sass_at_keyword_name_span(source: &str, at_start: u32) -> Option<Span> {
+    let bytes = source.as_bytes();
+    let at = at_start as usize;
+    if bytes.get(at) != Some(&b'@') {
+        return None;
+    }
+    let mut end = at + 1;
+    while end < bytes.len() && is_css_ident_char(bytes[end]) {
+        end += 1;
+    }
+    (end > at + 1).then(|| Span {
+        start: at_start + 1,
+        end: end as u32,
+    })
+}
+
 /// A standard-syntax declaration matched against an enclosing descriptor-bearing
 /// at-rule by [`for_each_at_rule_descriptor_declaration`].
 #[derive(Debug, Clone, Copy)]
@@ -302,6 +582,202 @@ pub fn for_each_at_rule_descriptor_declaration<'a>(
     }
     let mut ancestors = Vec::new();
     scan_descriptor_block(source, 0, source.len(), &mut ancestors, &mut f);
+}
+
+/// Iterates declarations nested inside descriptor-bearing at-rules, using the
+/// parsed model for indented Sass ([`Syntax::Sass`]) and the raw scanner for
+/// brace-based syntaxes.
+pub fn for_each_at_rule_descriptor_declaration_in<'s, 'ast>(
+    source: &'s str,
+    syntax: Syntax,
+    stylesheet: &'ast Stylesheet<'ast>,
+    mut f: impl FnMut(ScannedAtRuleDescriptor<'s>),
+) {
+    if syntax == Syntax::Sass {
+        let mut ancestors = Vec::new();
+        scan_sass_descriptor_statements(source, stylesheet.statements, &mut ancestors, &mut f);
+    } else {
+        for_each_at_rule_descriptor_declaration(source, f);
+    }
+}
+
+fn scan_sass_descriptor_statements<'s, 'ast>(
+    source: &'s str,
+    statements: &'ast [Statement<'ast>],
+    ancestors: &mut Vec<DescriptorBlockKind<'s>>,
+    f: &mut impl FnMut(ScannedAtRuleDescriptor<'s>),
+) {
+    for statement in statements {
+        match statement {
+            Statement::AtRule(at_rule) => {
+                if let Some(block) = &at_rule.block {
+                    let name = ast_at_rule_name(source, at_rule.span.start, at_rule.name.span);
+                    scan_sass_descriptor_block(source, block.statements, name, ancestors, f);
+                }
+            }
+            Statement::UnknownSassAtRule(rule) => {
+                if let Some(block) = &rule.block {
+                    let name = if matches!(&rule.name, InterpolableIdent::Literal(_)) {
+                        ast_at_rule_name(source, rule.span.start, ident_span(&rule.name))
+                    } else {
+                        None
+                    };
+                    scan_sass_descriptor_block(source, block.statements, name, ancestors, f);
+                }
+            }
+            Statement::SassIfAtRule(sass_if) => {
+                scan_sass_if_descriptor_statements(source, sass_if, ancestors, f);
+            }
+            Statement::Declaration(decl) => {
+                emit_sass_descriptor_decl(source, decl, ancestors, f);
+            }
+            Statement::QualifiedRule(rule) => {
+                scan_sass_descriptor_block(source, rule.block.statements, None, ancestors, f);
+            }
+            Statement::UnknownQualifiedRule(rule) => {
+                scan_sass_descriptor_block(source, rule.block.statements, None, ancestors, f);
+            }
+            Statement::KeyframeBlock(block) => {
+                scan_sass_descriptor_block(source, block.block.statements, None, ancestors, f);
+            }
+            Statement::LessConditionalQualifiedRule(rule) => {
+                scan_sass_descriptor_block(source, rule.block.statements, None, ancestors, f);
+            }
+            Statement::LessMixinDefinition(mixin) => {
+                scan_sass_descriptor_block(source, mixin.block.statements, None, ancestors, f);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn scan_sass_if_descriptor_statements<'s, 'ast>(
+    source: &'s str,
+    sass_if: &'ast SassIfAtRule<'ast>,
+    ancestors: &mut Vec<DescriptorBlockKind<'s>>,
+    f: &mut impl FnMut(ScannedAtRuleDescriptor<'s>),
+) {
+    if let Some(name_span) = sass_at_keyword_name_span(source, sass_if.span.start) {
+        let name = ast_at_rule_name(source, sass_if.span.start, name_span);
+        scan_sass_descriptor_block(
+            source,
+            sass_if.if_clause.block.statements,
+            name,
+            ancestors,
+            f,
+        );
+    }
+    for (index, else_span) in sass_if.else_spans.iter().enumerate() {
+        let block = if let Some(clause) = sass_if.else_if_clauses.get(index) {
+            &clause.block
+        } else if let Some(block) = &sass_if.else_clause {
+            block
+        } else {
+            break;
+        };
+        let name = ast_at_rule_name(
+            source,
+            else_span.start,
+            Span {
+                start: else_span.start + 1,
+                end: else_span.end,
+            },
+        );
+        scan_sass_descriptor_block(source, block.statements, name, ancestors, f);
+    }
+}
+
+fn scan_sass_descriptor_block<'s, 'ast>(
+    source: &'s str,
+    statements: &'ast [Statement<'ast>],
+    name: Option<&'s str>,
+    ancestors: &mut Vec<DescriptorBlockKind<'s>>,
+    f: &mut impl FnMut(ScannedAtRuleDescriptor<'s>),
+) {
+    if ancestors.len() >= MAX_NESTING {
+        return;
+    }
+    ancestors.push(match name {
+        Some(name) => DescriptorBlockKind::AtRule { name },
+        None => DescriptorBlockKind::QualifiedRule,
+    });
+    scan_sass_descriptor_statements(source, statements, ancestors, f);
+    ancestors.pop();
+}
+
+fn ast_at_rule_name(source: &str, at_start: u32, name_span: Span) -> Option<&str> {
+    let bytes = source.as_bytes();
+    let at = at_start as usize;
+    let start = name_span.start as usize;
+    let end = name_span.end as usize;
+    if bytes.get(at) != Some(&b'@') || start != at + 1 {
+        return None;
+    }
+    let name = source.get(start..end)?;
+    if name.is_empty() || has_interpolation(name) {
+        return None;
+    }
+    let mut after = end;
+    while matches!(bytes.get(after), Some(b' ' | b'\t' | 0x0c)) {
+        after += 1;
+    }
+    if bytes.get(after) == Some(&b':') {
+        return None;
+    }
+    Some(name)
+}
+
+fn emit_sass_descriptor_decl<'s>(
+    source: &'s str,
+    decl: &Declaration<'_>,
+    ancestors: &[DescriptorBlockKind<'s>],
+    f: &mut impl FnMut(ScannedAtRuleDescriptor<'s>),
+) {
+    if ancestors.is_empty() || decl.name_prefix || decl.name_suffix {
+        return;
+    }
+    let bytes = source.as_bytes();
+    let prop_span = ident_span(&decl.name);
+    let prop_start = prop_span.start as usize;
+    let prop_end = prop_span.end as usize;
+    let Some(prop) = source.get(prop_start..prop_end) else {
+        return;
+    };
+    if !is_standard_decl_prop(prop) {
+        return;
+    }
+    let stmt_end = (decl.span.end as usize).min(bytes.len());
+    let colon_end = (decl.colon_span.end as usize).min(stmt_end);
+    let val_start = skip_ws_and_comments_bounded(bytes, colon_end, stmt_end);
+    let Some(raw_value) = source.get(val_start..stmt_end) else {
+        return;
+    };
+    let value = raw_value.trim_end();
+    if value.is_empty() {
+        return;
+    }
+    let val_span = byte_span(val_start, val_start + value.len());
+    let parent_at_rule = match ancestors.last().copied() {
+        Some(DescriptorBlockKind::AtRule { name }) => Some(name),
+        _ => None,
+    };
+    for ancestor in ancestors {
+        let DescriptorBlockKind::AtRule { name: at_rule_name } = *ancestor else {
+            continue;
+        };
+        if in_set_ignore_case(NESTING_SUPPORTED_AT_KEYWORDS, at_rule_name) {
+            continue;
+        }
+        f(ScannedAtRuleDescriptor {
+            at_rule_name,
+            descriptors: at_rule_descriptors(at_rule_name),
+            parent_at_rule,
+            prop,
+            prop_span: byte_span(prop_start, prop_end),
+            value,
+            val_span,
+        });
+    }
 }
 
 fn scan_descriptor_block<'a>(
@@ -491,8 +967,40 @@ pub fn collect_stylesheet_at_rules<'a>(statements: &'a [Statement<'a>]) -> Vec<&
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxc_css_parser::{Allocator, ParserBuilder};
 
     type PreludeCase<'a> = (&'a str, &'a str, &'a [(u32, u32, &'a str)]);
+
+    fn with_sass<R>(source: &str, f: impl FnOnce(&Stylesheet<'_>) -> R) -> R {
+        let allocator = Allocator::default();
+        let mut parser = ParserBuilder::new(&allocator, source)
+            .syntax(Syntax::Sass)
+            .build();
+        let sheet = parser
+            .parse::<Stylesheet>()
+            .unwrap_or_else(|error| panic!("Sass fixture must parse: {source:?}: {error:?}"));
+        f(&sheet)
+    }
+
+    fn standard_sass(src: &str) -> Vec<(&str, &str, bool)> {
+        with_sass(src, |sheet| {
+            let mut out = Vec::new();
+            for_each_standard_at_rule_in(src, Syntax::Sass, sheet, |rule| {
+                out.push((rule.name, rule.prelude, rule.has_block));
+            });
+            out
+        })
+    }
+
+    fn descriptors_sass(src: &str) -> Vec<(&str, &str, &str)> {
+        with_sass(src, |sheet| {
+            let mut out = Vec::new();
+            for_each_at_rule_descriptor_declaration_in(src, Syntax::Sass, sheet, |decl| {
+                out.push((decl.at_rule_name, decl.prop, decl.value));
+            });
+            out
+        })
+    }
 
     fn preludes<'a>(src: &'a str, name: &str) -> Vec<&'a str> {
         scan_at_rule_preludes(src, name)
@@ -744,5 +1252,112 @@ mod tests {
         // Far deeper than `MAX_NESTING`; must neither overflow the stack nor hang.
         let src = "@font-face{".repeat(5_000);
         for_each_at_rule_descriptor_declaration(&src, |_| {});
+    }
+
+    #[test]
+    fn indented_sass_standard_at_rules_use_the_parsed_model() {
+        assert_eq!(
+            standard_sass("@theme\n  --color-brand: red\n\n@utility tab\n  tab-size: 4"),
+            [("theme", "", true), ("utility", "tab", true)]
+        );
+        assert_eq!(
+            standard_sass("@media screen\n  a\n    color: red\n@font-face\n  font-family: Foo"),
+            [("media", "screen", true), ("font-face", "", true)]
+        );
+        assert_eq!(
+            standard_sass("@content\n@theme foo\n  color: red"),
+            [("theme", "foo", true)]
+        );
+    }
+
+    #[test]
+    fn indented_sass_standard_at_rule_spans_slice_back_to_the_source() {
+        let source = "@theme\n  --color-brand: red\n\n@utility tab\n  tab-size: 4\n";
+        with_sass(source, |sheet| {
+            let mut seen = Vec::new();
+            for_each_standard_at_rule_in(source, Syntax::Sass, sheet, |rule| {
+                assert_eq!(rule.span.slice(source), rule.at_name);
+                assert_eq!(rule.prelude_span.slice(source), rule.prelude);
+                seen.push((rule.at_name, rule.prelude, rule.span.start, rule.span.end));
+            });
+            assert_eq!(seen, [("@theme", "", 0, 6), ("@utility", "tab", 29, 37),]);
+        });
+    }
+
+    #[test]
+    fn indented_sass_standard_at_rules_recover_after_nested_blocks() {
+        assert_eq!(
+            standard_sass(
+                "@media screen\n  @supports (display: grid)\n    a\n      color: red\n\n@utility tab\n  tab-size: 4"
+            ),
+            [
+                ("media", "screen", true),
+                ("supports", "(display: grid)", true),
+                ("utility", "tab", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn indented_sass_descriptor_declarations_use_the_parsed_model() {
+        assert_eq!(
+            descriptors_sass("@font-face\n  font-family: Foo\n  src: url(a.woff)"),
+            [
+                ("font-face", "font-family", "Foo"),
+                ("font-face", "src", "url(a.woff)"),
+            ]
+        );
+        assert_eq!(
+            descriptors_sass("@page\n  margin: 1cm\n  @top-center\n    content: \"x\""),
+            [
+                ("page", "margin", "1cm"),
+                ("page", "content", "\"x\""),
+                ("top-center", "content", "\"x\""),
+            ]
+        );
+    }
+
+    #[test]
+    fn indented_sass_descriptor_spans_slice_back_to_the_source() {
+        let source = "@font-face\n  font-family: Foo\n  src: url(a.woff)";
+        with_sass(source, |sheet| {
+            let mut found = Vec::new();
+            for_each_at_rule_descriptor_declaration_in(source, Syntax::Sass, sheet, |decl| {
+                found.push(decl);
+            });
+            assert_eq!(found.len(), 2);
+            assert_eq!(found[0].prop_span.slice(source), "font-family");
+            assert_eq!(found[0].val_span.slice(source), "Foo");
+            assert_eq!(found[0].parent_at_rule, Some("font-face"));
+            assert_eq!(found[1].prop_span.slice(source), "src");
+            assert_eq!(found[1].val_span.slice(source), "url(a.woff)");
+        });
+    }
+
+    #[test]
+    fn trimmed_prelude_range_handles_comments_strings_and_bad_offsets() {
+        let source = " /* a */ \"x;\" /* b */ ";
+        let (start, end) = trimmed_range(source, 0, source.len()).expect("content");
+        assert_eq!(&source[start..end], "\"x;\"");
+        assert_eq!(trimmed_range("   ", 0, 3), None);
+        assert_eq!(trimmed_range("abc", 10, 2), None);
+        assert_eq!(trimmed_range("a // c", 0, 6), Some((0, 1)));
+        assert_eq!(trimmed_range("url(//x)", 3, 8), Some((3, 8)));
+    }
+
+    #[test]
+    fn brace_syntax_scanners_are_unchanged_by_the_sass_model_path() {
+        assert_eq!(standard("@theme foo;"), [("theme", "foo", false)]);
+        assert_eq!(
+            standard("@media screen {} @utility tab;"),
+            [("media", "screen", true), ("utility", "tab", false)]
+        );
+        assert_eq!(
+            descriptors("@font-face { font-family: Foo; src: url(a.woff) }"),
+            [
+                ("font-face", "font-family", "Foo"),
+                ("font-face", "src", "url(a.woff)"),
+            ]
+        );
     }
 }

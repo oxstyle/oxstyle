@@ -26,7 +26,7 @@ use crate::{
     utils::{
         options::{OptionMatcher, options_matches, parse_option_matchers},
         reference::{DEPRECATED_AT_KEYWORDS, in_set_ignore_case},
-        scan::for_each_standard_at_rule,
+        scan::for_each_standard_at_rule_in,
     },
 };
 
@@ -133,7 +133,10 @@ impl CssRule for AtRuleNoDeprecated {
         if !contains_deprecated_at_rule(ctx.source) {
             return;
         }
-        for_each_standard_at_rule(ctx.source, |at_rule| {
+        let source = ctx.source;
+        let syntax = ctx.syntax;
+        let stylesheet = ctx.stylesheet;
+        for_each_standard_at_rule_in(source, syntax, stylesheet, |at_rule| {
             // Cheap set lookup first; `ignoreAtRules` may run a regex.
             if !in_set_ignore_case(DEPRECATED_AT_KEYWORDS, at_rule.name)
                 || options_matches(&self.ignore_at_rules, at_rule.name)
@@ -227,6 +230,22 @@ mod tests {
         ];
         Tester::new(RULE_NAME, json!(true), &pass, &fail)
             .with_fix(true)
+            .test();
+    }
+
+    #[test]
+    fn indented_sass_at_rules_use_the_parsed_model() {
+        let pass = ["@starting-style\n  opacity: 0"];
+        let fail = [reject_warnings(
+            "@document url(http://www.w3.org/)\n\n@viewport\n  min-width: 1px",
+            None,
+            vec![
+                (rejected_message("@document"), (1, 1, 1, 10)),
+                (rejected_message("@viewport"), (3, 1, 3, 10)),
+            ],
+        )];
+        Tester::new(RULE_NAME, json!(true), pass, fail)
+            .with_custom_syntax("sugarss")
             .test();
     }
 

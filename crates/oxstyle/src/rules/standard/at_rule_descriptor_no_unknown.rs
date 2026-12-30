@@ -17,8 +17,9 @@
 //! 5. Non-standard declarations (such as SCSS `$var` or Less `@var` declarations and
 //!    interpolated `#{$prop}` names) are ignored via `isStandardSyntaxDeclaration`.
 //!
-//! The rule works on the raw source and never looks at the AST, so it runs once per
-//! file and only when the source contains an `@` at all.
+//! Brace-based syntaxes are scanned from the raw source; indented Sass reads the
+//! parsed model. The rule runs once per file and only when the source contains an
+//! `@` at all.
 use serde_json::Value;
 
 use crate::{
@@ -26,7 +27,7 @@ use crate::{
     rules::CssRule,
     utils::{
         FONT_FEATURE_VALUE_TYPES, MARGIN_CONTEXT_PROPERTIES, PAGE_CONTEXT_PROPERTIES,
-        PAGE_MARGIN_AT_KEYWORDS, for_each_at_rule_descriptor_declaration, in_set,
+        PAGE_MARGIN_AT_KEYWORDS, for_each_at_rule_descriptor_declaration_in, in_set,
         in_set_ignore_case,
     },
 };
@@ -86,7 +87,9 @@ impl CssRule for AtRuleDescriptorNoUnknown {
 
     fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
         let source = ctx.source;
-        for_each_at_rule_descriptor_declaration(source, |decl| {
+        let syntax = ctx.syntax;
+        let stylesheet = ctx.stylesheet;
+        for_each_at_rule_descriptor_declaration_in(source, syntax, stylesheet, |decl| {
             let builtin_descriptors = decl.descriptors;
             let language = ctx.language();
             if builtin_descriptors.is_none() && !language.is_custom_at_rule(decl.at_rule_name) {
@@ -342,6 +345,41 @@ mod tests {
         )];
         Tester::new(AtRuleDescriptorNoUnknown::NAME, json!(true), pass, fail)
             .with_custom_syntax("postcss-scss")
+            .test();
+    }
+
+    #[test]
+    fn indented_sass_descriptors_use_the_parsed_model() {
+        let language = json!({
+            "syntax": {
+                "atRules": {
+                    "theme": {
+                        "descriptors": { "color": "<color>" }
+                    }
+                }
+            }
+        });
+        let pass = &[
+            "@font-face\n  font-family: Foo\n  src: url(x.woff)",
+            "@theme\n  color: red",
+        ];
+        let fail = &[
+            reject(
+                "@font-face\n  foo: normal",
+                None,
+                rejected_message("font-face", "foo"),
+                (2, 3, 2, 6),
+            ),
+            reject(
+                "@theme\n  size: 1px",
+                None,
+                rejected_message("theme", "size"),
+                (2, 3, 2, 7),
+            ),
+        ];
+        Tester::new(AtRuleDescriptorNoUnknown::NAME, json!(true), pass, fail)
+            .with_language_options(language)
+            .with_custom_syntax("postcss-sass")
             .test();
     }
 

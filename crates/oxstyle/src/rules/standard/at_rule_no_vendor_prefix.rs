@@ -25,7 +25,7 @@ use crate::{
     utils::{
         options::{OptionMatcher, options_matches, parse_option_matchers},
         reference::{PREFIXES, in_set_ignore_case},
-        scan::for_each_standard_at_rule,
+        scan::for_each_standard_at_rule_in,
     },
 };
 
@@ -95,7 +95,10 @@ impl CssRule for AtRuleNoVendorPrefix {
     }
 
     fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
-        for_each_standard_at_rule(ctx.source, |at_rule| {
+        let source = ctx.source;
+        let syntax = ctx.syntax;
+        let stylesheet = ctx.stylesheet;
+        for_each_standard_at_rule_in(source, syntax, stylesheet, |at_rule| {
             let name = at_rule.name;
             if !name.starts_with('-') {
                 return;
@@ -267,6 +270,21 @@ mod tests {
         )];
         Tester::new(RULE_NAME, config, [], &fail)
             .with_compute_edit_info(true)
+            .test();
+    }
+
+    #[test]
+    fn indented_sass_at_rules_use_the_parsed_model() {
+        let pass = ["@keyframes fade\n  from\n    opacity: 0"];
+        let fail = [reject(
+            "@-webkit-keyframes fade\n  from\n    opacity: 0",
+            "@keyframes fade\n  from\n    opacity: 0",
+            rejected_message("@-webkit-keyframes"),
+            (1, 1, 1, 19),
+        )];
+        Tester::new(RULE_NAME, json!(true), pass, fail)
+            .with_custom_syntax("postcss-sass")
+            .with_fix(true)
             .test();
     }
 

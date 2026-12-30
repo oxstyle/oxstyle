@@ -23,7 +23,7 @@ use crate::{
     utils::{
         options::{OptionMatcher, options_matches, parse_option_matchers},
         reference::{AT_KEYWORDS, in_set_ignore_case},
-        scan::for_each_standard_at_rule,
+        scan::for_each_standard_at_rule_in,
     },
 };
 
@@ -88,7 +88,10 @@ impl CssRule for AtRuleNoUnknown {
     }
 
     fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
-        for_each_standard_at_rule(ctx.source, |at_rule| {
+        let source = ctx.source;
+        let syntax = ctx.syntax;
+        let stylesheet = ctx.stylesheet;
+        for_each_standard_at_rule_in(source, syntax, stylesheet, |at_rule| {
             let name = at_rule.name;
             // Names configured in `languageOptions.syntax.atRules` (Stylelint's `configuredAtRuleNames`).
             if ctx.language().is_custom_at_rule(name) {
@@ -275,6 +278,34 @@ mod tests {
             .with_language_options(json!({
                 "syntax": { "atRules": { "foo-bar": { "prelude": "<length>" } } }
             }))
+            .test();
+    }
+
+    #[test]
+    fn indented_sass_at_rules_use_the_parsed_model() {
+        let language = json!({
+            "syntax": {
+                "atRules": {
+                    "theme": { "prelude": "inline | static" }
+                }
+            }
+        });
+        let pass = [
+            "@theme\n  --color-brand: red",
+            "@media screen\n  a\n    color: red",
+            "@font-face\n  font-family: Foo\n  src: url(x.woff)",
+        ];
+        let fail = [reject_warnings(
+            "@unknown\n  color: red\n\n@media screen\n  a\n    color: red\n\n@another\n  x: y",
+            None,
+            vec![
+                (rejected_message("@unknown"), (1, 1, 1, 9)),
+                (rejected_message("@another"), (8, 1, 8, 9)),
+            ],
+        )];
+        Tester::new(RULE_NAME, json!(true), pass, &fail)
+            .with_language_options(language)
+            .with_custom_syntax("postcss-sass")
             .test();
     }
 

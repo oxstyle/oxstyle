@@ -33,7 +33,7 @@ use crate::{
         has_interpolation,
         options::{OptionMatcher, options_matches, parse_option_matchers},
         reference::is_css_wide_keyword,
-        scan::for_each_standard_at_rule,
+        scan::for_each_standard_at_rule_in,
         strip_comments,
         text::skip_quoted,
     },
@@ -102,7 +102,9 @@ impl CssRule for AtRulePreludeNoInvalid {
 
     fn run_once<'a>(&self, ctx: &mut LintContext<'a>) {
         let source = ctx.source;
-        for_each_standard_at_rule(source, |at_rule| {
+        let syntax = ctx.syntax;
+        let stylesheet = ctx.stylesheet;
+        for_each_standard_at_rule_in(source, syntax, stylesheet, |at_rule| {
             let at_key = at_rule.name.cow_to_ascii_lowercase();
             let custom_prelude = ctx
                 .language()
@@ -676,6 +678,67 @@ mod tests {
         let pass = vec!["@property: 10px;\n.box { width: @property; }", "@layer();"];
         Tester::new(RULE_NAME, json!(true), &pass, &[])
             .with_custom_syntax("postcss-less")
+            .test();
+    }
+
+    #[test]
+    fn indented_sass_preludes_come_from_the_parsed_model() {
+        let language = json!({
+            "syntax": {
+                "atRules": {
+                    "theme": { "prelude": "inline | static" },
+                    "utility": { "prelude": "<custom-ident>" }
+                }
+            }
+        });
+        let pass = [
+            "@theme\n  --color-brand: red\n\n@utility tab\n  tab-size: 4",
+            "@theme inline\n  --color-brand: red\n\n@utility tab\n  tab-size: 4",
+            "@media screen\n  a\n    color: red",
+            "@font-face\n  font-family: Foo\n  src: url(x.woff)",
+        ];
+        let fail = [
+            reject(
+                "@theme bogus\n  --color-brand: red\n\n@utility tab\n  tab-size: 4",
+                None,
+                rejected_message("@theme", "bogus"),
+                (1, 8, 1, 13),
+            ),
+            reject_warnings(
+                "@theme bogus\n  --color-brand: red\n\n@utility 123\n  tab-size: 4",
+                None,
+                vec![
+                    (rejected_message("@theme", "bogus"), (1, 8, 1, 13)),
+                    (rejected_message("@utility", "123"), (4, 10, 4, 13)),
+                ],
+            ),
+            reject(
+                "@counter-style none\n  system: cyclic",
+                None,
+                rejected_message("@counter-style", "none"),
+                (1, 16, 1, 20),
+            ),
+        ];
+        Tester::new(RULE_NAME, json!(true), pass, &fail)
+            .with_language_options(language)
+            .with_custom_syntax("postcss-sass")
+            .test();
+    }
+
+    #[test]
+    fn indented_sass_minimal_fixture_has_no_warnings() {
+        let language = json!({
+            "syntax": {
+                "atRules": {
+                    "theme": { "prelude": "inline | static" },
+                    "utility": { "prelude": "<any-value>" }
+                }
+            }
+        });
+        let pass = ["@theme\n  --color-brand: red\n\n@utility tab\n  tab-size: 4"];
+        Tester::new(RULE_NAME, json!(true), pass, &[])
+            .with_language_options(language)
+            .with_custom_syntax("sugarss")
             .test();
     }
 
