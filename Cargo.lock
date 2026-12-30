@@ -1266,13 +1266,13 @@ name = "oxstyle_report"
 version = "0.3.0"
 dependencies = [
  "cow-utils",
- "icu_properties",
  "oxstyle",
  "rustc-hash",
  "serde",
  "serde_json",
  "terminal_size",
  "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
