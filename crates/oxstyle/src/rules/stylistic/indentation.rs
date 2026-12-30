@@ -30,6 +30,7 @@ use crate::{
     context::LintContext,
     diagnostic::Fix,
     rules::{CssRule, scss::common::Tree},
+    utils::is_css_whitespace_byte as is_css_whitespace,
 };
 
 /// How many extra levels lines inside parentheses ask for.
@@ -530,8 +531,7 @@ fn opens_a_comment_left_open(line: &str, inside: bool) -> bool {
 }
 
 fn is_css_whitespace_only(line: &str) -> bool {
-    line.bytes()
-        .all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
+    line.bytes().all(is_css_whitespace)
 }
 
 /// Reads the indentation of root-level lines the way upstream `rootLevelIndents` does.
@@ -683,10 +683,6 @@ fn root_base_indent_level(
     } else {
         new_base
     }
-}
-
-fn is_css_whitespace(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 fn has_line_break(text: &str) -> bool {
@@ -1640,30 +1636,13 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticIndentation;
-    use crate::tester::{FailCase, Tester, reject_message, reject_messages};
+    use crate::tester::{FailCase, Tester, reject_message, reject_warnings_start as reject_starts};
 
     const NAME: &str = StylisticIndentation::NAME;
     const LESS_NAME: &str = "@stylistic/less/indentation";
     const SCSS_NAME: &str = "@stylistic/scss/indentation";
 
     /// Builds a fail case whose warnings assert only the upstream line/column start.
-    fn reject_starts<'a>(
-        code: &'a str,
-        fixed: impl Into<Option<&'a str>>,
-        warnings: Vec<(&str, (usize, usize))>,
-    ) -> FailCase<'a> {
-        let positions: Vec<(usize, usize)> = warnings.iter().map(|(_, pos)| *pos).collect();
-        let messages: Vec<String> = warnings
-            .into_iter()
-            .map(|(message, _)| message.to_owned())
-            .collect();
-        let mut case = reject_messages(code, fixed, messages);
-        for (warning, position) in case.warnings.iter_mut().zip(positions) {
-            warning.span = Some((position, None));
-        }
-        case
-    }
-
     /// Builds a single-warning fail case asserting only the upstream start position.
     fn reject_line<'a>(
         code: &'a str,

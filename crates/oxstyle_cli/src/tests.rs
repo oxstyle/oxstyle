@@ -1065,6 +1065,7 @@ fn the_formatters_match_the_output_of_stylelint_for_every_case() {
                     url: meta["url"].as_str().map(str::to_owned),
                     deprecated: js_truthy(&meta["deprecated"]),
                     fixable,
+                    descriptor: None,
                 },
             );
         }

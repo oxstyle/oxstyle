@@ -69,34 +69,9 @@ mod tests {
 
     use super::StylisticValueListCommaNewlineBefore;
 
-    use crate::tester::{ExpectedWarning, FailCase, Tester, reject_start};
+    use crate::tester::{Tester, reject_partial, reject_start, warning};
 
     const NAME: &str = StylisticValueListCommaNewlineBefore::NAME;
-
-    fn warning(
-        message: &str,
-        start: Option<(usize, usize)>,
-        end: Option<(usize, usize)>,
-    ) -> ExpectedWarning {
-        ExpectedWarning {
-            message: message.to_owned(),
-            span: start.map(|s| (s, end)),
-            edit_info: None,
-        }
-    }
-
-    fn reject_partial<'a>(
-        code: &'a str,
-        fixed: Option<&'a str>,
-        warnings: Vec<ExpectedWarning>,
-    ) -> FailCase<'a> {
-        FailCase {
-            code,
-            fixed,
-            unfixable: fixed.is_none(),
-            warnings,
-        }
-    }
 
     #[test]
     fn stylelint_css_always() {

@@ -17,7 +17,13 @@
 use serde_json::Value;
 
 use super::common::{point, report_charset_warning};
-use crate::{context::LintContext, rules::CssRule, utils::OptionMatcher};
+use crate::{
+    context::LintContext,
+    rules::CssRule,
+    utils::{OptionMatcher, find_string_end},
+};
+
+pub(super) use crate::utils::is_whitespace as is_css_whitespace_char;
 
 crate::define_oxstyle_rule! {
     /// Limit the length of a line.
@@ -478,12 +484,6 @@ pub(super) fn next_char_len(text: &str, index: usize) -> usize {
     char_at(text, index).map_or(0, char::len_utf8)
 }
 
-/// The five characters CSS and PostCSS treat as whitespace (`WHITESPACE_ONLY` and
-/// `isWhitespace`), excluding the wider JavaScript `\s` set.
-pub(super) fn is_css_whitespace_char(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{0c}')
-}
-
 /// Checks membership in Stylelint's `IDENTIFIER_CODE_POINT` class. Characters above the
 /// basic plane count because the JS regex reads their surrogate halves, each in range.
 pub(super) fn is_identifier_code_point(c: char) -> bool {
@@ -577,31 +577,11 @@ pub(super) fn read_escaped_character(
     read_identifier_character(text, index)
 }
 
-/// Skips a quoted string, treating a backslash and the following character as escaped.
-/// An unclosed string returns one past the end so callers can tell it never closed.
+/// Skips a quoted string like [`find_string_end`], returning one past the end when unclosed
+/// so callers can tell it never closed.
 pub(super) fn skip_string(text: &str, open_index: usize) -> usize {
-    let Some(quote) = char_at(text, open_index) else {
-        return text.len() + 1;
-    };
-    let mut index = open_index + quote.len_utf8();
-    while index < text.len() {
-        let Some(c) = char_at(text, index) else { break };
-        if c == quote {
-            return index + c.len_utf8();
-        }
-        if c == '\\' {
-            let next = index + 1;
-            if next < text.len() {
-                let len = next_char_len(text, next);
-                index = next + len;
-            } else {
-                index = next;
-            }
-            continue;
-        }
-        index += c.len_utf8();
-    }
-    text.len() + 1
+    find_string_end(text.as_bytes(), open_index, text.len())
+        .map_or(text.len() + 1, |close| close + 1)
 }
 
 /// Finds the break closing a `//` comment: `\n`, `\r`, or also a form feed where the syntax

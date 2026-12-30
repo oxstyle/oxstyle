@@ -14,7 +14,12 @@ use super::common::{recase_ascii, report_charset_warning, span, tree};
 use super::media_feature_colon_space_after::{
     CommentSpan, comment_spans, media_rules, read_ident_char, read_ident_token,
 };
-use crate::{context::LintContext, diagnostic::Fix, rules::CssRule};
+use crate::{
+    context::LintContext,
+    diagnostic::Fix,
+    rules::CssRule,
+    utils::{is_css_whitespace_byte, skip_string_bounded},
+};
 
 crate::define_oxstyle_rule! {
     /// Specify lowercase or uppercase for media feature names.
@@ -150,23 +155,6 @@ fn comment_starts_at(comments: &[CommentSpan], idx: usize) -> Option<usize> {
     comments.iter().find(|c| c.start == idx).map(|c| c.end)
 }
 
-fn skip_string(text: &str, idx: usize) -> usize {
-    let bytes = text.as_bytes();
-    let quote = bytes[idx];
-    let mut i = idx + 1;
-    while i < bytes.len() {
-        if bytes[i] == quote {
-            return i + 1;
-        }
-        if bytes[i] == b'\\' {
-            i = (i + 2).min(bytes.len());
-        } else {
-            i += 1;
-        }
-    }
-    bytes.len()
-}
-
 fn starts_ident(text: &str, idx: usize, end: usize) -> bool {
     if idx >= end {
         return false;
@@ -256,7 +244,7 @@ fn skip_balanced_parens(
             continue;
         }
         if b == b'"' || b == b'\'' {
-            i = skip_string(text, i);
+            i = skip_string_bounded(bytes, i, bytes.len());
             continue;
         }
         if b == b'(' {
@@ -285,7 +273,7 @@ fn skip_interpolation(text: &str, idx: usize, end: usize) -> usize {
     while i < end {
         let b = bytes[i];
         if b == b'"' || b == b'\'' {
-            i = skip_string(text, i);
+            i = skip_string_bounded(bytes, i, bytes.len());
             continue;
         }
         if b == b'\\' {
@@ -371,7 +359,7 @@ fn scan_level(
             continue;
         }
         let b = bytes[i];
-        if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c) {
+        if is_css_whitespace_byte(b) {
             i += 1;
             continue;
         }
@@ -379,7 +367,7 @@ fn scan_level(
             return (tokens, true, i + 1);
         }
         if b == b'"' || b == b'\'' {
-            i = skip_string(text, i);
+            i = skip_string_bounded(bytes, i, bytes.len());
             tokens.push(Tok::Other);
             continue;
         }
@@ -440,10 +428,6 @@ fn scan_level(
     (tokens, false, end)
 }
 
-fn is_ident_start_cp(c: char) -> bool {
-    c.is_ascii_alphabetic() || c == '_' || (c as u32) >= 0x80
-}
-
 fn is_ident_code_cp(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '_' || (c as u32) >= 0x80
 }
@@ -463,14 +447,14 @@ fn serialize_ident(value: &str) -> String {
         n = 2;
     } else if cps[0] == '-' && cps.len() > 1 {
         n = 2;
-        if !is_ident_start_cp(cps[1]) {
+        if !is_ident_start_char(cps[1]) {
             let escaped: Vec<char> = format!("\\{:x} ", cps[1] as u32).chars().collect();
             cps.splice(1..2, escaped.iter().copied());
             n += escaped.len();
         }
     } else if cps[0] == '-' && cps.len() == 1 {
         return "\\-".to_string();
-    } else if is_ident_start_cp(cps[0]) {
+    } else if is_ident_start_char(cps[0]) {
         n = 1;
     } else {
         let escaped: Vec<char> = format!("\\{:x} ", cps[0] as u32).chars().collect();

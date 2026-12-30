@@ -20,7 +20,7 @@ use std::borrow::Cow;
 use oxc_css_parser::Span;
 use serde_json::Value;
 
-use crate::{context::LintContext, rules::CssRule};
+use crate::{context::LintContext, rules::CssRule, utils::is_css_whitespace_byte};
 
 const REASON_BYTE_ORDER_MARK: &str = "expected no byte order mark before it";
 const REASON_POSITION: &str = "expected it to be at the very start of the stylesheet";
@@ -346,10 +346,6 @@ struct CssToken<'a> {
     end: usize,
 }
 
-fn is_space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
-}
-
 /// Streaming tokenizer following the PostCSS tokenizer. Tokens are contiguous
 /// and cover the whole source.
 struct CssTokens<'a> {
@@ -380,9 +376,9 @@ impl<'a> Iterator for CssTokens<'a> {
         }
         let start = i;
         let kind = match bytes[i] {
-            byte if is_space(byte) => {
+            byte if is_css_whitespace_byte(byte) => {
                 i += 1;
-                while i < len && is_space(bytes[i]) {
+                while i < len && is_css_whitespace_byte(bytes[i]) {
                     i += 1;
                 }
                 TokenKind::Space
@@ -443,7 +439,7 @@ impl<'a> Iterator for CssTokens<'a> {
                     let byte = bytes[i];
                     if byte == b'\\' {
                         i = (i + 2).min(len);
-                    } else if is_space(byte)
+                    } else if is_css_whitespace_byte(byte)
                         || matches!(
                             byte,
                             b'"' | b'#'
@@ -475,7 +471,7 @@ impl<'a> Iterator for CssTokens<'a> {
                     let byte = bytes[i];
                     if byte == b'\\' {
                         i = (i + 2).min(len);
-                    } else if is_space(byte)
+                    } else if is_css_whitespace_byte(byte)
                         || matches!(
                             byte,
                             b'"' | b'\'' | b'(' | b')' | b';' | b'[' | b']' | b'{' | b'}'

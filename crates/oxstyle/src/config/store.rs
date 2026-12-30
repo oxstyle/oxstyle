@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::{load, model::Config, overrides::OverrideSelector};
 use crate::{
-    diagnostic::RunRule,
+    diagnostic::{RuleDescriptor, RunRule},
     lint::{DisableScope, LintOptions, LintPatch, RuleOverride, RuleOverrideAction},
     rules::{
         RuleCategory, RuleEnum, RuleSet, RuleSetting, RuleSettings, all_rules, canonical_rule_name,
@@ -86,6 +86,14 @@ impl ResolvedConfig {
                     name: name.to_owned(),
                     fixable: RuleSet::fixable_in_stylelint(name),
                     url: self.custom_url(name),
+                    descriptor: all_rules()
+                        .iter()
+                        .find(|rule| rule.name == name)
+                        .map(|rule| RuleDescriptor {
+                            description: rule.description,
+                            category: rule.category.as_str(),
+                            fix: rule.fix.as_str(),
+                        }),
                 })
                 .collect()
         })

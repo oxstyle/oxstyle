@@ -11,7 +11,12 @@ use super::{
     max_line_length::{blank_comments, comment_spans, reading_for_syntax},
 };
 use crate::utils::declaration_value_region;
-use crate::{context::LintContext, diagnostic::Fix, rules::CssRule, utils::tokenize_value};
+use crate::{
+    context::LintContext,
+    diagnostic::Fix,
+    rules::CssRule,
+    utils::{is_css_ident_char, skip_block_comment_bounded, skip_string_bounded, tokenize_value},
+};
 
 crate::define_oxstyle_rule! {
     /// Specify the notation for the value of `aspect-ratio`.
@@ -597,11 +602,11 @@ fn scan_media_groups(params: &str, base: usize, names: &[&str], out: &mut Vec<(u
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'"' || bytes[i] == b'\'' {
-            i = skip_string_bytes(params, i);
+            i = skip_string_bounded(bytes, i, bytes.len());
             continue;
         }
         if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            i = skip_block_comment(params, i);
+            i = skip_block_comment_bounded(bytes, i, bytes.len());
             continue;
         }
         if bytes[i] == b'\\' {
@@ -609,7 +614,7 @@ fn scan_media_groups(params: &str, base: usize, names: &[&str], out: &mut Vec<(u
             continue;
         }
         if bytes[i] == b'('
-            && (i == 0 || !is_ident_byte(bytes[i - 1]))
+            && (i == 0 || !is_css_ident_char(bytes[i - 1]))
             && let Some(close) = find_matching_paren(params, i)
         {
             let inner = &params[i + 1..close];
@@ -621,36 +626,6 @@ fn scan_media_groups(params: &str, base: usize, names: &[&str], out: &mut Vec<(u
         }
         i += 1;
     }
-}
-
-/// Whether a byte continues a CSS identifier for the media prelude scan.
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-') || b >= 0x80
-}
-
-/// Skips a CSS string from its opening quote, honoring backslash escapes.
-fn skip_string_bytes(text: &str, open: usize) -> usize {
-    let bytes = text.as_bytes();
-    let quote = bytes[open];
-    let mut i = open + 1;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == quote {
-            return i + 1;
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
-/// Skips a block comment from its opening `/*`, running to the text end if unclosed.
-fn skip_block_comment(text: &str, open: usize) -> usize {
-    text[open + 2..]
-        .find("*/")
-        .map_or(text.len(), |rel| open + 2 + rel + 2)
 }
 
 /// Skips one CSS escape, including up to six hex digits and one closing whitespace.
@@ -685,11 +660,11 @@ fn find_matching_paren(text: &str, open: usize) -> Option<usize> {
     while i < bytes.len() {
         match bytes[i] {
             b'"' | b'\'' => {
-                i = skip_string_bytes(text, i);
+                i = skip_string_bounded(bytes, i, bytes.len());
                 continue;
             }
             b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                i = skip_block_comment(text, i);
+                i = skip_block_comment_bounded(bytes, i, bytes.len());
                 continue;
             }
             b'\\' => {
@@ -956,13 +931,9 @@ mod tests {
     use serde_json::json;
 
     use super::StylisticAspectRatioNotation;
-    use crate::tester::{FailCase, Tester, reject, reject_warnings};
+    use crate::tester::{FailCase, Tester, expected, reject, reject_warnings};
 
     const NAME: &str = StylisticAspectRatioNotation::NAME;
-
-    fn expected(actual: &str, expected_value: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected_value}\"")
-    }
 
     #[test]
     fn ratio_notation_writes_both_numbers() {

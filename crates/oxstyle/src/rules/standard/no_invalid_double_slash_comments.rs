@@ -9,7 +9,11 @@
 //!    `url(...)` functions, and valid single-line `//` comments in preprocessor
 //!    syntaxes such as SCSS and Less.
 
-use crate::{context::LintContext, lint::semantic::AstKind, utils::skip_escape};
+use crate::{
+    context::LintContext,
+    lint::semantic::AstKind,
+    utils::{is_css_ident_char, skip_escape},
+};
 use oxc_css_parser::{Span, Syntax, ast::Stylesheet, token::CommentKind};
 
 crate::define_oxstyle_rule! {
@@ -67,12 +71,6 @@ pub const fn rejected_message() -> &'static str {
 }
 
 /// Returns `true` if `b` can be part of a CSS identifier before `url(`.
-#[inline]
-#[must_use]
-const fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b >= 0x80
-}
-
 /// Scans `source` for invalid `//` comments outside strings, `/* ... */` block comments,
 /// `url(...)` functions, and parser-recognized `line_comments`.
 fn double_slash_spans(source: &str, line_comments: &[Span]) -> Vec<Span> {
@@ -114,7 +112,7 @@ fn double_slash_spans(source: &str, line_comments: &[Span]) -> Vec<Span> {
             && source
                 .get(i..i + 4)
                 .is_some_and(|s| s.eq_ignore_ascii_case("url("))
-            && (i == 0 || !is_ident_byte(bytes[i - 1]))
+            && (i == 0 || !is_css_ident_char(bytes[i - 1]))
         {
             i += 4;
             let mut depth = 1u32;

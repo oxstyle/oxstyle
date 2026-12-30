@@ -289,14 +289,10 @@ mod tests {
     use super::StylisticSelectorPseudoClassCase;
     use crate::{
         rules::CssRule,
-        tester::{Tester, reject, reject_warnings},
+        tester::{Tester, expected, reject, reject_warnings},
     };
 
     const NAME: &str = StylisticSelectorPseudoClassCase::NAME;
-
-    fn expected(actual: &str, expected: &str) -> String {
-        format!("Expected \"{actual}\" to be \"{expected}\"")
-    }
 
     #[test]
     fn stylelint_lower_css() {

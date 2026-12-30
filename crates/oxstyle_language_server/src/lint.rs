@@ -15,7 +15,7 @@ use oxstyle::{
     lint_source,
     runner::FixMode,
 };
-use oxstyle_report::{Fixable, RuleMetadata, WarningFix};
+use oxstyle_diagnostics::{Fixable, RuleMetadata, WarningFix};
 use rustc_hash::FxHashMap;
 use tower_lsp_server::gen_lsp_types::{
     Code, CodeDescription, Diagnostic, DiagnosticSeverity, Message, Range, Uri,

@@ -6,8 +6,9 @@ use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use oxstyle_diagnostics::strip_terminal_sequences;
+
 use crate::render::RenderContext;
-use oxstyle::strip_terminal_sequences;
 
 /// Default width for terminals with unknown reported width, and the minimum
 /// width assumed by the string formatter when wrapping.

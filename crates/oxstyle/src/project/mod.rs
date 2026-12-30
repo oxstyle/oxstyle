@@ -7,6 +7,7 @@
 //! lint-run service over those primitives for the CLI and Node API. Printing, exit codes
 //! and the shape of the results belong to the callers.
 
+mod cache;
 mod error;
 mod execute;
 pub mod file_kind;
@@ -16,36 +17,40 @@ mod reference;
 mod run;
 pub mod runner;
 mod safe_parse;
+mod suppression;
 pub mod walk;
 
+pub(crate) use self::suppression::apply_suppressions;
 pub use self::{
+    cache::FileCache,
     error::{CacheError, ConfigFailure, ErrorKind, IoError, LintError, ProjectError, UsageError},
     run::{
-        Formatter, MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunFile, RunIgnores,
-        RunInput, RunOutput, RunOverrides, RunRequest, SuppressionOptions, UnknownFormatter, run,
+        MaxWarningsExceeded, RunCache, RunConfig, RunConfigIssue, RunIgnores, RunInput, RunOutput,
+        RunOverrides, RunRequest, SuppressionOptions, run,
     },
     walk::GlobOptions,
 };
+pub use oxstyle_diagnostics::{Formatter, UnknownFormatter};
 
 use self::{
     file_kind::FileKind,
     runner::{FixMode, RunOptions, edit_infos as compute_edit_infos, lint_file_text_with_path},
     walk::{Gitignore, WalkError, default_ignored, ignore_matcher, ignored_by, resolve_files},
 };
+
 use std::{
-    collections::BTreeMap,
     fs, io,
-    path::{Component, Path, PathBuf},
-    time::UNIX_EPOCH,
+    path::{Path, PathBuf},
 };
 
 use rayon::prelude::*;
-use serde_json::{Map, Value};
+
+pub use crate::diagnostic::{Linted, RunFile, RunRule};
 
 use crate::{
     Syntax,
     config::LoadedConfig,
-    diagnostic::{EditInfo, RuleTiming, StylelintWarning},
+    diagnostic::StylelintWarning,
     lint::{DisableReportSetting, LintPatch},
 };
 
@@ -330,8 +335,6 @@ impl Default for LintSettings {
     }
 }
 
-pub use crate::diagnostic::RunRule;
-
 /// The custom `url` of the rule that reported a warning, like `customUrls` in Stylelint.
 /// Only a rule that ran has one: the warnings of `CssSyntaxError` and of disable comments
 /// never get a `url`.
@@ -341,245 +344,6 @@ pub fn custom_url<'a>(rules: &'a [RunRule], rule: &str) -> Option<&'a str> {
         .iter()
         .find(|run| run.name == rule)
         .and_then(|run| run.url.as_deref())
-}
-
-/// The result of linting one text.
-#[derive(Debug)]
-pub struct Linted {
-    pub warnings: Vec<StylelintWarning>,
-    /// Parallel to `warnings`; empty unless edit info was requested and is meaningful.
-    pub edit_infos: Vec<Option<EditInfo>>,
-    /// The final text; `Some` only when fixing.
-    pub fixed: Option<String>,
-    pub autofixed: bool,
-    /// Rules that applied at least one fix, with the number of applied fixes.
-    pub fixed_rules: Vec<(String, usize)>,
-    /// The rules that ran; empty when the text does not parse, as in Stylelint.
-    pub rules: Vec<RunRule>,
-    /// True for a clean result reused from the file cache.
-    pub cached: bool,
-    /// Per-rule execution timings, empty unless timings were requested.
-    pub rule_timings: Vec<RuleTiming>,
-}
-
-const DEFAULT_SUPPRESSION_FILENAME: &str = "oxstyle-suppressions.json";
-type RuleSuppressions = BTreeMap<String, u64>;
-type SuppressionMap = BTreeMap<String, RuleSuppressions>;
-
-fn suppression_relative_path(cwd: &Path, source: &str) -> String {
-    let path = Path::new(source);
-    if !path.is_absolute() {
-        return path.to_string_lossy().replace('\\', "/");
-    }
-    let cwd_components: Vec<_> = cwd.components().collect();
-    let path_components: Vec<_> = path.components().collect();
-    let common = cwd_components
-        .iter()
-        .zip(&path_components)
-        .take_while(|(left, right)| left == right)
-        .count();
-    if common == 0 {
-        return path.to_string_lossy().replace('\\', "/");
-    }
-    let mut relative = PathBuf::new();
-    for _ in common..cwd_components.len() {
-        relative.push("..");
-    }
-    for component in &path_components[common..] {
-        relative.push(component.as_os_str());
-    }
-    if relative.as_os_str().is_empty() {
-        relative.push(".");
-    }
-    relative.to_string_lossy().replace('\\', "/")
-}
-
-fn suppression_counts(warnings: &[StylelintWarning]) -> RuleSuppressions {
-    let mut counts = RuleSuppressions::new();
-    for warning in warnings {
-        if warning.severity == "error" && !warning.rule.is_empty() {
-            *counts.entry(warning.rule.to_owned()).or_default() += 1;
-        }
-    }
-    counts
-}
-
-fn load_suppressions(path: &Path) -> Result<SuppressionMap, ProjectError> {
-    let invalid = || {
-        ProjectError::Lint(LintError::Suppressions(format!(
-            "Failed to parse suppressions file at {}",
-            path.display()
-        )))
-    };
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(SuppressionMap::new()),
-        Err(_) => return Err(invalid()),
-    };
-    let value: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
-    let root = value.as_object().ok_or_else(invalid)?;
-    let mut suppressions = SuppressionMap::new();
-    for (file, rules) in root {
-        let rules = rules.as_object().ok_or_else(invalid)?;
-        let mut parsed_rules = RuleSuppressions::new();
-        for (rule, data) in rules {
-            let count = data
-                .get("count")
-                .and_then(Value::as_u64)
-                .ok_or_else(invalid)?;
-            parsed_rules.insert(rule.clone(), count);
-        }
-        suppressions.insert(file.clone(), parsed_rules);
-    }
-    Ok(suppressions)
-}
-
-fn write_suppressions(path: &Path, suppressions: &SuppressionMap) -> Result<(), ProjectError> {
-    let mut root = Map::new();
-    for (file, rules) in suppressions {
-        let mut rule_map = Map::new();
-        for (rule, count) in rules {
-            let mut data = Map::new();
-            data.insert("count".into(), Value::from(*count));
-            rule_map.insert(rule.clone(), Value::Object(data));
-        }
-        root.insert(file.clone(), Value::Object(rule_map));
-    }
-    let mut text = serde_json::to_string_pretty(&Value::Object(root))
-        .map_err(|error| ProjectError::Lint(LintError::Serialization(error.to_string())))?;
-    text.push('\n');
-    fs::write(path, text).map_err(|error| ProjectError::io(path, error))
-}
-
-fn suppress_results(
-    files: &[RunFile],
-    cwd: &Path,
-    suppressions: &mut SuppressionMap,
-    rules: Option<&[String]>,
-) {
-    for file in files {
-        let Some(linted) = &file.linted else {
-            continue;
-        };
-        let key = suppression_relative_path(cwd, &file.source);
-        let counts = suppression_counts(&linted.warnings);
-        for (rule, count) in counts {
-            if rules.is_some_and(|rules| !rules.contains(&rule)) {
-                continue;
-            }
-            suppressions
-                .entry(key.clone())
-                .or_default()
-                .insert(rule, count);
-        }
-    }
-}
-
-fn apply_to_results(
-    files: &mut [RunFile],
-    cwd: &Path,
-    suppressions: &SuppressionMap,
-) -> SuppressionMap {
-    let mut unused = SuppressionMap::new();
-    for file in files {
-        let Some(linted) = &mut file.linted else {
-            continue;
-        };
-        let key = suppression_relative_path(cwd, &file.source);
-        let Some(file_rules) = suppressions.get(&key) else {
-            continue;
-        };
-        let counts = suppression_counts(&linted.warnings);
-        for (rule, suppressed) in file_rules {
-            let problems = counts.get(rule).copied().unwrap_or(0);
-            if problems > 0 && problems <= *suppressed {
-                linted.warnings.retain(|warning| warning.rule != rule);
-            }
-            if problems == 0 || problems < *suppressed {
-                unused
-                    .entry(key.clone())
-                    .or_default()
-                    .insert(rule.clone(), suppressed - problems);
-            }
-        }
-    }
-    unused
-}
-
-fn prune_suppressions(suppressions: &mut SuppressionMap, unused: &SuppressionMap) {
-    for (file, unused_rules) in unused {
-        let mut remove_file = false;
-        if let Some(file_rules) = suppressions.get_mut(file) {
-            for (rule, unused_count) in unused_rules {
-                let Some(saved) = file_rules.get_mut(rule) else {
-                    continue;
-                };
-                if *saved == *unused_count {
-                    file_rules.remove(rule);
-                } else {
-                    *saved -= *unused_count;
-                }
-            }
-            remove_file = file_rules.is_empty();
-        }
-        if remove_file {
-            suppressions.remove(file);
-        }
-    }
-}
-
-pub(crate) fn apply_suppressions(
-    files: &mut [RunFile],
-    cwd: &Path,
-    options: &SuppressionOptions,
-) -> Result<bool, ProjectError> {
-    let raw_location = options
-        .location
-        .as_deref()
-        .unwrap_or(DEFAULT_SUPPRESSION_FILENAME);
-    let looks_like_directory = raw_location.ends_with(['/', '\\']);
-    let resolved = absolute(cwd, Path::new(raw_location));
-    let path = if looks_like_directory || resolved.is_dir() {
-        resolved.join(DEFAULT_SUPPRESSION_FILENAME)
-    } else {
-        resolved
-    };
-    let exists = path.try_exists().unwrap_or(false);
-    if options.location.is_some() && !exists && !options.all && options.rules.is_empty() {
-        return Err(ProjectError::Usage(UsageError::SuppressionFileNotFound));
-    }
-    if !(options.all || !options.rules.is_empty() || exists) {
-        return Ok(false);
-    }
-    let mut suppressions = load_suppressions(&path)?;
-    if options.all || !options.rules.is_empty() {
-        let rules = (!options.rules.is_empty()).then_some(options.rules.as_slice());
-        suppress_results(files, cwd, &mut suppressions, rules);
-        let unused = apply_to_results(files, cwd, &suppressions);
-        prune_suppressions(&mut suppressions, &unused);
-        write_suppressions(&path, &suppressions)?;
-    } else {
-        let _ = apply_to_results(files, cwd, &suppressions);
-    }
-    Ok(true)
-}
-
-/// The empty result Stylelint returns for a file that has not changed since the last run.
-impl Linted {
-    /// The empty result Stylelint returns for a file that has not changed since the last run.
-    #[must_use]
-    pub fn cached() -> Self {
-        Self {
-            warnings: Vec::new(),
-            edit_infos: Vec::new(),
-            fixed: None,
-            autofixed: false,
-            fixed_rules: Vec::new(),
-            rules: Vec::new(),
-            cached: true,
-            rule_timings: Vec::new(),
-        }
-    }
 }
 
 /// Lints one text.
@@ -781,282 +545,6 @@ pub fn lint_files_cached(
     Ok(results)
 }
 
-/// The subset of `FileCache` state persisted between runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CacheStrategy {
-    Metadata,
-    Content,
-}
-
-/// Oxstyle's `.oxstylecache` file store: absolute path -> 10-character base64url
-/// SHA-256 hash of the config hash plus file metadata or content.
-#[derive(Debug)]
-pub struct FileCache {
-    cache_file: PathBuf,
-    strategy: CacheStrategy,
-    hashes: Vec<(String, String)>,
-    loaded: bool,
-    hash_of_config: Option<String>,
-}
-
-impl FileCache {
-    /// Creates a cache for `cwd`; `cache_location` is a file or directory path relative
-    /// to `cwd` (or absolute). Validates `cache_strategy` like Stylelint's `FileCache`.
-    ///
-    /// # Errors
-    ///
-    /// A [`CacheError`] when `cache_strategy` is neither `"metadata"` nor `"content"`.
-    pub fn new(
-        cache_location: Option<&str>,
-        cache_strategy: &str,
-        cwd: &Path,
-    ) -> Result<Self, CacheError> {
-        let strategy = match cache_strategy {
-            "metadata" => CacheStrategy::Metadata,
-            "content" => CacheStrategy::Content,
-            other => {
-                return Err(CacheError::UnsupportedStrategy(other.to_owned()));
-            }
-        };
-        let location = cache_location.unwrap_or("./.oxstylecache");
-        let looks_like_dir = location.ends_with(std::path::MAIN_SEPARATOR);
-        let raw_path = Path::new(location);
-        let resolved = if raw_path.is_absolute() {
-            normalize_path(raw_path)
-        } else {
-            normalize_path(&cwd.join(raw_path))
-        };
-        let cache_file = if looks_like_dir || resolved.is_dir() {
-            let default_name = format!(".oxstylecache_{}", short_hash(&cwd.to_string_lossy()));
-            resolved.join(default_name)
-        } else {
-            resolved
-        };
-        Ok(Self {
-            cache_file,
-            strategy,
-            hashes: Vec::new(),
-            loaded: false,
-            hash_of_config: None,
-        })
-    }
-
-    /// Loads the cache file on first use; corrupt, missing or old-format files are empty.
-    fn load(&mut self) {
-        if self.loaded {
-            return;
-        }
-        self.loaded = true;
-        let Ok(text) = fs::read_to_string(&self.cache_file) else {
-            return;
-        };
-        let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&text)
-        else {
-            return;
-        };
-        for (key, value) in map {
-            let Some(value) = value.as_str() else {
-                self.hashes.clear();
-                return;
-            };
-            self.hashes.push((key, value.to_owned()));
-        }
-    }
-
-    /// Returns whether `path` changed since the previous run, updating its entry.
-    pub fn has_file_changed(&mut self, path: &Path, config_key: &str) -> bool {
-        self.load();
-        let config_hash = self
-            .hash_of_config
-            .get_or_insert_with(|| {
-                short_hash(&format!("{}_{}", env!("CARGO_PKG_VERSION"), config_key))
-            })
-            .clone();
-        let content = match self.strategy {
-            CacheStrategy::Content => fs::read(path)
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .unwrap_or_default(),
-            CacheStrategy::Metadata => fs::metadata(path).map_or_else(
-                |_| String::new(),
-                |metadata| {
-                    let mtime = metadata
-                        .modified()
-                        .ok()
-                        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                        .map_or(0.0, |duration| duration.as_secs_f64() * 1000.0);
-                    format!("{mtime}:{}", metadata.len())
-                },
-            ),
-        };
-        let hash = short_hash(&format!("{config_hash}_{content}"));
-        let key = path.to_string_lossy().into_owned();
-        let changed = self
-            .hashes
-            .iter()
-            .find(|(cached, _)| *cached == key)
-            .is_none_or(|(_, cached)| *cached != hash);
-        if let Some((_, entry)) = self.hashes.iter_mut().find(|(cached, _)| *cached == key) {
-            *entry = hash;
-        } else {
-            self.hashes.push((key, hash));
-        }
-        changed
-    }
-
-    /// Drops the entry for `path`.
-    pub fn remove_entry(&mut self, path: &Path) {
-        self.load();
-        let key = path.to_string_lossy();
-        self.hashes
-            .retain(|(cached, _)| cached.as_str() != key.as_ref());
-    }
-
-    /// Removes entries for deleted files and writes the cache file.
-    pub fn reconcile(&mut self) {
-        self.load();
-        self.hashes.retain(|(path, _)| Path::new(path).exists());
-        if let Some(parent) = self.cache_file.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            let _ = fs::create_dir_all(parent);
-        }
-        let mut map = serde_json::Map::new();
-        for (path, hash) in &self.hashes {
-            map.insert(path.clone(), serde_json::Value::String(hash.clone()));
-        }
-        if let Ok(text) = serde_json::to_string(&serde_json::Value::Object(map)) {
-            let _ = fs::write(&self.cache_file, text);
-        }
-    }
-
-    /// Forgets all hashes and deletes the cache file.
-    pub fn destroy(&mut self) {
-        self.hashes.clear();
-        self.loaded = true;
-        let _ = fs::remove_file(&self.cache_file);
-    }
-}
-
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut output = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match output.components().next_back() {
-                Some(Component::Normal(_)) => {
-                    output.pop();
-                }
-                Some(Component::RootDir | Component::Prefix(_)) => {}
-                _ => output.push(Component::ParentDir),
-            },
-            other => output.push(other.as_os_str()),
-        }
-    }
-    if output.as_os_str().is_empty() {
-        output.push(".");
-    }
-    output
-}
-
-/// SHA-256 of `input` encoded as unpadded base64url and truncated to 10 characters.
-fn short_hash(input: &str) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let digest = sha256(input.as_bytes());
-    let mut output = String::with_capacity(10);
-    let mut index = 0;
-    while output.len() < 10 && index < digest.len() {
-        let b0 = digest[index];
-        let b1 = digest.get(index + 1).copied().unwrap_or(0);
-        let b2 = digest.get(index + 2).copied().unwrap_or(0);
-        output.push(ALPHABET[(b0 >> 2) as usize] as char);
-        if output.len() < 10 {
-            output.push(ALPHABET[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        }
-        if output.len() < 10 && index + 1 < digest.len() {
-            output.push(ALPHABET[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
-        }
-        if output.len() < 10 && index + 2 < digest.len() {
-            output.push(ALPHABET[(b2 & 0x3f) as usize] as char);
-        }
-        index += 3;
-    }
-    output
-}
-
-fn sha256(input: &[u8]) -> [u8; 32] {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let mut data = input.to_vec();
-    let bit_len = (input.len() as u64).wrapping_mul(8);
-    data.push(0x80);
-    while data.len() % 64 != 56 {
-        data.push(0);
-    }
-    data.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in data.as_chunks::<64>().0 {
-        let mut w = [0u32; 64];
-        for (i, word) in w.iter_mut().take(16).enumerate() {
-            *word = u32::from_be_bytes([
-                chunk[i * 4],
-                chunk[i * 4 + 1],
-                chunk[i * 4 + 2],
-                chunk[i * 4 + 3],
-            ]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-        for (slot, value) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-            *slot = slot.wrapping_add(value);
-        }
-    }
-    let mut output = [0u8; 32];
-    for (index, word) in state.iter().enumerate() {
-        output[index * 4..index * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    output
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1108,212 +596,6 @@ mod tests {
             fix: Some(FixMode::Lax),
             ..LintSettings::default()
         }
-    }
-
-    // ---- cache ------------------------------------------------------------------------
-
-    #[test]
-    fn config_fix_and_quiet_apply_without_cli_flags() {
-        let config = loaded(json!({
-            "fix": true,
-            "rules": { "color-hex-length": "short" }
-        }));
-        let linted = super::lint_source(
-            "a { color: #ffffff; }",
-            None,
-            &config,
-            LintSettings::default(),
-        );
-        assert!(linted.autofixed);
-        assert_eq!(linted.fixed.as_deref(), Some("a { color: #fff; }"));
-
-        let config = loaded(json!({
-            "quiet": true,
-            "defaultSeverity": "warning",
-            "rules": { "block-no-empty": true }
-        }));
-        let linted = super::lint_source("a {}", None, &config, LintSettings::default());
-        assert!(linted.warnings.is_empty(), "{:?}", linted.warnings);
-    }
-
-    #[test]
-    fn lax_fix_marks_safe_parse_repairs_as_autofixed() {
-        let config = loaded(json!({ "rules": { "length-zero-no-unit": true } }));
-        let linted = super::lint_source("a { top: 0px } a {", None, &config, fixing());
-        assert!(linted.autofixed);
-        assert_eq!(linted.fixed.as_deref(), Some("a { top: 0 } a {}"));
-        assert!(linted.warnings.is_empty());
-
-        let linted = super::lint_source("// comment", None, &config, fixing());
-        assert!(!linted.autofixed);
-        assert_eq!(linted.fixed.as_deref(), Some("// comment"));
-        assert!(linted.warnings.is_empty());
-    }
-
-    #[test]
-    fn config_compute_edit_info_is_used() {
-        let config = loaded(json!({
-            "computeEditInfo": true,
-            "rules": { "color-hex-length": "short" }
-        }));
-        let linted = super::lint_source(
-            "a { color: #ffffff; }",
-            None,
-            &config,
-            LintSettings::default(),
-        );
-        assert_eq!(linted.edit_infos.len(), 1);
-        assert!(linted.edit_infos[0].is_some());
-    }
-
-    #[test]
-    fn short_hash_matches_stylelint() {
-        // Expected cache-key hashes.
-        assert_eq!(super::short_hash("abc"), "ungWv48Bz-");
-        assert_eq!(super::short_hash(""), "47DEQpj8HB");
-        assert_eq!(super::short_hash("hello"), "LPJNul-wow");
-    }
-
-    #[test]
-    fn invalid_cache_strategy_is_rejected_like_stylelint() {
-        let dir = TempDir::new("cache-strategy");
-        let error = super::FileCache::new(None, "foo", &dir.0).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "\"foo\" cache strategy is unsupported. Specify either \"metadata\" or \"content\""
-        );
-    }
-
-    #[test]
-    fn cache_reuses_clean_files_and_drops_files_with_warnings() {
-        let dir = TempDir::new("cache-basic");
-        let clean = dir.write("clean.css", b"a { color: red; }");
-        let bad = dir.write("bad.css", b"a {}");
-        let config = loaded(json!({"rules": {"block-no-empty": true}}));
-        let inputs = vec![(clean, 0), (bad, 0)];
-        let settings = LintSettings::default();
-        let mut cache = super::FileCache::new(None, "metadata", &dir.0).unwrap();
-        let first =
-            super::lint_files_cached(&inputs, &[config], settings, &mut cache, true).unwrap();
-        assert_eq!(first.len(), 2);
-        assert!(!first[0].as_ref().unwrap().cached);
-        assert!(!first[1].as_ref().unwrap().cached);
-        assert!(!first[1].as_ref().unwrap().warnings.is_empty());
-        let cache_text = std::fs::read_to_string(dir.0.join(".oxstylecache")).unwrap();
-        assert!(cache_text.contains("clean.css"), "{cache_text}");
-        assert!(!cache_text.contains("bad.css"), "{cache_text}");
-
-        let config = loaded(json!({"rules": {"block-no-empty": true}}));
-        let mut cache = super::FileCache::new(None, "metadata", &dir.0).unwrap();
-        let second =
-            super::lint_files_cached(&inputs, &[config], settings, &mut cache, true).unwrap();
-        assert!(second[0].as_ref().unwrap().cached);
-        assert!(!second[1].as_ref().unwrap().cached);
-    }
-
-    #[test]
-    fn cache_directory_location_uses_the_cwd_hash() {
-        let dir = TempDir::new("cache-dir");
-        let cache_dir = dir.0.join("cache");
-        fs::create_dir_all(&cache_dir).unwrap();
-        let cache = super::FileCache::new(
-            Some(cache_dir.to_string_lossy().as_ref()),
-            "metadata",
-            &dir.0,
-        )
-        .unwrap();
-        let expected = cache_dir.join(format!(
-            ".oxstylecache_{}",
-            super::short_hash(&dir.0.to_string_lossy())
-        ));
-        assert_eq!(cache.cache_file, expected);
-
-        let trailing = format!(
-            "{}{}",
-            dir.0.join("other").display(),
-            std::path::MAIN_SEPARATOR
-        );
-        let cache = super::FileCache::new(Some(&trailing), "metadata", &dir.0).unwrap();
-        assert_eq!(
-            cache.cache_file,
-            dir.0.join("other").join(format!(
-                ".oxstylecache_{}",
-                super::short_hash(&dir.0.to_string_lossy())
-            ))
-        );
-    }
-
-    #[test]
-    fn content_strategy_rehashes_only_changed_content() {
-        let dir = TempDir::new("cache-content");
-        let file = dir.write("a.css", b"a { color: red; }");
-        let mut cache = super::FileCache::new(None, "content", &dir.0).unwrap();
-        assert!(cache.has_file_changed(&file, "config"));
-        cache.reconcile();
-        let mut cache = super::FileCache::new(None, "content", &dir.0).unwrap();
-        assert!(!cache.has_file_changed(&file, "config"));
-        fs::write(&file, b"a { color: blue; }").unwrap();
-        let mut cache = super::FileCache::new(None, "content", &dir.0).unwrap();
-        assert!(cache.has_file_changed(&file, "config"));
-    }
-
-    #[test]
-    fn config_changes_invalidate_cached_files() {
-        let dir = TempDir::new("cache-config");
-        let file = dir.write("a.css", b"a { color: red; }");
-        let inputs = vec![(file, 0)];
-        let config = loaded(json!({"rules": {"block-no-empty": true}}));
-        let mut cache = super::FileCache::new(None, "metadata", &dir.0).unwrap();
-        let first = super::lint_files_cached(
-            &inputs,
-            &[config],
-            LintSettings::default(),
-            &mut cache,
-            true,
-        )
-        .unwrap();
-        assert!(!first[0].as_ref().unwrap().cached);
-
-        let changed = loaded(json!({"rules": {"block-no-empty": false}}));
-        let mut cache = super::FileCache::new(None, "metadata", &dir.0).unwrap();
-        let second = super::lint_files_cached(
-            &inputs,
-            &[changed],
-            LintSettings::default(),
-            &mut cache,
-            true,
-        )
-        .unwrap();
-        assert!(!second[0].as_ref().unwrap().cached);
-    }
-
-    #[test]
-    fn disabling_cache_removes_the_cache_file() {
-        let dir = TempDir::new("cache-disable");
-        let clean = dir.write("clean.css", b"a { color: red; }");
-        let config = loaded(json!({"rules": {"block-no-empty": true}}));
-        let inputs = vec![(clean, 0)];
-        let mut cache = super::FileCache::new(None, "metadata", &dir.0).unwrap();
-        let _ = super::lint_files_cached(
-            &inputs,
-            &[config],
-            LintSettings::default(),
-            &mut cache,
-            true,
-        )
-        .unwrap();
-        assert!(dir.0.join(".oxstylecache").exists());
-        let config = loaded(json!({"rules": {"block-no-empty": true}}));
-        let mut cache = super::FileCache::new(None, "metadata", &dir.0).unwrap();
-        let _ = super::lint_files_cached(
-            &inputs,
-            &[config],
-            LintSettings::default(),
-            &mut cache,
-            false,
-        )
-        .unwrap();
-        assert!(!dir.0.join(".oxstylecache").exists());
     }
 
     // ---- SourceText -------------------------------------------------------------------
@@ -1460,6 +742,60 @@ mod tests {
         };
         let linted = lint_source(SOURCE, None, &short_hex(), settings);
         assert_eq!(linted.edit_infos.len(), linted.warnings.len());
+        assert!(linted.edit_infos[0].is_some());
+    }
+
+    #[test]
+    fn config_fix_and_quiet_apply_without_cli_flags() {
+        let config = loaded(json!({
+            "fix": true,
+            "rules": { "color-hex-length": "short" }
+        }));
+        let linted = super::lint_source(
+            "a { color: #ffffff; }",
+            None,
+            &config,
+            LintSettings::default(),
+        );
+        assert!(linted.autofixed);
+        assert_eq!(linted.fixed.as_deref(), Some("a { color: #fff; }"));
+
+        let config = loaded(json!({
+            "quiet": true,
+            "defaultSeverity": "warning",
+            "rules": { "block-no-empty": true }
+        }));
+        let linted = super::lint_source("a {}", None, &config, LintSettings::default());
+        assert!(linted.warnings.is_empty(), "{:?}", linted.warnings);
+    }
+
+    #[test]
+    fn lax_fix_marks_safe_parse_repairs_as_autofixed() {
+        let config = loaded(json!({ "rules": { "length-zero-no-unit": true } }));
+        let linted = super::lint_source("a { top: 0px } a {", None, &config, fixing());
+        assert!(linted.autofixed);
+        assert_eq!(linted.fixed.as_deref(), Some("a { top: 0 } a {}"));
+        assert!(linted.warnings.is_empty());
+
+        let linted = super::lint_source("// comment", None, &config, fixing());
+        assert!(!linted.autofixed);
+        assert_eq!(linted.fixed.as_deref(), Some("// comment"));
+        assert!(linted.warnings.is_empty());
+    }
+
+    #[test]
+    fn config_compute_edit_info_is_used() {
+        let config = loaded(json!({
+            "computeEditInfo": true,
+            "rules": { "color-hex-length": "short" }
+        }));
+        let linted = super::lint_source(
+            "a { color: #ffffff; }",
+            None,
+            &config,
+            LintSettings::default(),
+        );
+        assert_eq!(linted.edit_infos.len(), 1);
         assert!(linted.edit_infos[0].is_some());
     }
 
