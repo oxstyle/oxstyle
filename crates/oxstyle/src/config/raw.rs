@@ -22,7 +22,10 @@ use super::{
 };
 use crate::{
     diagnostic::{DiagnosticCode, Issue, Remediation, Severity},
-    lint::{DisableReportSetting, LanguageOptions, LintOptions, LintPatch},
+    lint::{
+        DisableReportSetting, LanguageOptions, LintOptions, LintPatch,
+        options::DirectionalityOptions,
+    },
     rules::{RuleSetting, RuleSettings, parse_rule_setting, parse_severity, validate_setting},
     utils::{
         rule_options::{Matcher, Matchers},
@@ -338,7 +341,7 @@ fn sorted_keys(table: Table) -> Vec<String> {
     keys
 }
 
-fn directionality_error(options: &LanguageOptions) -> Option<String> {
+fn directionality_error(directionality: &DirectionalityOptions) -> Option<String> {
     const VALID: &[&str] = &[
         "top-to-bottom",
         "bottom-to-top",
@@ -346,7 +349,6 @@ fn directionality_error(options: &LanguageOptions) -> Option<String> {
         "right-to-left",
     ];
     let is_horizontal = |direction: &str| matches!(direction, "left-to-right" | "right-to-left");
-    let directionality = &options.directionality;
     let (Some(block), Some(inline)) = (
         directionality.block.as_deref(),
         directionality.inline.as_deref(),
@@ -727,15 +729,19 @@ impl Scope {
                 Issue::error("", message).with_code(DiagnosticCode::ConfigLanguageOptions),
             );
         }
-        let options: Option<LanguageOptions> = serde_json::from_value(value).ok();
-        if let Some(options) = &options
-            && let Some(message) = directionality_error(options)
+        let directionality = value
+            .get("directionality")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<DirectionalityOptions>(value).ok());
+        if let Some(directionality) = &directionality
+            && let Some(message) = directionality_error(directionality)
         {
             self.push_at(
                 "languageOptions.directionality",
                 Issue::error("", message).with_code(DiagnosticCode::ConfigLanguageOptions),
             );
         }
+        let options: Option<LanguageOptions> = serde_json::from_value(value).ok();
         if !shape_ok {
             return None;
         }
@@ -2182,6 +2188,27 @@ mod tests {
                 .iter()
                 .any(|error| error.starts_with("languageOptions.directionality:")),
             "{block_errors:?}"
+        );
+
+        let (_, issues) = parse(json!({
+            "languageOptions": {
+                "syntax": { "atRules": { "theme": { "prelude": 1 } } },
+                "directionality": { "block": "top-to-bottom", "inline": "bottom-to-top" }
+            }
+        }));
+        let combined_errors = errors(&issues);
+        assert!(
+            combined_errors
+                .iter()
+                .any(|error| error.starts_with("languageOptions.syntax.atRules.theme.prelude:")),
+            "{combined_errors:?}"
+        );
+        assert!(
+            combined_errors
+                .iter()
+                .any(|error| error.starts_with("languageOptions.directionality:")
+                    && error.contains("must be on perpendicular axes")),
+            "{combined_errors:?}"
         );
 
         let (_, issues) = parse(json!({
