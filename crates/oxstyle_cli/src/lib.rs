@@ -23,6 +23,7 @@ use oxstyle::{
     CONFIG_FILE_NAMES, ConfigPool, Ignores, LintFlags, LintPatch, LintSettings, ProjectError,
     RuleOverride, RuleOverrideAction, RuleTiming, RunCache, RunConfig, RunConfigIssue, RunFile,
     RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest, SourceText, UsageError, absolute,
+    diagnostic::Severity,
     file_kind::syntax_from_name,
     rules::{RuleCategory, all_rules},
     runner::FixMode,
@@ -89,6 +90,22 @@ enum DebugOption {
     Files,
     /// Collect per-rule execution timings.
     Timings,
+}
+
+/// Value of `--report-disable-severity <SEVERITY>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum ReportSeverityArg {
+    Error,
+    Warning,
+}
+
+impl From<ReportSeverityArg> for Severity {
+    fn from(arg: ReportSeverityArg) -> Self {
+        match arg {
+            ReportSeverityArg::Error => Self::Error,
+            ReportSeverityArg::Warning => Self::Warning,
+        }
+    }
 }
 
 /// Values accepted by `--no-ignore[=<KINDS>]`.
@@ -347,6 +364,14 @@ struct Cli {
 
     #[arg(
         long,
+        value_name = "SEVERITY",
+        value_enum,
+        help = "Severity of reported disable comments: error or warning (overrides configured report severity)"
+    )]
+    report_disable_severity: Option<ReportSeverityArg>,
+
+    #[arg(
+        long,
         value_name = "RULE",
         num_args = 0..=1,
         require_equals = true,
@@ -482,6 +507,7 @@ fn cli_patch(cli: &Cli) -> LintPatch {
         report_invalid_scope_disables: cli.report_invalid_scope_disables.then_some(true),
         report_descriptionless_disables: cli.report_descriptionless_disables.then_some(true),
         report_unscoped_disables: cli.report_unscoped_disables.then_some(true),
+        report_disable_severity: cli.report_disable_severity.map(Severity::from),
         compute_edit_info: cli.compute_edit_info.then_some(true),
     }
     .patch();
