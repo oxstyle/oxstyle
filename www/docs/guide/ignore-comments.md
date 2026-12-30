@@ -112,7 +112,16 @@ Options objects accept `except` (rule names or patterns) and `severity` (`"error
 
 The inverted form `[false, { except: [...] }]` enables reporting only for the rules matched by `except`.
 
-The `report*Disables` options are also available on `LinterOptions` in the Node API and as LSP settings.
+On the CLI, `--report-disable-severity error|warning` overrides the severity of every enabled report check for that run:
+
+```sh
+npx oxstyle --report-needless-disables --report-disable-severity warning "src/**/*.css"
+npx oxstyle --report-disable-severity error "src/**/*.css"
+```
+
+The precedence is CLI `--report-disable-severity` > config `severity` > config `defaultSeverity` > `error`. The flag never enables a report check by itself. When a check is enabled in config, the flag keeps its `enabled` state and `except` list; a CLI report flag such as `--report-needless-disables` still replaces that check's config setting as a whole. Invalid or missing severity values exit `64`. Warning-severity reports are hidden by `--quiet` and make `--deny-warnings` or `--max-warnings` exit `2`.
+
+The boolean report flags are also available on `LinterOptions` in the Node API and as LSP settings. Those APIs do not add a separate severity option: set `severity` in the config-file form, or use the CLI flag for a run. See the [CLI reference](/guide/cli#disable-report-severity).
 
 ## Per-rule disable reporting
 

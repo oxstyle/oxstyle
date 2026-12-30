@@ -650,7 +650,9 @@ impl CssRule for DeclarationBlockNoDuplicateProperties {
         let source = ctx.source;
         let bytes = source.as_bytes();
         let len = bytes.len();
-        let mut blocks: Vec<BlockState<'a>> = Vec::new();
+        let brace_count = memchr::memchr_iter(b'{', bytes).count();
+        let mut blocks: Vec<BlockState<'a>> =
+            Vec::with_capacity(brace_count + usize::from(ctx.inline_style_root()));
         let mut stack: Vec<usize> = Vec::new();
         if ctx.inline_style_root() {
             blocks.push(BlockState::new_root());
