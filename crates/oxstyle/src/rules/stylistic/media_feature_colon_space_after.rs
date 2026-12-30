@@ -20,6 +20,8 @@ use super::common::{
 };
 use crate::{context::LintContext, diagnostic::Fix, rules::CssRule};
 
+pub(super) use crate::utils::is_css_whitespace_byte;
+
 crate::define_oxstyle_rule! {
     /// Require a single space or disallow whitespace after the colon in media features.
     ///
@@ -397,10 +399,6 @@ fn skip_escape_token(source: &str, pos: usize) -> usize {
         let ch = source[i..].chars().next().unwrap_or('\u{FFFD}');
         i + ch.len_utf8()
     }
-}
-
-pub(super) fn is_css_whitespace_byte(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 pub(super) fn whitespace_run_end(source: &str, mut i: usize) -> usize {

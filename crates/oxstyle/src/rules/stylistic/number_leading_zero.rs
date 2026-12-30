@@ -10,7 +10,15 @@ use oxc_css_parser::{Span, Syntax};
 use serde_json::Value;
 
 use super::common::{NodeKind, point, report_charset_warning, span, tree};
-use crate::{context::LintContext, diagnostic::Fix, rules::CssRule};
+use crate::{
+    context::LintContext,
+    diagnostic::Fix,
+    rules::CssRule,
+    utils::{
+        is_css_ident_start_or_escape, is_css_whitespace_byte, skip_line_comment_breaks_bounded,
+        skip_string_bounded,
+    },
+};
 
 crate::define_oxstyle_rule! {
     /// Require or disallow a leading zero for fractional numbers less than 1.
@@ -125,13 +133,9 @@ impl CssRule for StylisticNumberLeadingZero {
 
 crate::impl_rule_runner!(StylisticNumberLeadingZero, run_once);
 
-pub(super) fn is_css_whitespace(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
-}
-
 /// Characters that end a `postcss-value-parser` word outside `calc()`.
 fn is_value_word_delimiter(b: u8) -> bool {
-    is_css_whitespace(b) || matches!(b, b'"' | b'\'' | b'(' | b')' | b',' | b'/' | b':')
+    is_css_whitespace_byte(b) || matches!(b, b'"' | b'\'' | b'(' | b')' | b',' | b'/' | b':')
 }
 
 /// Finds the first `(?:\D|^)(\.\d+)` match in a word, returning the dot and fraction lengths.
@@ -256,7 +260,7 @@ fn read_identifier_char(text: &str, index: usize, end: usize) -> Option<(char, u
         if j < end {
             if bytes[j] == b'\r' && j + 1 < end && bytes[j + 1] == b'\n' {
                 j += 2;
-            } else if is_css_whitespace(bytes[j]) {
+            } else if is_css_whitespace_byte(bytes[j]) {
                 j += 1;
             }
         }
@@ -297,7 +301,7 @@ fn match_url_call(text: &str, start: usize, end: usize) -> Option<UrlCall> {
     }
     let open = i;
     let mut j = open + 1;
-    while j < end && is_css_whitespace(bytes[j]) {
+    while j < end && is_css_whitespace_byte(bytes[j]) {
         j += 1;
     }
     let quoted = j < end && matches!(bytes[j], b'"' | b'\'');
@@ -351,28 +355,6 @@ fn find_matching_close(text: &str, open: usize, end: usize) -> usize {
     end
 }
 
-/// Skips a quoted string, honoring backslash escapes, to its closing quote or the limit.
-fn skip_string(text: &str, start: usize, end: usize) -> usize {
-    let bytes = text.as_bytes();
-    let quote = bytes[start];
-    let mut i = start + 1;
-    while i < end {
-        if bytes[i] == b'\\' {
-            i = (i + 2).min(end);
-            continue;
-        }
-        if bytes[i] == quote {
-            return i + 1;
-        }
-        i += 1;
-    }
-    end
-}
-
-fn is_ident_start_byte(b: u8) -> bool {
-    b.is_ascii_alphabetic() || matches!(b, b'_' | b'-' | b'\\') || b >= 0x80
-}
-
 /// Skips a CSS escape as part of a word (hex digits plus one optional whitespace character,
 /// or one escaped code point).
 fn skip_css_escape(text: &str, index: usize, end: usize) -> usize {
@@ -394,7 +376,7 @@ fn skip_css_escape(text: &str, index: usize, end: usize) -> usize {
         if j < end {
             if bytes[j] == b'\r' && j + 1 < end && bytes[j + 1] == b'\n' {
                 j += 2;
-            } else if is_css_whitespace(bytes[j]) {
+            } else if is_css_whitespace_byte(bytes[j]) {
                 j += 1;
             }
         }
@@ -407,20 +389,6 @@ fn skip_css_escape(text: &str, index: usize, end: usize) -> usize {
     (next + ch_len).min(end)
 }
 
-/// End of a `//` comment: line feed or carriage return, plus form feed under SCSS.
-fn inline_comment_end(syntax: Syntax, text: &str, start: usize, end: usize) -> usize {
-    let bytes = text.as_bytes();
-    let mut i = start + 2;
-    while i < end {
-        let b = bytes[i];
-        if b == b'\n' || b == b'\r' || (syntax == Syntax::Scss && b == 0x0c) {
-            return i;
-        }
-        i += 1;
-    }
-    end
-}
-
 /// Finds a bare `url(` inside an inline comment and returns the index behind its closing `)`.
 ///
 /// `postcss-value-parser` does not understand comments, so a `url(` in a `//` comment still
@@ -430,7 +398,7 @@ fn url_in_inline_comment(text: &str, start: usize, end: usize) -> Option<usize> 
     let mut i = start;
     while i < end {
         let b = text.as_bytes()[i];
-        if is_ident_start_byte(b)
+        if is_css_ident_start_or_escape(b)
             && let Some(call) = match_url_call(text, i, end)
         {
             if !call.quoted {
@@ -473,7 +441,8 @@ pub(super) fn number_words(text: &str, syntax: Syntax) -> Vec<(usize, usize)> {
         }
         if syntax != Syntax::Css && b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
             flush(&mut word_start, i, &mut words);
-            let comment_end = inline_comment_end(syntax, text, i, len);
+            let comment_end =
+                skip_line_comment_breaks_bounded(bytes, i, len, syntax == Syntax::Scss);
             // A bare address opened in the comment text extends past the line break.
             if let Some(after_url) = url_in_inline_comment(text, i + 2, comment_end) {
                 i = after_url.max(comment_end);
@@ -484,10 +453,10 @@ pub(super) fn number_words(text: &str, syntax: Syntax) -> Vec<(usize, usize)> {
         }
         if b == b'"' || b == b'\'' {
             flush(&mut word_start, i, &mut words);
-            i = skip_string(text, i, len);
+            i = skip_string_bounded(bytes, i, len);
             continue;
         }
-        if is_ident_start_byte(b)
+        if is_css_ident_start_or_escape(b)
             && let Some(call) = match_url_call(text, i, len)
         {
             flush(&mut word_start, i, &mut words);

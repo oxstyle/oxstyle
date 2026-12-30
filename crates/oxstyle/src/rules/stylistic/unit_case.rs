@@ -19,7 +19,11 @@ use serde_json::Value;
 use super::common::{NodeKind, recase_ascii, report_charset_warning, span, tree};
 use crate::{context::LintContext, diagnostic::Fix, rules::CssRule};
 
-use crate::utils::{ends_with_escape, find_string_end, read_css_ident, read_escape_bytes};
+use crate::utils::{
+    ends_with_escape, find_string_end, is_css_ident_char, is_css_ident_start_or_escape,
+    read_css_ident, read_escape_bytes, skip_block_comment_bounded,
+    skip_line_comment_breaks_bounded,
+};
 
 crate::define_oxstyle_rule! {
     /// Specify lowercase or uppercase for units.
@@ -210,11 +214,11 @@ fn scan_unit_region(
         }
         let b = bytes[i];
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i = skip_block_comment(bytes, i, len);
+            i = skip_block_comment_bounded(bytes, i, len);
             continue;
         }
         if spells_inline && b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-            let comment_end = skip_line_comment(bytes, i, len, ends_on_form_feed);
+            let comment_end = skip_line_comment_breaks_bounded(bytes, i, len, ends_on_form_feed);
             // An address opened inside the comment text reaches past the break
             // that closes the comment and is passed over whole.
             let mut skipped = None;
@@ -240,7 +244,7 @@ fn scan_unit_region(
         }
         // Try a function name (url() or otherwise); `-` may start a negative number.
         if b != b'-'
-            && is_ident_start(b)
+            && is_css_ident_start_or_escape(b)
             && !preceded_by_name(bytes, i)
             && !ends_interpolation(&interpolations, i)
             && let Some((name_end, resolved)) = read_css_ident(bytes, i, len)
@@ -297,7 +301,7 @@ fn scan_unit_region(
                     }
                     break;
                 }
-                if is_ident_char(bytes[j]) {
+                if is_css_ident_char(bytes[j]) {
                     j += 1;
                     continue;
                 }
@@ -306,7 +310,7 @@ fn scan_unit_region(
             i = j.max(i + 1);
             continue;
         }
-        if is_ident_start(b) {
+        if is_css_ident_start_or_escape(b) {
             if let Some((end, _)) = read_css_ident(bytes, i, len) {
                 i = end.max(i + 1);
                 continue;
@@ -333,7 +337,7 @@ fn collect_interpolations(text: &str, syntax: oxc_css_parser::Syntax) -> Vec<Ran
     let mut i = 0usize;
     while i < len {
         if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            let end = skip_block_comment(bytes, i, len);
+            let end = skip_block_comment_bounded(bytes, i, len);
             for b in &mut code[i..end] {
                 if !matches!(*b, b'\n' | b'\r') {
                     *b = b' ';
@@ -343,7 +347,7 @@ fn collect_interpolations(text: &str, syntax: oxc_css_parser::Syntax) -> Vec<Ran
             continue;
         }
         if spells_inline && bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-            let end = skip_line_comment(bytes, i, len, ends_on_form_feed);
+            let end = skip_line_comment_breaks_bounded(bytes, i, len, ends_on_form_feed);
             for b in &mut code[i..end] {
                 if !matches!(*b, b'\n' | b'\r') {
                     *b = b' ';
@@ -497,14 +501,6 @@ fn find_url_in_comment(bytes: &[u8], from: usize, end: usize) -> Option<usize> {
     None
 }
 
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || matches!(b, b'_' | b'-' | b'\\') || b >= 0x80
-}
-
-fn is_ident_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-') || b >= 0x80
-}
-
 fn preceded_by_name(bytes: &[u8], i: usize) -> bool {
     if i == 0 {
         return false;
@@ -656,7 +652,7 @@ fn parse_unit(
             pos = end;
             continue;
         }
-        if is_ident_char(b) {
+        if is_css_ident_char(b) {
             let ch_len = if b < 0x80 {
                 1
             } else {
@@ -721,29 +717,6 @@ fn find_matching_paren(bytes: &[u8], open: usize, len: usize) -> Option<usize> {
         i += 1;
     }
     None
-}
-
-fn skip_block_comment(bytes: &[u8], i: usize, len: usize) -> usize {
-    let mut j = i + 2;
-    while j + 1 < len {
-        if bytes[j] == b'*' && bytes[j + 1] == b'/' {
-            return j + 2;
-        }
-        j += 1;
-    }
-    len
-}
-
-fn skip_line_comment(bytes: &[u8], i: usize, len: usize, form_feed: bool) -> usize {
-    let mut j = i + 2;
-    while j < len {
-        let b = bytes[j];
-        if b == b'\n' || b == b'\r' || (form_feed && b == 0x0c) {
-            break;
-        }
-        j += 1;
-    }
-    j
 }
 
 crate::impl_rule_runner!(StylisticUnitCase, run_once);

@@ -43,6 +43,7 @@ pub(super) fn line_comment_end(
     start: usize,
     limit: usize,
 ) -> Option<usize> {
+    let limit = limit.min(bytes.len());
     if pos + 1 >= limit || bytes[pos] != b'/' || bytes[pos + 1] != b'/' {
         return None;
     }
@@ -80,22 +81,50 @@ pub fn skip_block_comment_bounded(bytes: &[u8], pos: usize, limit: usize) -> usi
 }
 
 /// Skips a `// ...` single-line comment starting at `pos` within `..limit`.
-/// Returns the index of the terminating line break, or `limit`.
+/// Returns the index of the terminating line feed, or `limit`.
 #[inline]
 #[must_use]
-pub fn skip_line_comment_bounded(bytes: &[u8], mut pos: usize, limit: usize) -> usize {
-    pos = (pos + 2).min(limit);
+pub fn skip_line_comment_bounded(bytes: &[u8], pos: usize, limit: usize) -> usize {
+    let limit = limit.min(bytes.len());
+    let mut pos = pos.saturating_add(2).min(limit);
     while pos < limit && bytes[pos] != b'\n' {
         pos += 1;
     }
     pos
 }
 
+/// Skips a `// ...` single-line comment starting at `pos` within `..limit`,
+/// ending at a line feed, a carriage return, or (when `form_feed` is set) a form feed.
+/// Returns the index of the terminating break, or `limit`.
+#[inline]
+#[must_use]
+pub fn skip_line_comment_breaks_bounded(
+    bytes: &[u8],
+    pos: usize,
+    limit: usize,
+    form_feed: bool,
+) -> usize {
+    let limit = limit.min(bytes.len());
+    let mut pos = pos.saturating_add(2).min(limit);
+    while pos < limit {
+        let b = bytes[pos];
+        if b == b'\n' || b == b'\r' || (form_feed && b == FORM_FEED) {
+            return pos;
+        }
+        pos += 1;
+    }
+    limit
+}
+
 /// Skips a quoted string literal starting at `pos` within `..limit`.
 #[inline]
 #[must_use]
 pub fn skip_string_bounded(bytes: &[u8], pos: usize, limit: usize) -> usize {
-    skip_quoted(&bytes[..limit.min(bytes.len())], pos)
+    let limit = limit.min(bytes.len());
+    if pos >= limit {
+        return limit;
+    }
+    skip_quoted(&bytes[..limit], pos)
 }
 
 /// If `pos` starts a block comment (`/*`), a line comment (`//`, unless it follows
@@ -109,6 +138,9 @@ pub fn skip_comment_or_string_bounded(
     start: usize,
     limit: usize,
 ) -> Option<usize> {
+    if pos >= limit.min(bytes.len()) {
+        return None;
+    }
     match bytes[pos] {
         b'/' => skip_any_comment(bytes, pos, start, limit),
         b'"' | b'\'' => Some(skip_string_bounded(bytes, pos, limit)),
@@ -309,6 +341,13 @@ pub(super) fn trim_trailing_ws_and_comments(mut s: &str) -> &str {
 #[must_use]
 pub const fn is_css_ident_start(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_' || b == b'-' || b >= 0x80
+}
+
+/// Returns `true` if `b` can start a CSS identifier, including a backslash escape.
+#[inline]
+#[must_use]
+pub const fn is_css_ident_start_or_escape(b: u8) -> bool {
+    is_css_ident_start(b) || b == b'\\'
 }
 
 /// Returns `true` if `b` can continue a CSS identifier.
@@ -631,6 +670,30 @@ mod tests {
     }
 
     #[test]
+    fn line_comment_breaks_handle_cr_and_optional_form_feed() {
+        let cases: &[(&[u8], usize, usize, bool, usize)] = &[
+            (b"// a\nb", 0, 6, false, 4),
+            (b"// a\r\nb", 0, 7, false, 4),
+            (b"// a\x0cb", 0, 6, false, 6),
+            (b"// a\x0cb", 0, 6, true, 4),
+            (b"// a", 0, 4, true, 4),
+            (b"x// a\r", 1, 99, false, 5),
+            (b"x// a\r", 99, 99, false, 6),
+        ];
+        for &(bytes, pos, limit, form_feed, expected) in cases {
+            assert_eq!(
+                skip_line_comment_breaks_bounded(bytes, pos, limit, form_feed),
+                expected,
+                "{bytes:?} at {pos} (form_feed={form_feed})"
+            );
+        }
+        assert_eq!(skip_line_comment_bounded(b"// a\rb", 0, 99), 6);
+        assert_eq!(skip_string_bounded(b"\"a", 10, 99), 2);
+        assert_eq!(skip_string_bounded(b"\"a", 2, 99), 2);
+        assert_eq!(skip_comment_or_string_bounded(b"a", 5, 0, 1), None);
+    }
+
+    #[test]
     fn trailing_whitespace_and_comments_are_trimmed() {
         assert_eq!(trim_trailing_ws_and_comments("a /* x */ "), "a");
         assert_eq!(trim_trailing_ws_and_comments("a/*1*//*2*/"), "a");
@@ -642,9 +705,12 @@ mod tests {
     fn identifier_predicates() {
         for b in [b'a', b'Z', b'_', b'-', 0xC3] {
             assert!(is_css_ident_start(b), "{b}");
+            assert!(is_css_ident_start_or_escape(b), "{b}");
         }
+        assert!(is_css_ident_start_or_escape(b'\\'));
         for b in [b'0', b'9'] {
             assert!(!is_css_ident_start(b));
+            assert!(!is_css_ident_start_or_escape(b));
             assert!(is_css_ident_char(b));
         }
         for b in [b'.', b'#', b'$', b'@', b'\\', b'x', b'5'] {

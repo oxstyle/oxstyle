@@ -20,7 +20,10 @@ use serde_json::Value;
 use super::common::{point, report_charset_warning, span};
 use crate::{context::LintContext, diagnostic::Fix, rules::CssRule};
 
-use crate::utils::{ends_with_escape, find_string_end};
+use crate::utils::{
+    ends_with_escape, find_string_end, is_css_whitespace_byte, skip_block_comment_bounded,
+    skip_line_comment_breaks_bounded,
+};
 
 crate::define_oxstyle_rule! {
     /// Disallow end-of-line whitespace.
@@ -177,7 +180,7 @@ impl CssRule for StylisticNoEolWhitespace {
             }
             if self.ignore_empty_lines {
                 let before_last = &bytes[line_start..last];
-                if before_last.iter().all(|&b| is_css_whitespace(b)) {
+                if before_last.iter().all(|&b| is_css_whitespace_byte(b)) {
                     return;
                 }
             }
@@ -215,10 +218,6 @@ impl CssRule for StylisticNoEolWhitespace {
             );
         }
     }
-}
-
-fn is_css_whitespace(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 /// Whether `index` is preceded by an odd number of backslashes.
@@ -287,22 +286,15 @@ fn find_comment_spans(bytes: &[u8], syntax: oxc_css_parser::Syntax) -> Vec<Range
             continue;
         }
         if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            let end = skip_block_comment(bytes, i, len);
+            let end = skip_block_comment_bounded(bytes, i, len);
             spans.push(Range { start: i, end });
             i = end;
             continue;
         }
         if spells_inline && bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-            let mut j = i + 2;
-            while j < len {
-                let b = bytes[j];
-                if b == b'\n' || b == b'\r' || (ends_on_form_feed && b == 0x0c) {
-                    break;
-                }
-                j += 1;
-            }
-            spans.push(Range { start: i, end: j });
-            i = j;
+            let end = skip_line_comment_breaks_bounded(bytes, i, len, ends_on_form_feed);
+            spans.push(Range { start: i, end });
+            i = end;
             continue;
         }
         i += 1;
@@ -416,17 +408,6 @@ fn find_string_spans(
         i += 1;
     }
     spans
-}
-
-fn skip_block_comment(bytes: &[u8], i: usize, len: usize) -> usize {
-    let mut j = i + 2;
-    while j + 1 < len {
-        if bytes[j] == b'*' && bytes[j + 1] == b'/' {
-            return j + 2;
-        }
-        j += 1;
-    }
-    len
 }
 
 fn preceded_by_ident(byte: Option<u8>) -> bool {

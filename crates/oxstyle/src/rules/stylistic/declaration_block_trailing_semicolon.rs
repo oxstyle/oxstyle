@@ -14,6 +14,7 @@ use crate::{
     context::LintContext,
     diagnostic::{Edit, Fix},
     rules::CssRule,
+    utils::is_whitespace as is_css_whitespace_char,
 };
 
 crate::define_oxstyle_rule! {
@@ -559,10 +560,6 @@ fn after_char_index(source: &str, mut index: usize) -> usize {
         index += 1;
     }
     index
-}
-
-fn is_css_whitespace_char(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c')
 }
 
 fn find_backslash_before_comment(raw: &str) -> Option<usize> {

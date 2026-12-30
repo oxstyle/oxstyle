@@ -567,6 +567,13 @@ pub fn is_whitespace(c: char) -> bool {
     matches!(c, ' ' | '\n' | '\t' | '\r' | '\x0c')
 }
 
+/// Returns `true` if `b` is a CSS whitespace byte (`' '`, `'\n'`, `'\t'`, `'\r'`, or form feed).
+#[inline]
+#[must_use]
+pub const fn is_css_whitespace_byte(b: u8) -> bool {
+    matches!(b, b' ' | b'\n' | b'\t' | b'\r' | 0x0c)
+}
+
 /// Returns `true` if `input` contains only CSS whitespace characters.
 #[inline]
 #[must_use]
@@ -1080,6 +1087,16 @@ mod tests {
         }
         for c in ['a', '\x0b', '\u{a0}', '\u{2003}', '\0', '.'] {
             assert!(!is_whitespace(c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn is_css_whitespace_byte_cases() {
+        for b in [b' ', b'\n', b'\t', b'\r', 0x0c] {
+            assert!(is_css_whitespace_byte(b), "{b:?}");
+        }
+        for b in [b'a', 0x0b, 0x00, b'.', 0x80] {
+            assert!(!is_css_whitespace_byte(b), "{b:?}");
         }
     }
 

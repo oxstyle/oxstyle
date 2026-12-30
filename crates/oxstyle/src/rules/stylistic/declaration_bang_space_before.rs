@@ -234,7 +234,7 @@ pub(super) fn bang_positions(
 }
 
 fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'\\') || b >= 0x80
+    crate::utils::is_css_ident_char(b) || b == b'\\'
 }
 
 /// `url(` opens an address only when the name is not welded to a longer word.

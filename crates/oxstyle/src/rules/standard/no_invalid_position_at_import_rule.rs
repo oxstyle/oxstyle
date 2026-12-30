@@ -18,8 +18,9 @@ use std::borrow::Cow;
 use crate::{
     context::LintContext,
     utils::{
-        OptionMatcher, options_matches, parse_option_matchers, skip_block_comment_bounded,
-        skip_line_comment_bounded, skip_string_bounded,
+        OptionMatcher, has_scss_or_less_interpolation_opener, options_matches,
+        parse_option_matchers, skip_block_comment_bounded, skip_line_comment_bounded,
+        skip_string_bounded,
     },
 };
 use oxc_css_parser::ast::{AtRule, QualifiedRule, Statement, Stylesheet};
@@ -243,21 +244,16 @@ fn is_standard_syntax_rule(rule: &QualifiedRule<'_>, source: &str) -> bool {
     true
 }
 
-/// Returns `true` if `s` contains SCSS/Less/CSS-in-JS interpolation or variable syntax.
+/// Returns `true` if `s` contains a SCSS `$` variable or SCSS/Less interpolation.
 #[inline]
 #[must_use]
 fn has_interpolation(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if memchr::memchr(b'$', bytes).is_some() {
-        return true;
-    }
-    if memchr::memchr2(b'#', b'@', bytes).is_none() {
-        return false;
-    }
-    memchr::memmem::find(bytes, b"#{").is_some() || memchr::memmem::find(bytes, b"@{").is_some()
+    memchr::memchr(b'$', s.as_bytes()).is_some() || has_scss_or_less_interpolation_opener(s)
 }
 
 /// Strips `/* ... */` and `// ...` comments from `s`, preserving strings.
+///
+/// Unlike [`crate::utils::text::strip_comments`], this also removes line comments.
 #[must_use]
 fn strip_comments(s: &str) -> Cow<'_, str> {
     let bytes = s.as_bytes();

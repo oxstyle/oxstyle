@@ -20,7 +20,7 @@ use crate::{
     context::LintContext,
     diagnostic::Fix,
     rules::{CssRule, scss::common::NodeKind},
-    utils::{is_custom_property, line_break_runs},
+    utils::{is_css_whitespace_byte as is_css_ws, is_custom_property, line_break_runs},
 };
 
 type PendingTextReport = (usize, String, Option<(usize, usize, String)>);
@@ -70,10 +70,6 @@ crate::define_oxstyle_rule! {
         /// Maximum number of empty lines allowed between an adjacent pair of breaks.
         max: i64,
     }
-}
-
-fn is_css_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 fn skip_block_comment_end(text: &str, open: usize) -> usize {

@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::common::tree;
-use crate::{context::LintContext, rules::CssRule};
+use crate::{context::LintContext, rules::CssRule, utils::is_css_ident_char as is_ident_byte};
 
 crate::define_oxstyle_rule! {
     /// Require or disallow nesting of combinators in selectors.
@@ -226,10 +226,6 @@ fn find_chained(selector: &str) -> Option<(usize, usize, String, &'static str)> 
         first = false;
     }
     None
-}
-
-fn is_ident_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-') || byte >= 0x80
 }
 
 fn skip_balanced(bytes: &[u8], open: usize) -> usize {

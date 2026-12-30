@@ -57,10 +57,7 @@ pub(super) struct ScanResult {
 }
 
 /// CSS tokenizer whitespace (a vertical tab and no-break space are words).
-#[must_use]
-pub(super) fn is_css_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
-}
+pub(super) use crate::utils::is_css_whitespace_byte as is_css_ws;
 
 fn char_len_at(text: &str, i: usize) -> usize {
     text[i..].chars().next().map_or(1, char::len_utf8)

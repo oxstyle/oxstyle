@@ -30,6 +30,7 @@ use crate::{
     context::LintContext,
     diagnostic::Fix,
     rules::{CssRule, scss::common::Tree},
+    utils::is_css_whitespace_byte as is_css_whitespace,
 };
 
 /// How many extra levels lines inside parentheses ask for.
@@ -530,8 +531,7 @@ fn opens_a_comment_left_open(line: &str, inside: bool) -> bool {
 }
 
 fn is_css_whitespace_only(line: &str) -> bool {
-    line.bytes()
-        .all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
+    line.bytes().all(is_css_whitespace)
 }
 
 /// Reads the indentation of root-level lines the way upstream `rootLevelIndents` does.
@@ -683,10 +683,6 @@ fn root_base_indent_level(
     } else {
         new_base
     }
-}
-
-fn is_css_whitespace(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 fn has_line_break(text: &str) -> bool {

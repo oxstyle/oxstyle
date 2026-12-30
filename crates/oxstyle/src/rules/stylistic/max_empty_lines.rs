@@ -13,7 +13,12 @@ use super::common::{point, report_charset_warning, span};
 use super::function_comma_space_after::{reading_of, scan_comments_and_addresses};
 use super::function_max_empty_lines::bare_address_spans;
 use super::max_line_length::{AddressSpan, CommentReading, blank_comments, find_string_spans};
-use crate::{context::LintContext, diagnostic::Fix, rules::CssRule, utils::line_break_runs};
+use crate::{
+    context::LintContext,
+    diagnostic::Fix,
+    rules::CssRule,
+    utils::{is_css_whitespace_byte as is_css_ws_byte, line_break_runs},
+};
 
 crate::define_oxstyle_rule! {
     /// Limit the number of adjacent empty lines.
@@ -59,10 +64,6 @@ crate::define_oxstyle_rule! {
         /// Whether line breaks inside comments are skipped from warnings and fixes.
         ignore_comments: bool,
     }
-}
-
-fn is_css_ws_byte(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 fn break_slices(run: &str) -> Vec<&str> {
