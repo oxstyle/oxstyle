@@ -493,10 +493,22 @@ pub fn space_before_violation(source: &str, index: usize, always: bool) -> bool 
     }
 }
 
+/// Shared node storage for [`Tree`], kept as a `Vec` so building the tree never
+/// copies its nodes into a second allocation.
+pub struct NodeList<'a>(Vec<Node<'a>>);
+
+impl<'a> std::ops::Deref for NodeList<'a> {
+    type Target = [Node<'a>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 #[derive(Clone)]
 pub struct Tree<'a> {
     pub source: &'a str,
-    pub nodes: Arc<[Node<'a>]>,
+    pub nodes: Arc<NodeList<'a>>,
 }
 
 pub struct OperatorSite<'a> {
@@ -642,7 +654,7 @@ pub(super) fn build_tree_inner<'a>(ctx: &LintContext<'a>) -> Tree<'a> {
     );
     Tree {
         source,
-        nodes: Arc::from(nodes),
+        nodes: Arc::new(NodeList(nodes)),
     }
 }
 

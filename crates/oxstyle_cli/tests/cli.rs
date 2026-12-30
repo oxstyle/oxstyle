@@ -589,6 +589,287 @@ fn custom_syntax_sass_aliases_lint_indented_at_rules() {
 }
 
 #[test]
+fn disable_report_severity_parses_validates_and_formats_end_to_end() {
+    let dir = TempDir::new("disable-severity");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(
+        dir.path(),
+        "a.css",
+        "/* stylelint-disable block-no-empty */\na { color: red; }\n",
+    );
+
+    for args in [
+        &["--report-disable-severity", "loud", "a.css"][..],
+        &["--report-disable-severity"][..],
+    ] {
+        let output = run(dir.path(), args);
+        assert_eq!(output.status.code(), Some(64), "{args:?}");
+        let stderr = stderr_text(&output);
+        assert!(stderr.contains("--report-disable-severity"), "{stderr}");
+    }
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--report-needless-disables",
+            "--report-disable-severity",
+            "warning",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    let warnings = value[0]["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|warning| {
+            warning["rule"] == "--report-needless-disables" && warning["severity"] == "warning"
+        }),
+        "{warnings:?}"
+    );
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "checkstyle",
+            "--report-needless-disables",
+            "--report-disable-severity",
+            "warning",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let text = stderr_text(&output);
+    assert!(
+        text.contains("source=\"--report-needless-disables\""),
+        "{text}"
+    );
+    assert!(text.contains("severity=\"warning\""), "{text}");
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--report-needless-disables",
+            "--report-disable-severity",
+            "error",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    let warnings = value[0]["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|warning| {
+            warning["rule"] == "--report-needless-disables" && warning["severity"] == "error"
+        }),
+        "{warnings:?}"
+    );
+
+    let output = run(
+        dir.path(),
+        &["--formatter", "json", "--report-needless-disables", "a.css"],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(value[0]["warnings"][0]["severity"], "error");
+}
+
+#[test]
+fn all_disable_reports_use_the_cli_severity_end_to_end() {
+    let dir = TempDir::new("disable-severity-all-reports");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(
+        dir.path(),
+        "a.css",
+        "/* stylelint-disable block-no-empty */\n/* stylelint-disable unknown-rule */\n/* stylelint-disable */\na { color: red; }\n",
+    );
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--report-needless-disables",
+            "--report-invalid-scope-disables",
+            "--report-descriptionless-disables",
+            "--report-unscoped-disables",
+            "--report-disable-severity",
+            "warning",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    let warnings = value[0]["warnings"].as_array().unwrap();
+    for rule in [
+        "--report-needless-disables",
+        "--report-invalid-scope-disables",
+        "--report-descriptionless-disables",
+        "--report-unscoped-disables",
+    ] {
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| { warning["rule"] == rule && warning["severity"] == "warning" }),
+            "missing {rule}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn disable_report_severity_overrides_config_severity_end_to_end() {
+    let dir = TempDir::new("disable-severity-config");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{
+            "rules":{"block-no-empty":true},
+            "reportNeedlessDisables":[true,{"severity":"warning"}]
+        }"#,
+    );
+    write(
+        dir.path(),
+        "a.css",
+        "/* stylelint-disable block-no-empty */\na { color: red; }\n",
+    );
+
+    let output = run(dir.path(), &["--formatter", "json", "a.css"]);
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(value[0]["warnings"][0]["severity"], "warning");
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--report-disable-severity",
+            "error",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(value[0]["warnings"][0]["severity"], "error");
+}
+
+#[test]
+fn disable_report_severity_interacts_with_quiet_deny_and_max_warnings() {
+    let dir = TempDir::new("disable-severity-gates");
+    write(
+        dir.path(),
+        ".oxstylerc.json",
+        r#"{"rules":{"block-no-empty":true}}"#,
+    );
+    write(
+        dir.path(),
+        "a.css",
+        "/* stylelint-disable block-no-empty */\na { color: red; }\n",
+    );
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--report-needless-disables",
+            "--report-disable-severity",
+            "warning",
+            "--quiet",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert!(
+        value[0]["warnings"].as_array().unwrap().is_empty(),
+        "{value}"
+    );
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--report-needless-disables",
+            "--report-disable-severity",
+            "error",
+            "--quiet",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(value[0]["warnings"][0]["severity"], "error");
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--report-needless-disables",
+            "--report-disable-severity",
+            "warning",
+            "--deny-warnings",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(value[0]["warnings"][0]["severity"], "warning");
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--report-needless-disables",
+            "--report-disable-severity",
+            "warning",
+            "--max-warnings",
+            "0",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = stderr_text(&output);
+    assert!(stderr.contains("\"severity\":\"warning\""), "{stderr}");
+    assert!(
+        stderr.contains("Max warnings exceeded: 1 found. 0 allowed"),
+        "{stderr}"
+    );
+
+    let output = run(
+        dir.path(),
+        &[
+            "--formatter",
+            "json",
+            "--report-needless-disables",
+            "--report-disable-severity",
+            "warning",
+            "--max-warnings",
+            "1",
+            "a.css",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let stderr = stderr_text(&output);
+    assert!(!stderr.contains("Max warnings exceeded"), "{stderr}");
+}
+
+#[test]
 fn stdin_fix_restores_a_byte_order_mark() {
     let dir = TempDir::new("stdin-bom");
     write(
