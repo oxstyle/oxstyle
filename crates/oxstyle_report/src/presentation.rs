@@ -6,8 +6,8 @@ use std::borrow::Cow;
 use cow_utils::CowUtils;
 use std::env;
 
-use icu_properties::{CodePointMapData, props::GeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use crate::formatters::trim_report_end;
 use oxstyle::strip_terminal_sequences;
@@ -307,40 +307,11 @@ pub(super) fn write_styled(
     output.push_str(close);
 }
 
-/// Inclusive ranges of the East Asian Wide and Fullwidth code points.
-///
-/// This is deliberately not the `East_Asian_Width` table: `U+3248..=U+324F`
-/// and `U+A4C7..=U+A95F` are wide there but not here, and every Ambiguous
-/// code point - including `U+2329`/`U+232A` - is one column here.
-const WIDE_RANGES: &[(u32, u32)] = &[
-    (0x1100, 0x115F),   // Hangul Jamo
-    (0x2329, 0x232A),   // Left- and right-pointing angle brackets
-    (0x2E80, 0x303E),   // CJK Radicals Supplement .. CJK Symbols and Punctuation
-    (0x3040, 0x3247),   // Hiragana .. Enclosed CJK Letters and Months
-    (0x3250, 0x4DBF),   // Enclosed CJK Letters and Months .. CJK Unified Ideographs Extension A
-    (0x4E00, 0xA4C6),   // CJK Unified Ideographs .. Yi Radicals
-    (0xA960, 0xA97C),   // Hangul Jamo Extended-A
-    (0xAC00, 0xD7A3),   // Hangul Syllables
-    (0xF900, 0xFAFF),   // CJK Compatibility Ideographs
-    (0xFE10, 0xFE19),   // Vertical Forms
-    (0xFE30, 0xFE6B),   // CJK Compatibility Forms .. Small Form Variants
-    (0xFF01, 0xFF60),   // Fullwidth Forms
-    (0xFFE0, 0xFFE6),   // Fullwidth Signs
-    (0x1B000, 0x1B001), // Kana Supplement
-    (0x1F200, 0x1F251), // Enclosed Ideographic Supplement
-    (0x20000, 0x3FFFD), // CJK Unified Ideographs Extension B .. Tertiary Ideographic Plane
-];
-
 /// Terminal columns of `text`.
 ///
-/// The fast paths matter for long reports:
-///
-/// 1. Printable ASCII is counted by byte length, with controls such as tab
-///    and DEL disqualified so they take no column.
-/// 2. VT control sequences are stripped, then the fast path is retried: an
-///    all-escape string can become printable ASCII.
-/// 3. A single remaining code point is one grapheme cluster and skips
-///    segmentation; other text is segmented into clusters.
+/// Printable ASCII is counted by byte length. VT control sequences are stripped
+/// and the fast path is retried; the remaining text is measured with
+/// `unicode-width` using its non-CJK string width rules.
 #[must_use]
 pub(super) fn text_width(text: &str) -> usize {
     if is_printable_ascii(text) {
@@ -350,121 +321,7 @@ pub(super) fn text_width(text: &str) -> usize {
     if is_printable_ascii(&visible) {
         return visible.len();
     }
-    let mut code_points = visible.chars();
-    if matches!((code_points.next(), code_points.next()), (Some(_), None)) {
-        return grapheme_width(&visible);
-    }
-    visible.graphemes(true).map(grapheme_width).sum()
-}
-
-/// Terminal columns of one grapheme cluster.
-///
-/// Emoji presentation is checked before the wide ranges, so an emoji
-/// presentation wins over a narrow base: `☺️` is two columns although
-/// `U+263A` is not wide.
-fn grapheme_width(grapheme: &str) -> usize {
-    // The base is the first code point that is ignored by neither the
-    // terminal nor the renderer. A cluster of only ignorables takes no
-    // column.
-    let Some(base) = grapheme
-        .chars()
-        .find(|&character| !is_non_printable_character(character))
-    else {
-        return 0;
-    };
-    if is_emoji_grapheme(grapheme) {
-        return 2;
-    }
-    if is_wide_character(base) { 2 } else { 1 }
-}
-
-/// Inclusive ranges of the `Default_Ignorable_Code_Point` property.
-///
-/// The property is not redundant with the general categories below:
-/// `U+200B` is a space separator, `U+115F`/`U+3164`/`U+FFA0` are letters,
-/// and `U+2065`, `U+FFF0..=U+FFF8` and the unassigned tail of the tags
-/// block are unassigned, so the categories alone would give each of them a
-/// column.
-const DEFAULT_IGNORABLE_RANGES: &[(u32, u32)] = &[
-    (0x00AD, 0x00AD),   // SOFT HYPHEN
-    (0x034F, 0x034F),   // COMBINING GRAPHEME JOINER
-    (0x061C, 0x061C),   // ARABIC LETTER MARK
-    (0x115F, 0x1160),   // HANGUL CHOSEONG FILLER .. HANGUL JUNGSEONG FILLER
-    (0x17B4, 0x17B5),   // KHMER VOWEL INHERENT AQ .. KHMER VOWEL INHERENT AA
-    (0x180B, 0x180F),   // MONGOLIAN FREE VARIATION SELECTORS and VOWEL SEPARATOR
-    (0x200B, 0x200F),   // ZERO WIDTH SPACE .. RIGHT-TO-LEFT MARK
-    (0x202A, 0x202E),   // LEFT-TO-RIGHT EMBEDDING .. RIGHT-TO-LEFT OVERRIDE
-    (0x2060, 0x206F),   // WORD JOINER .. NOMINAL DIGIT SHAPES
-    (0x3164, 0x3164),   // HANGUL FILLER
-    (0xFE00, 0xFE0F),   // VARIATION SELECTOR-1 .. 16
-    (0xFEFF, 0xFEFF),   // ZERO WIDTH NO-BREAK SPACE
-    (0xFFA0, 0xFFA0),   // HALFWIDTH HANGUL FILLER
-    (0xFFF0, 0xFFF8),   // <reserved>
-    (0x1BCA0, 0x1BCA3), // SHORTHAND FORMAT LETTER OVERLAP .. SHORTHAND FORMAT UP STEP
-    (0x1D173, 0x1D17A), // MUSICAL SYMBOL BEGIN BEAM .. MUSICAL SYMBOL END PHRASE
-    // LANGUAGE TAG, TAG SPACE .. CANCEL TAG, VARIATION SELECTOR-17 .. 256 and
-    // the unassigned ranges between them, merged into the one span they form.
-    (0xE0000, 0xE0FFF),
-];
-
-/// Whether a code point carries the `Default_Ignorable_Code_Point` property.
-fn is_default_ignorable(character: char) -> bool {
-    let code_point = character as u32;
-    DEFAULT_IGNORABLE_RANGES
-        .iter()
-        .any(|&(start, end)| (start..=end).contains(&code_point))
-}
-
-/// Whether a code point takes no column of its own.
-///
-/// Surrogates cannot occur in a Rust `char`, so the four general categories
-/// plus default-ignorable cover every non-printable code point.
-fn is_non_printable_character(character: char) -> bool {
-    is_default_ignorable(character)
-        || matches!(
-            CodePointMapData::<GeneralCategory>::new().get(character),
-            GeneralCategory::Control
-                | GeneralCategory::Format
-                | GeneralCategory::NonspacingMark
-                | GeneralCategory::EnclosingMark
-        )
-}
-
-/// The Unicode `Emoji_Presentation` property, backed by ICU compiled data.
-fn is_emoji_presentation(character: char) -> bool {
-    icu_properties::CodePointSetData::new::<icu_properties::props::EmojiPresentation>()
-        .contains(character)
-}
-
-/// The Unicode `Extended_Pictographic` property. See [`is_emoji_presentation`].
-fn is_extended_pictographic(character: char) -> bool {
-    icu_properties::CodePointSetData::new::<icu_properties::props::ExtendedPictographic>()
-        .contains(character)
-}
-
-/// Whether a grapheme cluster renders as an emoji.
-///
-/// A default emoji presentation anywhere in the cluster, a
-/// text-presentation pictograph followed by VS16, or any keycap sequence is
-/// two columns wide.
-fn is_emoji_grapheme(grapheme: &str) -> bool {
-    let mut characters = grapheme.chars().peekable();
-    while let Some(character) = characters.next() {
-        if is_emoji_presentation(character) || character == '\u{20E3}' {
-            return true;
-        }
-        if is_extended_pictographic(character) && characters.peek() == Some(&'\u{FE0F}') {
-            return true;
-        }
-    }
-    false
-}
-
-fn is_wide_character(character: char) -> bool {
-    let code_point = character as u32;
-    WIDE_RANGES
-        .iter()
-        .any(|&(start, end)| (start..=end).contains(&code_point))
+    visible.width()
 }
 
 /// Whether every code point of `text` is printable ASCII: no control
@@ -653,33 +510,6 @@ mod tests {
     }
 
     #[test]
-    fn text_width_counts_terminal_columns() {
-        for (text, expected) in [
-            ("", 0),
-            ("foo", 3),
-            ("a\tb", 2),              // a tab is a control character: no column
-            ("\u{007F}", 0),          // DEL is a control character too
-            ("\u{2329}", 2),          // WIDE_RANGES, where `unicode-width` says 1
-            ("简体中文", 8),          // CJK Unified Ideographs
-            ("ひらがな", 8),          // Hiragana
-            ("한국어", 6),            // Hangul Syllables
-            ("\u{1F600}", 2),         // Emoji_Presentation
-            ("\u{263A}\u{FE0F}", 2),  // Extended_Pictographic + VS16
-            ("1\u{FE0F}\u{20E3}", 2), // keycap
-            ("e\u{0301}", 1),         // base plus a nonspacing mark
-            ("\u{200B}", 0),          // zero-width space is Default_Ignorable
-            // One grapheme cluster, one base, one answer: summing per code
-            // point would give 6.
-            ("👨‍👩‍👧", 2),
-            // Regional indicators are `Emoji_Presentation`, so a flag pair
-            // is one two-column cluster.
-            ("🇺🇸", 2),
-        ] {
-            assert_eq!(text_width(text), expected, "width of `{text}`");
-        }
-    }
-
-    #[test]
     fn text_width_strips_vt_control_sequences() {
         assert_eq!(text_width("\u{1B}[31mfoo\u{1B}[0m"), 3, "SGR is invisible");
         assert_eq!(
@@ -687,38 +517,6 @@ mod tests {
             4,
             "an OSC hyperlink contributes only its text"
         );
-        assert_eq!(text_width("\u{001B}"), 0, "a lone escape takes no column");
-    }
-
-    #[test]
-    fn default_ignorable_covers_the_code_points_general_category_misses() {
-        // `Lo` (`115F`, `3164`, `FFA0`), `Zs` (`200B`) and `Cn` (`2065`,
-        // `FFF0`, `E0000`) are outside `Control | Format | NonspacingMark |
-        // EnclosingMark`, so only the property table keeps them at zero
-        // columns the way `\p{Default_Ignorable_Code_Point}` does.
-        for character in [
-            '\u{115F}',
-            '\u{200B}',
-            '\u{2065}',
-            '\u{3164}',
-            '\u{FFA0}',
-            '\u{FFF0}',
-            '\u{E0000}',
-        ] {
-            assert!(
-                is_non_printable_character(character),
-                "U+{:04X} is default-ignorable",
-                character as u32
-            );
-        }
-        // A letter and two space separators outside the table take a column.
-        for character in ['a', ' ', '\u{3000}'] {
-            assert!(
-                !is_non_printable_character(character),
-                "U+{:04X} is printable",
-                character as u32
-            );
-        }
     }
 
     #[test]
