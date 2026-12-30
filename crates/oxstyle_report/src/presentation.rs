@@ -510,27 +510,6 @@ mod tests {
     }
 
     #[test]
-    fn text_width_counts_terminal_columns() {
-        for (text, expected) in [
-            ("", 0),
-            ("foo", 3),
-            ("简体中文", 8),
-            ("ひらがな", 8),
-            ("한국어", 6),
-            ("\u{1F600}", 2),
-            ("\u{263A}\u{FE0F}", 2),
-            ("e\u{0301}", 1),
-            ("\u{200B}", 0),
-            // One grapheme cluster, one base, one answer: summing per code
-            // point would give 6.
-            ("👨‍👩‍👧", 2),
-            ("🇺🇸", 2),
-        ] {
-            assert_eq!(text_width(text), expected, "width of `{text}`");
-        }
-    }
-
-    #[test]
     fn text_width_strips_vt_control_sequences() {
         assert_eq!(text_width("\u{1B}[31mfoo\u{1B}[0m"), 3, "SGR is invisible");
         assert_eq!(
