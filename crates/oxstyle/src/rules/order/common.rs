@@ -418,7 +418,7 @@ fn build_container_from<'a>(
         .get(inner_start as usize..inner_end as usize)
         .unwrap_or("");
     children.clear();
-    children.reserve(statements.len());
+    children.reserve(statements.len() + comments_in_range(comments, inner_start, inner_end).len());
     let mut cursor = inner_start;
     let body_limit = inner_end;
     for (i, statement) in statements.iter().enumerate() {
@@ -865,11 +865,14 @@ pub fn ascii_lowercase_cow(value: &str) -> Cow<'_, str> {
 /// `vendor.unprefixed(prop).toLowerCase()` with the `osx-` hack used by order rules.
 #[must_use]
 pub fn normalized_property_name(prop: &str) -> Cow<'_, str> {
-    let lower = ascii_lowercase_cow(vendor_unprefixed(prop));
-    if let Some(rest) = lower.strip_prefix("osx-") {
-        Cow::Owned(rest.to_owned())
-    } else {
-        lower
+    match ascii_lowercase_cow(vendor_unprefixed(prop)) {
+        Cow::Borrowed(lower) => Cow::Borrowed(lower.strip_prefix("osx-").unwrap_or(lower)),
+        Cow::Owned(mut lower) => {
+            if lower.starts_with("osx-") {
+                lower.drain(..4);
+            }
+            Cow::Owned(lower)
+        }
     }
 }
 
@@ -1035,6 +1038,8 @@ pub enum PropertySortMode<'a> {
     },
 }
 
+const NO_ORDER: usize = usize::MAX;
+
 #[derive(Clone)]
 struct SortDeclaration<'a> {
     child_index: usize,
@@ -1042,9 +1047,15 @@ struct SortDeclaration<'a> {
     is_shorthand: bool,
     is_decl: bool,
     has_vendor_prefix: bool,
-    order_data: Option<usize>,
-    unspecified: SortUnspecified,
+    order_data: usize,
     initial_index: f64,
+}
+
+impl SortDeclaration<'_> {
+    #[inline]
+    fn has_order_data(&self) -> bool {
+        self.order_data != NO_ORDER
+    }
 }
 
 fn compare_declarations_alphabetically(
@@ -1082,6 +1093,7 @@ fn compare_declarations_alphabetically(
 fn compare_ordered_declarations(
     a: &SortDeclaration<'_>,
     b: &SortDeclaration<'_>,
+    unspecified: SortUnspecified,
 ) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     if a.is_decl && b.is_decl && a.unprefixed_name == b.unprefixed_name {
@@ -1092,34 +1104,29 @@ fn compare_ordered_declarations(
             return Ordering::Less;
         }
     }
-    if let (Some(a_order), Some(b_order)) = (a.order_data, b.order_data)
-        && a_order != b_order
-    {
-        return a_order.cmp(&b_order);
+    let a_has_order = a.has_order_data();
+    let b_has_order = b.has_order_data();
+    if a_has_order && b_has_order && a.order_data != b.order_data {
+        return a.order_data.cmp(&b.order_data);
     }
-    if a.unspecified == SortUnspecified::Bottom
-        || a.unspecified == SortUnspecified::BottomAlphabetical
-        || b.unspecified == SortUnspecified::BottomAlphabetical
+    if unspecified == SortUnspecified::Bottom || unspecified == SortUnspecified::BottomAlphabetical
     {
-        if a.order_data.is_some() && b.order_data.is_none() {
+        if a_has_order && !b_has_order {
             return Ordering::Less;
         }
-        if a.order_data.is_none() && b.order_data.is_some() {
+        if !a_has_order && b_has_order {
             return Ordering::Greater;
         }
     }
-    if a.unspecified == SortUnspecified::Top {
-        if a.order_data.is_some() && b.order_data.is_none() {
+    if unspecified == SortUnspecified::Top {
+        if a_has_order && !b_has_order {
             return Ordering::Greater;
         }
-        if a.order_data.is_none() && b.order_data.is_some() {
+        if !a_has_order && b_has_order {
             return Ordering::Less;
         }
     }
-    if a.unspecified == SortUnspecified::BottomAlphabetical
-        && a.order_data.is_none()
-        && b.order_data.is_none()
-    {
+    if unspecified == SortUnspecified::BottomAlphabetical && !a_has_order && !b_has_order {
         return compare_declarations_alphabetically(a, b);
     }
     a.initial_index
@@ -1148,7 +1155,13 @@ pub fn sort_properties<'a>(
         PropertySortMode::Ordered { unspecified, .. } => unspecified,
     };
 
-    let mut declarations: Vec<SortDeclaration<'a>> = Vec::with_capacity(container.children.len());
+    let mut declaration_capacity = 0usize;
+    for child in &container.children {
+        if child.kind.is_comment() || child.kind.is_property() {
+            declaration_capacity += 1;
+        }
+    }
+    let mut declarations: Vec<SortDeclaration<'a>> = Vec::with_capacity(declaration_capacity);
     let mut processed = vec![false; container.children.len()];
     let mut found_any = false;
 
@@ -1167,7 +1180,8 @@ pub fn sort_properties<'a>(
         let is_shorthand = is_shorthand_key(normalized.as_ref());
         let order_data = expected_order
             .as_ref()
-            .and_then(|map| map.get(normalized.as_ref()).copied());
+            .and_then(|map| map.get(normalized.as_ref()).copied())
+            .unwrap_or(NO_ORDER);
         let base = SortDeclaration {
             child_index: index,
             unprefixed_name: normalized,
@@ -1175,11 +1189,10 @@ pub fn sort_properties<'a>(
             is_decl: true,
             has_vendor_prefix: !vendor_prefix(prop).is_empty(),
             order_data,
-            unspecified,
             initial_index: index as f64,
         };
 
-        let mut comments_before = Vec::new();
+        let before_start = declarations.len();
         let mut before_index = index;
         let mut before_count = 0usize;
         while before_index > 0 {
@@ -1200,11 +1213,14 @@ pub fn sort_properties<'a>(
             comment.has_vendor_prefix = false;
             comment.initial_index = index as f64 - 0.0001 * before_count as f64;
             processed[before_index] = true;
-            comments_before.push(comment);
+            declarations.push(comment);
         }
-        comments_before.reverse();
+        declarations[before_start..].reverse();
 
-        let mut comments_after = Vec::new();
+        processed[index] = true;
+        let base_index = declarations.len();
+        declarations.push(base);
+
         let mut after_index = index;
         let mut after_count = 0usize;
         while after_index + 1 < container.children.len() {
@@ -1217,18 +1233,14 @@ pub fn sort_properties<'a>(
                 break;
             }
             after_count += 1;
-            let mut comment = base.clone();
+            let mut comment = declarations[base_index].clone();
             comment.child_index = after_index;
             comment.is_decl = false;
             comment.has_vendor_prefix = false;
             comment.initial_index = index as f64 + 0.0001 * after_count as f64;
             processed[after_index] = true;
-            comments_after.push(comment);
+            declarations.push(comment);
         }
-        processed[index] = true;
-        declarations.extend(comments_before);
-        declarations.push(base);
-        declarations.extend(comments_after);
     }
 
     if !found_any {
@@ -1240,7 +1252,7 @@ pub fn sort_properties<'a>(
             declarations.sort_by(compare_declarations_alphabetically);
         }
         PropertySortMode::Ordered { .. } => {
-            declarations.sort_by(compare_ordered_declarations);
+            declarations.sort_by(|a, b| compare_ordered_declarations(a, b, unspecified));
         }
     }
 
