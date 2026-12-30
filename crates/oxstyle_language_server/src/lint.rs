@@ -270,12 +270,18 @@ impl CachedWorkspace {
             validate: options.validate,
             ignore_config_files: options.config_ignores,
         };
-        let pool = ConfigPool::with_config_basedir(
+        let mut pool = ConfigPool::with_config_basedir(
             config.as_deref(),
             folder,
             patch,
             config_basedir.as_deref(),
         );
+        if settings
+            .disable_nested_config
+            .unwrap_or(options.disable_nested_config)
+        {
+            pool = pool.without_nested_config();
+        }
         // Ignore setup failures become notices; linting continues without ignores.
         let ignores = match if options.ignore_files {
             Ignores::new(

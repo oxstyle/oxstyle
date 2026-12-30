@@ -27,6 +27,7 @@ oxstyle --lsp
 | --- | --- |
 | `-c, --config <PATH>` | Use this config file instead of config discovery. Accepts JSON, JSONC, JavaScript and TypeScript files. |
 | `--config-basedir <DIR>` | Base directory for relative paths in the config. |
+| `--no-nested-config` | Use one config discovered from the working directory (or `--config`) for every input instead of nested per-directory configs. Alias: `--disable-nested-config`. |
 | `--stdin` | Read stylesheet content from stdin. |
 | `--stdin-filename <PATH>` | Virtual filename for stdin, used for syntax detection, config lookup and ignore checks. |
 | `--custom-syntax <NAME>` | Parse stylesheets with a built-in syntax: `css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less` or `postcss-less`. Overrides config `customSyntax`. |
@@ -49,6 +50,12 @@ With `--stdin --fix`, the fixed stylesheet is written to stdout while the report
 ```sh
 npx oxstyle --stdin --stdin-filename styles.css --fix < styles.css > styles.fixed.css
 ```
+
+#### Nested configs
+
+By default every linted file uses the nearest config above it. Pass `--no-nested-config` (or its alias `--disable-nested-config`) to use one config for the whole run: `--config` when supplied, otherwise the config discovered from the working directory, otherwise the built-in default preset. The flag covers file inputs, embedded `<style>` blocks and stdin with `--stdin-filename`, and also applies to `--print-config` and `--debug=files`.
+
+`--config` takes precedence and already disables nested discovery, so combining it with `--no-nested-config` is an accepted no-op. `extends`, `overrides`, `ignoreFiles` and extension-based syntax detection inside the chosen config still apply per file; `--config-basedir` still sets its relative path base. See [Nested configs](/guide/nested-configs#disabling-nested-configs) for examples.
 
 ### Fixing and output
 
@@ -265,4 +272,4 @@ Rules are sorted by descending duration. Cached files do not contribute timing r
 
 ## `--lsp`
 
-`--lsp` starts the language server over stdin/stdout. The config, ignore, rule-filter, quiet, validate, project-analysis and custom-syntax CLI flags are passed to the server. See [LSP config reference](/guide/lsp-config).
+`--lsp` starts the language server over stdin/stdout. The config, nested-config, ignore, rule-filter, quiet, validate, project-analysis and custom-syntax CLI flags are passed to the server. See [LSP config reference](/guide/lsp-config).

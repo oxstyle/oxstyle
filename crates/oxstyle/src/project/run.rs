@@ -180,6 +180,9 @@ pub struct RunRequest {
     pub globby_options: GlobOptions,
     pub suppressions: SuppressionOptions,
     pub cache: RunCache,
+    /// Resolve every input to the explicit config or the config discovered from `cwd`,
+    /// ignoring nested per-directory configs.
+    pub disable_nested_config: bool,
     /// Abort before linting (and before fixing) when an error config issue is found
     /// and validation is enabled. The CLI uses this; the Node API reports issues per file.
     pub abort_on_config_error: bool,
@@ -328,6 +331,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
         globby_options,
         suppressions,
         cache: cache_options,
+        disable_nested_config,
         abort_on_config_error,
     } = request;
 
@@ -349,6 +353,9 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
         patch,
         config_basedir.as_deref(),
     );
+    if disable_nested_config {
+        pool = pool.without_nested_config();
+    }
 
     let globals = match &inline {
         Some(config) => globals(config),
@@ -622,6 +629,7 @@ mod tests {
             globby_options: GlobOptions::default(),
             suppressions: SuppressionOptions::default(),
             cache: RunCache::default(),
+            disable_nested_config: false,
             abort_on_config_error: false,
         }
     }
@@ -3149,5 +3157,276 @@ mod tests {
                 .iter()
                 .any(|warning| warning.text().contains("Unknown rule"))
         );
+    }
+
+    fn nested_fixture(name: &str) -> TempDir {
+        let dir = TempDir::new(name);
+        fs::write(
+            dir.path().join(".oxstylerc.json"),
+            r#"{"rules":{"block-no-empty":true}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("nested")).unwrap();
+        fs::write(
+            dir.path().join("nested/.oxstylerc.json"),
+            r#"{"rules":{"color-hex-length":"short"}}"#,
+        )
+        .unwrap();
+        dir
+    }
+
+    fn warning_rules(output: &RunOutput) -> Vec<&'static str> {
+        output
+            .files
+            .iter()
+            .filter_map(|file| file.linted.as_ref())
+            .flat_map(|linted| linted.warnings.iter().map(|warning| warning.rule))
+            .collect()
+    }
+
+    #[test]
+    fn disable_nested_config_uses_the_root_config_for_files_embedded_styles_and_stdin() {
+        let dir = nested_fixture("nested-flag-inputs");
+        let css = dir.path().join("nested/a.css");
+        fs::write(&css, "a { color: #FFFFFF; } b {}").unwrap();
+        let vue = dir.path().join("nested/page.vue");
+        fs::write(
+            &vue,
+            "<template><p/></template>\n<style>\na { color: #FFFFFF; }\nb {}\n</style>\n",
+        )
+        .unwrap();
+
+        let run_files = |paths: Vec<PathBuf>, disable_nested_config: bool| {
+            let mut request = request(
+                dir.path(),
+                RunInput::Files(paths),
+                RunConfig::File {
+                    path: None,
+                    basedir: None,
+                },
+            );
+            request.disable_nested_config = disable_nested_config;
+            run(request).unwrap()
+        };
+
+        let default_css = run_files(vec![css.clone()], false);
+        assert_ne!(warning_rules(&default_css), ["block-no-empty"]);
+        assert_eq!(warning_rules(&default_css), ["color-hex-length"]);
+        let root_css = run_files(vec![css], true);
+        assert!(!warning_rules(&root_css).contains(&"color-hex-length"));
+        assert_eq!(warning_rules(&root_css), ["block-no-empty"]);
+
+        let default_vue = run_files(vec![vue.clone()], false);
+        assert_eq!(warning_rules(&default_vue), ["color-hex-length"]);
+        let root_vue = run_files(vec![vue], true);
+        assert_eq!(warning_rules(&root_vue), ["block-no-empty"]);
+
+        let run_code = |disable_nested_config: bool| {
+            let mut request = request(
+                dir.path(),
+                RunInput::Code {
+                    text: "a { color: #FFFFFF; } b {}".into(),
+                    filename: Some(dir.path().join("nested/stdin.css")),
+                },
+                RunConfig::File {
+                    path: None,
+                    basedir: None,
+                },
+            );
+            request.disable_nested_config = disable_nested_config;
+            run(request).unwrap()
+        };
+        assert_eq!(warning_rules(&run_code(false)), ["color-hex-length"]);
+        assert_eq!(warning_rules(&run_code(true)), ["block-no-empty"]);
+    }
+
+    #[test]
+    fn disable_nested_config_keeps_explicit_config_precedence() {
+        let dir = nested_fixture("nested-flag-explicit");
+        fs::write(
+            dir.path().join("custom.json"),
+            r#"{"rules":{"length-zero-no-unit":true}}"#,
+        )
+        .unwrap();
+        let css = dir.path().join("nested/a.css");
+        fs::write(&css, "a { top: 0px; } b {}").unwrap();
+
+        let mut request = request(
+            dir.path(),
+            RunInput::Files(vec![css]),
+            RunConfig::File {
+                path: Some(PathBuf::from("custom.json")),
+                basedir: None,
+            },
+        );
+        request.disable_nested_config = true;
+        let output = run(request).unwrap();
+        let rules = warning_rules(&output);
+        assert_eq!(rules, ["length-zero-no-unit"]);
+    }
+
+    #[test]
+    fn disable_nested_config_applies_extends_overrides_ignore_files_and_syntax() {
+        let dir = TempDir::new("nested-flag-config-features");
+        fs::write(
+            dir.path().join("base.json"),
+            r#"{"rules":{"color-hex-length":"short"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".oxstylerc.json"),
+            r#"{
+                "extends": ["./base.json"],
+                "ignoreFiles": ["nested/ignored.css"],
+                "overrides": [
+                    { "files": ["nested/**/*.css"], "rules": { "color-hex-length": "long" } },
+                    { "files": ["nested/**/*.scss"], "rules": { "block-no-empty": true } }
+                ]
+            }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("nested")).unwrap();
+        fs::write(
+            dir.path().join("nested/.oxstylerc.json"),
+            r#"{"rules":{"block-no-empty":true}}"#,
+        )
+        .unwrap();
+        let styled = dir.path().join("nested").join("styled.css");
+        let ignored = dir.path().join("nested").join("ignored.css");
+        let scss = dir.path().join("nested").join("styled.scss");
+        fs::write(&styled, "a { color: #fff; }").unwrap();
+        fs::write(&ignored, "a {}").unwrap();
+        fs::write(&scss, "$x: 1; a {}").unwrap();
+
+        let mut request = request(
+            dir.path(),
+            RunInput::Files(vec![styled.clone(), ignored.clone(), scss.clone()]),
+            RunConfig::File {
+                path: None,
+                basedir: None,
+            },
+        );
+        request.disable_nested_config = true;
+        let output = run(request).unwrap();
+        let file = |path: &Path| {
+            output
+                .files
+                .iter()
+                .find(|file| file.source == path.display().to_string())
+                .unwrap_or_else(|| panic!("missing result for {}", path.display()))
+        };
+        let styled_warnings: Vec<_> = file(&styled)
+            .linted
+            .as_ref()
+            .unwrap()
+            .warnings
+            .iter()
+            .map(|warning| warning.rule)
+            .collect();
+        assert_eq!(styled_warnings, ["color-hex-length"]);
+        assert!(file(&ignored).linted.is_none());
+        let scss_warnings: Vec<_> = file(&scss)
+            .linted
+            .as_ref()
+            .unwrap()
+            .warnings
+            .iter()
+            .map(|warning| warning.rule)
+            .collect();
+        assert_eq!(scss_warnings, ["block-no-empty"]);
+    }
+
+    #[test]
+    fn disable_nested_config_does_not_load_broken_nested_configs() {
+        let dir = TempDir::new("nested-flag-broken");
+        let root = dir.path().join(".oxstylerc.json");
+        fs::write(&root, r#"{"rules":{"block-no-empty":true}}"#).unwrap();
+        fs::create_dir_all(dir.path().join("nested")).unwrap();
+        let nested = dir.path().join("nested").join(".oxstylerc.json");
+        fs::write(&nested, r#"{"rules":"#).unwrap();
+        let css = dir.path().join("nested").join("a.css");
+        fs::write(&css, "a {}").unwrap();
+        let input = || RunInput::Files(vec![css.clone()]);
+        let config = || RunConfig::File {
+            path: None,
+            basedir: None,
+        };
+
+        let mut default_request = request(dir.path(), input(), config());
+        default_request.abort_on_config_error = true;
+        let error = run(default_request).unwrap_err();
+        assert_eq!(error.kind(), crate::ErrorKind::Config);
+        assert!(
+            error.to_string().contains(&nested.display().to_string()),
+            "{error}"
+        );
+
+        let mut root_request = request(dir.path(), input(), config());
+        root_request.disable_nested_config = true;
+        root_request.abort_on_config_error = true;
+        let root_output = run(root_request).unwrap();
+        assert!(root_output.config_error_path.is_none());
+        assert_eq!(warning_rules(&root_output), ["block-no-empty"]);
+        assert!(
+            root_output
+                .config_issues
+                .iter()
+                .all(|entry| !entry.issue.is_error())
+        );
+    }
+
+    #[test]
+    fn disable_nested_config_uses_the_selected_config_for_cache_identity() {
+        let dir = TempDir::new("nested-flag-cache-root-warns");
+        fs::write(
+            dir.path().join(".oxstylerc.json"),
+            r#"{"rules":{"color-no-hex":true}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("nested")).unwrap();
+        fs::write(dir.path().join("nested/.oxstylerc.json"), r#"{"rules":{}}"#).unwrap();
+        let css = dir.path().join("nested/a.css");
+        fs::write(&css, "a { color: #fff; }").unwrap();
+        let run_with = |disable_nested_config: bool| {
+            let mut request = request(
+                dir.path(),
+                RunInput::Files(vec![css.clone()]),
+                RunConfig::File {
+                    path: None,
+                    basedir: None,
+                },
+            );
+            request.disable_nested_config = disable_nested_config;
+            request.overrides.cache = Some(true);
+            run(request).unwrap()
+        };
+        assert!(warning_rules(&run_with(false)).is_empty());
+        assert_eq!(warning_rules(&run_with(true)), ["color-no-hex"]);
+
+        let dir = TempDir::new("nested-flag-cache-nested-warns");
+        fs::write(dir.path().join(".oxstylerc.json"), r#"{"rules":{}}"#).unwrap();
+        fs::create_dir_all(dir.path().join("nested")).unwrap();
+        fs::write(
+            dir.path().join("nested/.oxstylerc.json"),
+            r#"{"rules":{"block-no-empty":true}}"#,
+        )
+        .unwrap();
+        let css = dir.path().join("nested/a.css");
+        fs::write(&css, "a {}").unwrap();
+        let run_with = |disable_nested_config: bool| {
+            let mut request = request(
+                dir.path(),
+                RunInput::Files(vec![css.clone()]),
+                RunConfig::File {
+                    path: None,
+                    basedir: None,
+                },
+            );
+            request.disable_nested_config = disable_nested_config;
+            request.overrides.cache = Some(true);
+            run(request).unwrap()
+        };
+        assert!(warning_rules(&run_with(true)).is_empty());
+        assert_eq!(warning_rules(&run_with(false)), ["block-no-empty"]);
     }
 }

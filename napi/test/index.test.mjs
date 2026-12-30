@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import stylelint, { defineConfig, lint } from 'oxstyle'
+import stylelint, { defineConfig, lint, resolveConfig } from 'oxstyle'
 
 const config = { rules: { 'color-hex-length': 'short' } }
 const code = 'a { color: #FFFFFF; }'
@@ -641,6 +641,35 @@ test('config discovery ignores Stylelint config names and package.json fields', 
   const warnings = JSON.parse(result.stderr)[0].warnings
   assert.ok(warnings.some((warning) => warning.rule === 'block-no-empty'))
   assert.doesNotMatch(result.stderr, /No configuration provided/)
+})
+
+test('disableNestedConfig uses the root config for nested files', async (t) => {
+  const project = cliProject(t, {
+    '.oxstylerc.json': JSON.stringify({ rules: { 'color-hex-length': 'short' } }),
+    'packages/ui/.oxstylerc.json': JSON.stringify({ rules: { 'color-hex-length': 'long' } }),
+    'packages/ui/button.css': 'a { color: #fff; }',
+  })
+
+  const nested = await lint({ cwd: project.cwd, files: 'packages/ui/button.css', formatter: 'json' })
+  const nestedWarnings = JSON.parse(nested.report)[0].warnings
+  assert.equal(nestedWarnings.length, 1)
+  assert.match(nestedWarnings[0].text, /"#ffffff"/)
+
+  const root = await lint({
+    cwd: project.cwd,
+    files: 'packages/ui/button.css',
+    formatter: 'json',
+    disableNestedConfig: true,
+  })
+  assert.deepEqual(JSON.parse(root.report)[0].warnings, [])
+
+  const resolvedNested = await resolveConfig('packages/ui/button.css', { cwd: project.cwd })
+  assert.deepEqual(resolvedNested.rules['color-hex-length'], ['long'])
+  const resolvedRoot = await resolveConfig('packages/ui/button.css', {
+    cwd: project.cwd,
+    disableNestedConfig: true,
+  })
+  assert.deepEqual(resolvedRoot.rules['color-hex-length'], ['short'])
 })
 
 test('CLI lints without a config using the default recommended preset', (t) => {

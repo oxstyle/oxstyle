@@ -125,6 +125,14 @@ pub struct LinterOptions {
     pub config_file: Option<String>,
     /// Base directory for relative `extends`, `plugins` and glob paths in the configuration.
     pub config_basedir: Option<String>,
+    /// Disable discovery of nested per-directory configuration files.
+    ///
+    /// When `true`, every input uses the explicit `configFile` or the configuration discovered
+    /// from `cwd`. `extends`, `overrides`, `ignoreFiles` and per-file syntax detection still
+    /// apply inside that configuration.
+    ///
+    /// @default false
+    pub disable_nested_config: Option<bool>,
     /// Working directory for resolving `files`, `configFile`, configuration discovery and
     /// relative paths.
     ///
@@ -793,6 +801,7 @@ fn run_lint(options: LinterOptions, include_report: bool) -> Result<LinterResult
             location: options.cache_location,
             strategy: options.cache_strategy,
         },
+        disable_nested_config: options.disable_nested_config.unwrap_or(false),
         abort_on_config_error: false,
     })
     .map_err(napi_error)?;
@@ -889,6 +898,10 @@ pub fn resolve_config_json(
     );
     let config_file = get_string("configFile");
     let config_basedir = get_string("configBasedir").map(|dir| absolute(&cwd, Path::new(&dir)));
+    let disable_nested_config = options_map
+        .and_then(|map| map.get("disableNestedConfig"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let inline = options_map
         .and_then(|map| map.get("config"))
         .filter(|value| !value.is_null())
@@ -907,6 +920,9 @@ pub fn resolve_config_json(
             patch,
             config_basedir.as_deref(),
         );
+        if disable_nested_config {
+            pool = pool.without_nested_config();
+        }
         let directory = file.parent().map_or_else(|| cwd.clone(), Path::to_path_buf);
         let Some(index) = pool
             .maybe_config_index(&directory, &file)

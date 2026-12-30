@@ -275,9 +275,7 @@ impl Migrator {
                 "languageOptions" => {
                     let parsed = serde_json::from_value::<LanguageOptions>(value.clone());
                     let valid = match parsed {
-                        Ok(options) => {
-                            raw::directionality_error(&options.directionality).is_none()
-                        }
+                        Ok(options) => raw::directionality_error(&options.directionality).is_none(),
                         Err(_) => false,
                     };
                     if valid {

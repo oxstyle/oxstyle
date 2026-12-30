@@ -159,6 +159,13 @@ struct Cli {
 
     #[arg(
         long,
+        visible_alias = "disable-nested-config",
+        help = "Use one config discovered from the working directory (or --config) for every input instead of nested configs"
+    )]
+    no_nested_config: bool,
+
+    #[arg(
+        long,
         value_name = "MODE",
         value_enum,
         num_args = 0..=1,
@@ -1009,6 +1016,9 @@ fn debug_file_paths(cli: &Cli, cwd: &Path) -> CliResult<Vec<PathBuf>> {
         cli_patch(cli),
         config_basedir.as_deref(),
     );
+    if cli.no_nested_config {
+        pool = pool.without_nested_config();
+    }
     let ignore_config = !cli.no_ignore(IgnoreKind::Config);
     let mut files = Vec::with_capacity(matched.len());
     for path in matched {
@@ -1074,6 +1084,9 @@ fn print_config(cli: &Cli) -> CliResult<Exit> {
         LintPatch::default(),
         config_basedir.as_deref(),
     );
+    if cli.no_nested_config {
+        pool = pool.without_nested_config();
+    }
     let directory = file.parent().map_or_else(|| cwd.clone(), Path::to_path_buf);
     let value = match pool.maybe_config_index(&directory, &file)? {
         Some(index) => pool.configs()[index].config().print_value(&file),
@@ -1313,6 +1326,7 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
             location: cli.cache_location.take(),
             strategy: cli.cache_strategy.take(),
         },
+        disable_nested_config: cli.no_nested_config,
         abort_on_config_error: true,
     };
     let RunOutput {

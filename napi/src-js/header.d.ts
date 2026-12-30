@@ -584,6 +584,13 @@ export interface ResolveConfigOptions {
   configBasedir?: string;
   /** Path to a JSON, JSONC, JavaScript or TypeScript configuration file. */
   configFile?: string;
+  /**
+   * Use only `configFile` or the configuration discovered from `cwd`, ignoring nested
+   * per-directory configuration files.
+   *
+   * @default false
+   */
+  disableNestedConfig?: boolean;
 }
 
 /**
@@ -591,8 +598,10 @@ export interface ResolveConfigOptions {
  *
  * Inline `options.config` takes precedence. Otherwise `options.configFile` or the nearest
  * configuration discovered from `options.cwd` is resolved, including `extends`,
- * `overrides` and inline settings. When no config file exists, the default recommended
- * preset applies. Returns `undefined` when `filePath` is empty.
+ * `overrides` and inline settings. When `options.disableNestedConfig` is true, nested
+ * per-directory configs are ignored and the config from `options.cwd` (or `configFile`)
+ * applies. When no config file exists, the default recommended preset applies. Returns
+ * `undefined` when `filePath` is empty.
  *
  * @param filePath - Path of the file to resolve configuration for.
  * @param options - Configuration discovery and base directory options.

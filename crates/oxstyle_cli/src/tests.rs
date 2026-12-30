@@ -157,6 +157,16 @@ fn project_analysis_flags_override_the_config() {
 }
 
 #[test]
+fn no_nested_config_accepts_both_names() {
+    let cli = Cli::try_parse_from(["oxstyle"]).unwrap();
+    assert!(!cli.no_nested_config);
+    for flag in ["--no-nested-config", "--disable-nested-config"] {
+        let cli = Cli::try_parse_from(["oxstyle", flag]).unwrap();
+        assert!(cli.no_nested_config, "{flag}");
+    }
+}
+
+#[test]
 fn builtin_formatters_are_accepted() {
     for name in [
         "agent",
