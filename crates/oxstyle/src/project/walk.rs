@@ -5,7 +5,7 @@ use cow_utils::CowUtils;
 use std::{
     collections::BTreeSet,
     fs, io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use globset::{GlobBuilder, GlobMatcher};
@@ -63,15 +63,7 @@ fn is_lintable(path: &Path) -> bool {
 
 /// `path` made absolute against `cwd`, with `..` resolved lexically.
 pub(crate) fn absolute(cwd: &Path, path: &Path) -> PathBuf {
-    let mut result = PathBuf::new();
-    for component in cwd.join(path).components() {
-        if component == Component::ParentDir {
-            result.pop();
-        } else {
-            result.push(component.as_os_str());
-        }
-    }
-    result
+    crate::utils::path::absolute_from(cwd, path)
 }
 
 /// Builds a Git-ignore matcher rooted at `base` from ignore files (missing ones are

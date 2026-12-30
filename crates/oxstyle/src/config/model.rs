@@ -6,7 +6,7 @@ use std::{
     collections::BTreeSet,
     error::Error,
     fmt, io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use ignore::overrides::Override;
@@ -18,6 +18,7 @@ use crate::{
     diagnostic::Severity,
     lint::{LanguageOptions, LintOptions, LintPatch},
     rules::{RuleSetting, RuleSettings},
+    utils::path::normalize_lexical,
 };
 
 /// One `referenceFiles` entry after configuration parsing.
@@ -481,27 +482,6 @@ fn merge_config_maps(target: &mut Map<String, Value>, source: &Map<String, Value
         }
         target.insert(key.clone(), value.clone());
     }
-}
-
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut output = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match output.components().next_back() {
-                Some(Component::Normal(_)) => {
-                    output.pop();
-                }
-                Some(Component::RootDir | Component::Prefix(_)) => {}
-                _ => output.push(Component::ParentDir),
-            },
-            other => output.push(other.as_os_str()),
-        }
-    }
-    if output.as_os_str().is_empty() {
-        output.push(".");
-    }
-    output
 }
 
 pub(super) fn absolutize_glob(pattern: &str, base_dir: &Path) -> String {

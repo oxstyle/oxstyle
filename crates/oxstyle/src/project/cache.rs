@@ -2,11 +2,12 @@
 
 use std::{
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
 
 use super::error::CacheError;
+use crate::utils::path::normalize_lexical;
 
 /// The subset of `FileCache` state persisted between runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,9 +50,9 @@ impl FileCache {
         let looks_like_dir = location.ends_with(std::path::MAIN_SEPARATOR);
         let raw_path = Path::new(location);
         let resolved = if raw_path.is_absolute() {
-            normalize_path(raw_path)
+            normalize_lexical(raw_path)
         } else {
-            normalize_path(&cwd.join(raw_path))
+            normalize_lexical(&cwd.join(raw_path))
         };
         let cache_file = if looks_like_dir || resolved.is_dir() {
             let default_name = format!(".oxstylecache_{}", short_hash(&cwd.to_string_lossy()));
@@ -162,27 +163,6 @@ impl FileCache {
         self.loaded = true;
         let _ = fs::remove_file(&self.cache_file);
     }
-}
-
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut output = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match output.components().next_back() {
-                Some(Component::Normal(_)) => {
-                    output.pop();
-                }
-                Some(Component::RootDir | Component::Prefix(_)) => {}
-                _ => output.push(Component::ParentDir),
-            },
-            other => output.push(other.as_os_str()),
-        }
-    }
-    if output.as_os_str().is_empty() {
-        output.push(".");
-    }
-    output
 }
 
 /// SHA-256 of `input` encoded as unpadded base64url and truncated to 10 characters.
