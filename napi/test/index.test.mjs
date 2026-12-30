@@ -232,12 +232,78 @@ test('maps typed errors to node error codes', async (t) => {
   )
 })
 
+test('lints and fixes with native jsPlugins through the Node API', async (t) => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oxstyle-js-plugin-')))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const pluginApi = new URL('../src-js/plugin.js', import.meta.url).href
+  writeFileSync(
+    join(cwd, 'plugin.mjs'),
+    `import { definePlugin, defineRule } from ${JSON.stringify(pluginApi)};
+export default definePlugin({
+  meta: { name: 'acme-style', version: '1.0.0' },
+  rules: {
+    'acme-style/color-no-hex': defineRule({
+      meta: {
+        fixable: 'safe',
+        messages: { unexpected: 'Unexpected hex color "{{color}}".' },
+      },
+      interests: { nodes: ['Declaration'], views: ['value'] },
+      validateOptions(value) {
+        return value === true ? [] : [{ message: 'Expected true.' }]
+      },
+      visit: {
+        Declaration(decl, context) {
+          if (decl.prop !== 'color') return
+          for (const token of decl.value.tokens) {
+            if (!/^#[0-9a-f]+$/i.test(token.text)) continue
+            context.report({
+              node: token,
+              messageId: 'unexpected',
+              data: { color: token.text },
+              fix: { kind: 'safe', edits: [context.edit.replace(token.span, 'currentColor')] },
+            })
+          }
+        },
+      },
+    }),
+  },
+});
+`,
+  )
+  const config = {
+    jsPlugins: ['./plugin.mjs'],
+    rules: { 'acme-style/color-no-hex': [true, { severity: 'warning' }] },
+  }
+  const result = await lint({ cwd, code: 'a { color: #fff; }', config })
+  assert.equal(result.errored, false)
+  assert.equal(result.results[0].warnings[0].rule, 'acme-style/color-no-hex')
+  assert.equal(result.results[0].warnings[0].severity, 'warning')
+  assert.equal(
+    result.results[0].warnings[0].text,
+    'Unexpected hex color "#fff". (acme-style/color-no-hex)',
+  )
+  assert.equal(result.ruleMetadata['acme-style/color-no-hex'].fixable, true)
+
+  const fixed = await lint({ cwd, code: 'a { color: #fff; }', config, fix: true })
+  assert.equal(fixed.code, 'a { color: currentColor; }')
+
+  const invalid = await lint({
+    cwd,
+    code: 'a { color: #fff; }',
+    config: { ...config, rules: { 'acme-style/color-no-hex': 'bad' } },
+  })
+  assert.equal(invalid.errored, true)
+  assert.match(invalid.results[0].invalidOptionWarnings[0].text, /Expected true/)
+})
+
 const cliPath = join(dirname(createRequire(import.meta.url).resolve('oxstyle')), 'cli.js')
 
 function cliProject(t, files) {
   // Temp project per test; t.after removes it even when assertions fail.
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'oxstyle-cli-')))
-  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  // A CLI plugin host exits asynchronously after the parent process; retry cleanup
+  // while it releases its working directory.
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
   for (const [name, contents] of Object.entries(files)) {
     const path = join(cwd, name)
     mkdirSync(dirname(path), { recursive: true })
@@ -253,6 +319,73 @@ function cliProject(t, files) {
     },
   }
 }
+
+test('fixSuggestions opts into suggestion fixes in the Node API and CLI', async (t) => {
+  const pluginApi = new URL('../src-js/plugin.js', import.meta.url).href
+  const plugin = `import { definePlugin, defineRule } from ${JSON.stringify(pluginApi)};
+export default definePlugin({
+  rules: {
+    'suggest/color': defineRule({
+      meta: { messages: { no: 'Use currentColor.' }, fixable: 'suggestion' },
+      interests: { nodes: ['Declaration'], views: ['value'] },
+      visit: {
+        Declaration(decl, context) {
+          if (decl.prop !== 'color') return
+          const token = decl.value.tokens.find((item) => item.text === '#fff')
+          if (!token) return
+          context.report({
+            node: token,
+            messageId: 'no',
+            fix: { kind: 'suggestion', edits: [context.edit.replace(token.span, 'currentColor')] },
+          })
+        },
+      },
+    }),
+  },
+});
+`
+  const config = { jsPlugins: ['./suggestion.mjs'], rules: { 'suggest/color': true } }
+  const source = 'a { color: #fff; }'
+  const project = cliProject(t, {
+    '.oxstylerc.json': JSON.stringify(config),
+    'suggestion.mjs': plugin,
+    'style.css': source,
+  })
+
+  const safeOnly = await lint({ cwd: project.cwd, code: source, config, fix: true })
+  assert.equal(safeOnly.code, source)
+  assert.equal(safeOnly.results[0].warnings.length, 1)
+  assert.equal(safeOnly.results[0].autofixed, undefined)
+
+  const withSuggestions = await lint({
+    cwd: project.cwd,
+    code: source,
+    config,
+    fixSuggestions: true,
+  })
+  assert.equal(withSuggestions.code, 'a { color: currentColor; }')
+  assert.equal(withSuggestions.results[0].autofixed, true)
+  assert.deepEqual(withSuggestions.results[0].warnings, [])
+
+  await assert.rejects(
+    () => lint({ cwd: project.cwd, code: source, config, fix: false, fixSuggestions: true }),
+    (error) => error.code === 'InvalidArg' && /fixSuggestions/.test(error.message),
+  )
+
+  const safeCli = project.run(['style.css', '--fix'])
+  assert.equal(safeCli.status, 2, safeCli.stderr)
+  assert.equal(project.read('style.css'), source)
+  const suggestionsCli = project.run(['style.css', '--fix-suggestions'])
+  assert.equal(suggestionsCli.status, 0, suggestionsCli.stderr)
+  assert.equal(project.read('style.css'), 'a { color: currentColor; }')
+
+  const stdin = project.run(
+    ['--stdin-filename', 'style.css', '--fix-suggestions'],
+    source,
+  )
+  assert.equal(stdin.status, 0, stdin.stderr)
+  assert.equal(stdin.stdout, 'a { color: currentColor; }')
+})
 
 test('lints files on disk with globs, formatters, and maxWarnings', async (t) => {
   const project = cliProject(t, {

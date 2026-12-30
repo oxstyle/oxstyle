@@ -25,7 +25,7 @@ use super::{
 use crate::{
     diagnostic::{DiagnosticCode, Issue, Remediation, Severity},
     lint::{
-        DisableReportSetting, LanguageOptions, LintOptions, LintPatch,
+        DisableReportSetting, JsPluginSpec, LanguageOptions, LintOptions, LintPatch,
         options::DirectionalityOptions,
     },
     rules::{RuleSetting, RuleSettings, parse_rule_setting, parse_severity, validate_setting},
@@ -63,10 +63,14 @@ const STYLELINT_UNSUPPORTED_KEYS: &[&str] = &[
 ];
 
 pub(super) fn build_node(raw: RawNode, base_dir: PathBuf) -> (Config, Vec<Issue>) {
+    let defer_unknown_rules = has_js_plugins(&raw);
     let fingerprint = serde_json::to_string(&raw.to_value()).unwrap_or_default();
     let print = base_print(&raw);
     let validate = effective_validate(&raw);
-    let mut scope = Scope::default();
+    let mut scope = Scope {
+        defer_unknown_rules,
+        ..Scope::default()
+    };
     let mut node = parse_node(raw, &base_dir, validate, &mut scope);
     let mut budget = MAX_OVERRIDES;
     let mut dropped = false;
@@ -107,6 +111,7 @@ pub(super) fn build_node(raw: RawNode, base_dir: PathBuf) -> (Config, Vec<Issue>
         language_options: base.fragment.language_options.unwrap_or_default(),
         lint,
         reference_files: base.fragment.reference_files.unwrap_or_default(),
+        js_plugins: base.fragment.js_plugins.unwrap_or_default(),
         custom_syntax: base.fragment.custom_syntax,
         css_in_js: base.fragment.css_in_js,
         default_severity: base.fragment.default_severity,
@@ -120,6 +125,26 @@ pub(super) fn build_node(raw: RawNode, base_dir: PathBuf) -> (Config, Vec<Issue>
         node,
     };
     (config, scope.issues)
+}
+
+/// Whether any config node in the tree declares a non-empty `jsPlugins` list, so
+/// rule validation can defer unknown rule names to the plugin metadata check.
+pub(super) fn has_js_plugins(raw: &RawNode) -> bool {
+    fn has(table: &Table) -> bool {
+        match table.get("jsPlugins") {
+            Some(Value::String(value)) => !value.is_empty(),
+            Some(Value::Array(items)) => !items.is_empty(),
+            _ => false,
+        }
+    }
+    has(&raw.own)
+        || raw.extends.iter().any(has_js_plugins)
+        || raw.overrides.iter().any(|entry| match entry {
+            super::extend::RawOverride::Entry { own, extends } => {
+                has(own) || extends.iter().any(has_js_plugins)
+            }
+            super::extend::RawOverride::Invalid(_) => false,
+        })
 }
 
 fn effective_validate(node: &RawNode) -> bool {
@@ -255,7 +280,7 @@ impl BaseValues {
     }
 
     fn overlay_values(&mut self, higher: &BaseValues) {
-        self.fragment.overlay(&higher.fragment);
+        self.fragment.overlay_extends(&higher.fragment);
         if higher.ignore_files.is_some() {
             self.ignore_files.clone_from(&higher.ignore_files);
         }
@@ -308,7 +333,7 @@ fn merge_print(lower: &mut Table, higher: &Table) {
                     lower.insert(key.clone(), value.clone());
                 }
             },
-            "plugins" | "processors" => {
+            "plugins" | "processors" | "jsPlugins" => {
                 let mut combined = match lower.remove(key) {
                     Some(Value::Array(items)) => items,
                     Some(other) => vec![other],
@@ -575,6 +600,7 @@ fn validate_language_options_shape(value: &Value, report: &mut impl FnMut(String
 struct Scope {
     prefix: String,
     issues: Vec<Issue>,
+    defer_unknown_rules: bool,
 }
 
 fn join_path(prefix: &str, key: &str) -> String {
@@ -712,7 +738,21 @@ impl Scope {
         for (name, value) in map {
             let setting = parse_rule_setting(&name, value, &mut found);
             if validate {
-                validate_setting(&name, setting.as_ref(), ignored_plugins, &mut found);
+                // With `jsPlugins`, plugin rules are unknown until the plugin modules
+                // report their descriptors; the project layer validates those names and
+                // options against the loaded plugins.
+                if self.defer_unknown_rules && !crate::rules::is_known_rule(&name) {
+                    if let Some(setting) = setting.as_ref()
+                        && setting.primary == Some(Value::Bool(false))
+                    {
+                        found.push(Issue::error(
+                            format!("rules.{name}"),
+                            crate::rules::false_primary_message(&name),
+                        ));
+                    }
+                } else {
+                    validate_setting(&name, setting.as_ref(), ignored_plugins, &mut found);
+                }
             }
             parsed.insert(name, setting);
         }
@@ -894,6 +934,49 @@ impl Scope {
         })
     }
 
+    fn js_plugins(&mut self, table: &mut Table, base_dir: &Path) -> Option<Vec<JsPluginSpec>> {
+        let value = table.remove("jsPlugins")?;
+        let entries = match value {
+            Value::String(entry) => vec![(None::<usize>, entry)],
+            Value::Array(items) => items
+                .into_iter()
+                .enumerate()
+                .map(|(index, item)| match item {
+                    Value::String(entry) => Ok((Some(index), entry)),
+                    _ => {
+                        self.error(&format!("jsPlugins[{index}]"), "must be a string");
+                        Err(())
+                    }
+                })
+                .filter_map(Result::ok)
+                .collect(),
+            _ => {
+                self.error("jsPlugins", "must be a string or array of strings");
+                return None;
+            }
+        };
+        let absolute_base = super::load::absolute(base_dir);
+        let mut out = Vec::with_capacity(entries.len());
+        for (index, entry) in entries {
+            if entry.trim().is_empty() {
+                let key = match index {
+                    Some(index) => format!("jsPlugins[{index}]"),
+                    None => "jsPlugins".to_owned(),
+                };
+                self.error(&key, "must be a non-empty string");
+                continue;
+            }
+            let path =
+                is_plugin_path(&entry).then(|| super::load::absolute(&absolute_base.join(&entry)));
+            out.push(JsPluginSpec {
+                raw: entry,
+                path,
+                base_dir: absolute_base.clone(),
+            });
+        }
+        Some(out)
+    }
+
     fn node_fields(&mut self, mut table: Table, base_dir: &Path, validate: bool) -> ConfigNode {
         let default_severity = self.severity(&mut table, "defaultSeverity");
         let validate_value = self.bool(&mut table, "validate");
@@ -901,6 +984,7 @@ impl Scope {
             .get("plugins")
             .map(ignored_plugin_entries)
             .unwrap_or_default();
+        let js_plugins = self.js_plugins(&mut table, base_dir);
         let rules = match table.remove("rules") {
             Some(value) => self.rules(value, validate, &ignored_plugins),
             None => IndexMap::new(),
@@ -923,6 +1007,7 @@ impl Scope {
                 rules,
                 language_options,
                 reference_files,
+                js_plugins,
                 ignore_files: ignore_files.clone(),
                 custom_syntax,
                 css_in_js,
@@ -990,6 +1075,7 @@ impl Scope {
             .get("plugins")
             .map(ignored_plugin_entries)
             .unwrap_or_default();
+        let js_plugins = self.js_plugins(&mut table, base_dir);
         let rules = match table.remove("rules") {
             Some(value) => self.rules(value, validate, &ignored_plugins),
             None => IndexMap::new(),
@@ -1036,6 +1122,7 @@ impl Scope {
             rules,
             language_options,
             reference_files,
+            js_plugins,
             ignore_files,
             custom_syntax,
             css_in_js,
@@ -1166,6 +1253,15 @@ fn ignored_plugin_entries(value: &Value) -> Vec<String> {
         Value::String(name) if is_builtin_plugin(name) => Vec::new(),
         other => vec![plugin_label(other)],
     }
+}
+
+fn is_plugin_path(spec: &str) -> bool {
+    spec.starts_with("./")
+        || spec.starts_with("../")
+        || spec.starts_with(".\\")
+        || spec.starts_with("..\\")
+        || spec.starts_with('/')
+        || Path::new(spec).is_absolute()
 }
 
 /// Plugins built into oxstyle: `stylelint-order`, `stylelint-scss`, `stylelint-less`
@@ -2553,5 +2649,76 @@ mod tests {
             }
         }
         assert!(panicked.is_empty(), "panicked on: {panicked:#?}");
+    }
+
+    // ---- jsPlugins --------------------------------------------------------------------
+
+    #[test]
+    fn js_plugins_accepts_string_and_array_entries_and_resolves_paths() {
+        let base = current_dir().join("plugins-base");
+        let (config, issues) = parse_at(&base, json!({ "jsPlugins": "./tools/acme.mjs" }));
+        assert_clean(&issues);
+        assert_eq!(config.js_plugins.len(), 1);
+        assert_eq!(config.js_plugins[0].raw, "./tools/acme.mjs");
+        assert_eq!(
+            config.js_plugins[0].path.as_deref(),
+            Some(base.join("tools").join("acme.mjs").as_path())
+        );
+        assert_eq!(config.js_plugins[0].base_dir, base);
+
+        let (config, issues) = parse_at(
+            &base,
+            json!({ "jsPlugins": ["@scope/plugin", "../shared/rule.mjs"] }),
+        );
+        assert_clean(&issues);
+        assert_eq!(config.js_plugins.len(), 2);
+        assert!(config.js_plugins[0].path.is_none());
+        assert_eq!(config.js_plugins[0].raw, "@scope/plugin");
+        let joined = base.join("../shared/rule.mjs");
+        let expected = crate::config::load::normalize(&joined);
+        assert_eq!(
+            config.js_plugins[1].path.as_deref(),
+            Some(expected.as_ref())
+        );
+    }
+
+    #[test]
+    fn js_plugins_reports_shape_errors_and_defers_unknown_rules() {
+        for (value, expected) in [
+            (json!(5), "jsPlugins: must be a string or array of strings"),
+            (json!([1]), "jsPlugins[0]: must be a string"),
+            (json!([""]), "jsPlugins[0]: must be a non-empty string"),
+        ] {
+            let (_, issues) = parse_entry("jsPlugins", value);
+            assert!(has(&errors(&issues), expected), "{issues:?}");
+        }
+
+        let (config, issues) = parse(json!({
+            "jsPlugins": ["./plugin.mjs"],
+            "rules": { "acme-style/color-no-hex": true }
+        }));
+        assert!(errors(&issues).is_empty(), "{issues:?}");
+        assert!(config.rules.contains_key("acme-style/color-no-hex"));
+
+        let (_, issues) = parse(json!({
+            "rules": { "acme-style/color-no-hex": true }
+        }));
+        assert!(has(
+            &errors(&issues),
+            "Unknown rule acme-style/color-no-hex"
+        ));
+
+        let (_, issues) = parse(json!({
+            "jsPlugins": [""],
+            "overrides": [{ "files": "*.css", "jsPlugins": "" }]
+        }));
+        assert!(has(
+            &errors(&issues),
+            "jsPlugins[0]: must be a non-empty string"
+        ));
+        assert!(has(
+            &errors(&issues),
+            "overrides[0].jsPlugins: must be a non-empty string"
+        ));
     }
 }

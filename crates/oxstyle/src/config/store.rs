@@ -15,10 +15,13 @@ use serde_json::Value;
 use super::{load, model::Config, overrides::OverrideSelector};
 use crate::{
     diagnostic::{RuleDescriptor, RunRule},
-    lint::{DisableScope, LintOptions, LintPatch, RuleOverride, RuleOverrideAction},
+    lint::{
+        DisableScope, JsMessageOverride, JsRuleSetting, LintOptions, LintPatch, RuleOverride,
+        RuleOverrideAction,
+    },
     rules::{
-        RuleCategory, RuleEnum, RuleSet, RuleSetting, RuleSettings, all_rules, canonical_rule_name,
-        is_known_rule,
+        RuleCategory, RuleCustomMessage, RuleEnum, RuleSet, RuleSetting, RuleSettings, all_rules,
+        canonical_rule_name, is_known_rule,
     },
 };
 
@@ -78,6 +81,11 @@ impl ResolvedConfig {
             .get_or_init(|| crate::rules::build_rule_set(&self.rules))
     }
 
+    /// Effective lint options including the resolved plugin list and rule metadata.
+    pub(crate) fn options(&self) -> &LintOptions {
+        &self.options
+    }
+
     /// Metadata for the active rules, built once per resolved configuration.
     pub(crate) fn run_rules(&self) -> &[RunRule] {
         self.run_rules.get_or_init(|| {
@@ -87,6 +95,7 @@ impl ResolvedConfig {
                     name: name.to_owned(),
                     fixable: RuleSet::fixable_in_stylelint(name),
                     url: self.custom_url(name),
+                    metadata_url: None,
                     descriptor: all_rules()
                         .iter()
                         .find(|rule| rule.name == name)
@@ -198,6 +207,7 @@ impl ConfigStore {
             mut rules,
             mut null_rules,
             reference_files,
+            js_plugins,
             ignore_files,
             custom_syntax,
             css_in_js,
@@ -210,6 +220,7 @@ impl ConfigStore {
                 config.rules.clone(),
                 config.null_rules.clone(),
                 config.reference_files.clone(),
+                config.js_plugins.clone(),
                 config.ignore_files.clone(),
                 config.custom_syntax,
                 config.css_in_js.clone(),
@@ -238,6 +249,9 @@ impl ConfigStore {
                 rules,
                 null_rules,
                 fragment.reference_files.unwrap_or_default(),
+                fragment
+                    .js_plugins
+                    .unwrap_or_else(|| config.js_plugins.clone()),
                 fragment
                     .ignore_files
                     .unwrap_or_else(|| config.ignore_files.clone()),
@@ -271,6 +285,27 @@ impl ConfigStore {
                 setting.severity = Some(default_severity);
             }
         }
+
+        options.js_plugins = Arc::from(js_plugins);
+        options.js_rules = Arc::from(
+            rules
+                .iter()
+                .map(|(name, setting)| JsRuleSetting {
+                    name: name.clone(),
+                    primary: setting.primary.clone(),
+                    secondary: setting.secondary.clone(),
+                    severity: setting.severity.unwrap_or_default(),
+                    fix_disabled: setting.meta.disable_fix,
+                    custom_message: setting.meta.message.as_ref().map(|message| match message {
+                        RuleCustomMessage::Single(text) => {
+                            JsMessageOverride::Single(Arc::clone(text))
+                        }
+                        RuleCustomMessage::Keyed(map) => JsMessageOverride::Keyed(map.clone()),
+                    }),
+                    url: setting.meta.url.clone(),
+                })
+                .collect::<Vec<_>>(),
+        );
 
         let disable_scope = disable_scope(&rules, &null_rules);
         // Include the override mask and post-merge options so files with the same

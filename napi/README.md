@@ -70,10 +70,13 @@ file is found, the built-in `stylelint-config-recommended` preset applies
 an explicit or discovered config replaces those defaults.
 
 JSON/JSONC files support comments and trailing commas. JavaScript and TypeScript modules are
-evaluated through Node, and `defineConfig` from `oxstyle` preserves inferred types. JavaScript
-plugins, custom syntax modules and processors are not executed. The package ships
-`configuration_schema.json` for editor completion and validation; point `$schema` at
-`./node_modules/oxstyle/configuration_schema.json` in a JSON config.
+evaluated through Node, and `defineConfig` from `oxstyle` preserves inferred types. Native
+oxstyle JavaScript plugins are loaded through the separate `jsPlugins` key and authored with
+`definePlugin`/`defineRule` from `oxstyle/plugin`; existing Stylelint JS plugins, custom syntax
+modules and processors are not executed. Node starts only when `jsPlugins`, a JS/TS config or a
+custom formatter requires it. The package ships `configuration_schema.json` for editor
+completion and validation; point `$schema` at `./node_modules/oxstyle/configuration_schema.json`
+in a JSON config.
 
 ## CLI
 
@@ -81,9 +84,12 @@ The package installs the `oxstyle` binary alongside the Node API:
 
 ```sh
 npx oxstyle "src/**/*.css" --fix
+npx oxstyle "src/**/*.css" --fix-suggestions
 npx oxstyle src/styles --formatter json
 npx oxstyle --help
 ```
+
+`--fix` applies safe fixes only. To also apply suggestion fixes, pass `--fix-suggestions` on the CLI or `fixSuggestions: true` to `lint()`. Suggestion fixes may change behavior; `fix: false` conflicts with `fixSuggestions: true`.
 
 ## Documentation
 

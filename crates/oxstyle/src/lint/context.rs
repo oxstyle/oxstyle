@@ -20,7 +20,7 @@ use super::{
     semantic::{AstNodes, NodeFlags},
 };
 pub use crate::diagnostic::Fix;
-use crate::diagnostic::{Diagnostic, RuleTiming, Severity, StylelintWarning};
+use crate::diagnostic::{Diagnostic, FixKind, RuleTiming, Severity, StylelintWarning};
 use crate::utils::scan::{CustomPropertyStmt, for_each_declaration_and_at_property};
 
 /// One active rule's configured primary option, in effective run order.
@@ -523,16 +523,20 @@ impl<'a> LintContext<'a> {
             .collect()
     }
 
-    /// Number of fixable diagnostics per rule, in first-report order.
-    pub fn fixer_counts(&self) -> Vec<(&'static str, usize)> {
-        let mut counts: Vec<(&'static str, usize)> = Vec::new();
+    /// Number of fixable diagnostics per rule and fix kind, in first-report order.
+    pub fn fixer_counts_by_kind(&self) -> Vec<(&'static str, FixKind, usize)> {
+        let mut counts: Vec<(&'static str, FixKind, usize)> = Vec::new();
         for diagnostic in &self.diagnostics {
-            if diagnostic.fix.is_none() {
+            let Some(fix) = &diagnostic.fix else {
                 continue;
-            }
-            match counts.iter_mut().find(|(rule, _)| *rule == diagnostic.rule) {
-                Some((_, count)) => *count += 1,
-                None => counts.push((diagnostic.rule, 1)),
+            };
+            let kind = fix.kind;
+            match counts
+                .iter_mut()
+                .find(|(rule, counted_kind, _)| *rule == diagnostic.rule && *counted_kind == kind)
+            {
+                Some((_, _, count)) => *count += 1,
+                None => counts.push((diagnostic.rule, kind, 1)),
             }
         }
         counts

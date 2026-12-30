@@ -115,7 +115,7 @@ The npm package ships `configuration_schema.json` with rule option types and met
 
 ### Plugins and custom syntax
 
-The `plugins` field accepts the built-in `stylelint-order`, `stylelint-scss`, `stylelint-less` and `@stylistic/stylelint-plugin` entries (including path and `index.js` forms). Other plugin entries produce a non-fatal warning naming the ignored entry and explaining that its rules are unavailable because JavaScript plugins are not executed; rules from such plugins are then reported as unknown rules.
+The `plugins` field accepts the built-in `stylelint-order`, `stylelint-scss`, `stylelint-less` and `@stylistic/stylelint-plugin` entries (including path and `index.js` forms). Other plugin entries produce a non-fatal warning naming the ignored entry and explaining that its rules are unavailable because existing Stylelint JavaScript plugins are not executed; rules from such plugins are then reported as unknown rules. Native oxstyle plugins use the separate `jsPlugins` field described in [JavaScript plugins](/guide/javascript-plugins).
 
 For custom syntaxes, set `customSyntax` in the config file, pass `--custom-syntax` on the CLI, use the `customSyntax` Node API option or set the editor `customSyntax` setting with a built-in syntax name (`css`, `postcss`, `postcss-safe-parser`, `scss`, `postcss-scss`, `sass`, `sugarss`, `postcss-sass`, `less`, `postcss-less`). The CLI and Node API option take precedence over the config value. JavaScript custom syntax modules are not supported; unsupported names list the built-in syntax names and suggest a remediation, and `postcss-html` overrides point to native embedded-style support for HTML, Vue, Svelte and Astro files. See [Config file reference](/guide/config-reference#customsyntax).
 
@@ -151,7 +151,7 @@ These options can be set in a config file. Many also have CLI flags, Node API op
 | `reportUnscopedDisables` | off | Report disable comments not scoped to a rule. |
 | `configurationComment` | `oxstyle` and `stylelint` | Prefixes accepted for disable directives. A custom value replaces both defaults. |
 | `quiet` | `false` | Suppress warning-severity reports. |
-| `fix` | `false` | Apply safe fixes in strict mode. |
+| `fix` | `false` | Apply safe fixes in strict mode. Suggestion fixes require CLI `--fix-suggestions` or Node API `fixSuggestions: true`. |
 | `computeEditInfo` | `false` | Include fix edit info in JSON warnings. |
 | `projectAnalysis` | `false` | Opt-in Oxstyle extension: follow local stylesheet imports as reference sources. |
 | `validate` | `true` | Validate rule names and rule options. |
@@ -161,6 +161,8 @@ These options can be set in a config file. Many also have CLI flags, Node API op
 | `cache` | `false` | Reuse clean results from the cache file. |
 
 The `report*Disables` options accept `true`, `false`, `{ except, severity }` or `[enabled, options]`. With reporting enabled, `except` excludes matching rules from the report; the tuple `[false, { except }]` enables reporting only for the matching rules. A report's `severity` overrides `defaultSeverity`. On the CLI, `--report-disable-severity error|warning` overrides the severity of every enabled report check for the run without enabling disabled checks or changing `except`.
+
+`fix: true` in a config applies safe fixes only. Suggestion fixes are opt-in through the CLI `--fix-suggestions` flag (which implies `--fix`) or the Node API `fixSuggestions: true` option; they may change behavior, so review the result. See [Automatic fixes](/guide/automatic-fixes#suggestion-fixes-opt-in).
 
 `referenceFiles` (string, string[], object, or array of those; resolved relative to the config directory) supplies reference declarations and values to rules that resolve symbols across files, and `languageOptions` adds custom syntax data and directionality. Both are described in the [Config file reference](/guide/config-reference#languageoptions).
 

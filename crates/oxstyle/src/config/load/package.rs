@@ -104,7 +104,7 @@ fn resolve_package_target(package_dir: &Path, subpath: Option<&str>) -> Option<P
     None
 }
 
-fn resolve_package(lookup: &str, config_dir: &Path, cwd: &Path) -> Option<PathBuf> {
+pub(super) fn resolve_package(lookup: &str, config_dir: &Path, cwd: &Path) -> Option<PathBuf> {
     let normalized = lookup.cow_replace('\\', "/");
     let (package, subpath) = if let Some(rest) = normalized.strip_prefix('@') {
         let mut parts = rest.splitn(3, '/');

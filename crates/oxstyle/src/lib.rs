@@ -25,7 +25,7 @@ pub use project::{
     LintError, LintFlags, LintSettings, Linted, MaxWarningsExceeded, ProjectError, RunCache,
     RunConfig, RunConfigIssue, RunFile, RunIgnores, RunInput, RunOutput, RunOverrides, RunRequest,
     RunRule, SourceText, SuppressionOptions, UnknownFormatter, UsageError, absolute, custom_url,
-    lint_file, lint_files, lint_files_cached, lint_source, run,
+    lint_file, lint_files, lint_files_cached, lint_source, plugin_config_issues, run,
 };
 
 pub(crate) use lint::context;

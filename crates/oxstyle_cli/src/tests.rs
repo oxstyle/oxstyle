@@ -390,6 +390,38 @@ fn fix_flag_parses_modes() {
 }
 
 #[test]
+fn fix_suggestions_flag_implies_fixing_and_composes_with_fix_modes() {
+    let settings = |args: &[&str]| lint_settings(&Cli::try_parse_from(args).unwrap());
+    let plain = settings(&["oxstyle"]);
+    assert_eq!(plain.fix, None);
+    assert!(!plain.fix_suggestions);
+
+    let safe = settings(&["oxstyle", "--fix"]);
+    assert_eq!(safe.fix, Some(FixMode::Strict));
+    assert!(!safe.fix_suggestions);
+
+    let suggestions = settings(&["oxstyle", "--fix-suggestions"]);
+    assert_eq!(suggestions.fix, Some(FixMode::Strict));
+    assert!(suggestions.fix_suggestions);
+
+    let lax = settings(&["oxstyle", "--fix=lax", "--fix-suggestions"]);
+    assert_eq!(lax.fix, Some(FixMode::Lax));
+    assert!(lax.fix_suggestions);
+
+    // The flag does not swallow the following path.
+    let cli = Cli::try_parse_from(["oxstyle", "--fix-suggestions", "a.css"]).unwrap();
+    assert!(cli.fix_suggestions);
+    assert_eq!(cli.paths, [PathBuf::from("a.css")]);
+
+    // `--compute-edit-info` stays ignored while fixing, as with `--fix`.
+    let cli = Cli::try_parse_from(["oxstyle", "--fix-suggestions", "--compute-edit-info"]).unwrap();
+    let config = loaded(json!({"rules": {"color-hex-length": "short"}}));
+    let (report, fixed) = lint_source("a { color: #ffffff; }", None, &config, &cli);
+    assert_eq!(fixed.as_deref(), Some("a { color: #fff; }"));
+    assert!(report.results[0].warnings.is_empty());
+}
+
+#[test]
 fn fix_applies_safe_fixes_to_the_text() {
     let cli = Cli::try_parse_from(["oxstyle", "--fix=lax"]).unwrap();
     let config = loaded(json!({"rules": {"color-hex-length": "short"}}));

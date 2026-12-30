@@ -28,7 +28,8 @@ JavaScript and TypeScript configs must export the config object as their default
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `extends` | string, object, or array | none | Configurations to apply before this config. |
-| `plugins` | string or string[] | none | Plugin entries. Built-in plugins are accepted; other entries warn and are ignored. |
+| `plugins` | string or string[] | none | Stylelint plugin entries. Built-in plugins are accepted; other entries warn and are ignored. |
+| `jsPlugins` | string or string[] | none | Native oxstyle JavaScript plugin modules. Relative paths resolve against the config directory; arrays merge across `extends` and overrides replace the base list. |
 | `ignoreFiles` | string or string[] | none | Glob patterns relative to the config directory; matched files are skipped. |
 | `rules` | object | none | Rule settings keyed by rule name. |
 | `defaultSeverity` | `"error"` or `"warning"` | `"error"` | Severity for rules without their own `severity`. |
@@ -53,13 +54,26 @@ JavaScript and TypeScript configs must export the config object as their default
 | `reportUnscopedDisables` | `DisableSettings` | off | Report disable comments not scoped to a rule. |
 | `configurationComment` | string | `oxstyle` and `stylelint` | Prefix for configuration comments. Custom values replace the built-in `oxstyle` and `stylelint` pair. |
 | `quiet` | boolean | `false` | Report only problems with `error` severity. |
-| `fix` | boolean | `false` | Apply safe fixes in strict mode. |
+| `fix` | boolean | `false` | Apply safe fixes in strict mode. Suggestion fixes require CLI `--fix-suggestions` or Node API `fixSuggestions: true`. |
 | `computeEditInfo` | boolean | `false` | Attach edit info to fixable warnings when not fixing. |
 | `projectAnalysis` | boolean | `false` | Follow local stylesheet imports as reference sources for cross-file rules. Opt-in Oxstyle extension. |
 | `formatter` | string | CLI: `"string"`; Node API: `"json"` | Built-in formatter name. |
 | `maxWarnings` | non-negative integer | none | Warning limit recorded by the Node API and run result. The CLI's exit gate is controlled by `--max-warnings`. |
 | `allowEmptyInput` | boolean | `false` | Succeed when the input matches no files. |
 | `cache` | boolean | `false` | Reuse results from the cache file. |
+
+Config `fix: true` only enables safe fixing, matching Stylelint. To opt into suggestion fixes, keep `fix: true` (or omit it) in the config and pass the CLI flag or Node API option explicitly:
+
+```sh
+# .oxstylerc.json: { "fix": true, "rules": { ... } }
+npx oxstyle "src/**/*.css" --fix-suggestions
+```
+
+```js
+await lint({ files: "src/**/*.css", configFile: ".oxstylerc.json", fixSuggestions: true });
+```
+
+Suggestion fixes apply only while fixing, may change behavior, and are rejected when combined with Node API `fix: false`. `--compute-edit-info` / `computeEditInfo` is ignored while fixing, as with `--fix`.
 
 The `report*Disables` options accept these shapes:
 
@@ -168,6 +182,7 @@ Missing packages and circular `extends` chains are configuration errors.
 | `cssInJs` | no | Replaces the base CSS-in-JS extraction settings for matching files. |
 | `referenceFiles` | no | Replaces reference files for matching files. |
 | `plugins` | no | Built-in plugin entries accepted as in the base config. |
+| `jsPlugins` | no | Replaces the base native JavaScript plugin list for matching files. |
 | `defaultSeverity` | no | Severity override for matching files. |
 | linter options | no | Per-file options such as `quiet`, `fix`, `ignoreDisables` and `report*Disables`. |
 
@@ -176,6 +191,23 @@ An override requires at least one non-negated glob in `files`, and at most 64 ov
 ## `ignoreFiles`
 
 A string or array of gitignore-style patterns. Relative patterns resolve against the config directory (or `--config-basedir`). Files matching the effective config's `ignoreFiles` are skipped. See [Ignore files](/guide/ignore-files).
+
+## `jsPlugins`
+
+`jsPlugins` loads native oxstyle JavaScript plugins. It is an oxstyle extension, separate from Stylelint's `plugins` key, and Node.js starts only when it is present.
+
+```json
+{
+  "jsPlugins": ["./tools/acme-style.mjs"],
+  "rules": {
+    "acme-style/color-no-hex": [true, { "severity": "warning" }]
+  }
+}
+```
+
+The value is a non-empty string or an array of non-empty strings. Path-like entries (`./`, `../` or absolute) resolve against the configuration directory or `configBasedir`; bare package names resolve from `node_modules` above the configuration directory and working directory. `extends` concatenates lists and matching overrides replace the base list when they set `jsPlugins`. Plugin rule names participate in `rules` validation, option validation, disable comments, `quiet`, `disableFix`, `ignoreFiles`, fixes and cache keys. The cache key includes each plugin module's path and content fingerprint.
+
+See [JavaScript plugins](/guide/javascript-plugins) for the author API, view projections and capability matrix. Existing Stylelint JS plugins, PostCSS custom syntax modules, processors, JS custom parsers, async rules and multi-file or type-aware plugins are not supported.
 
 ## `customSyntax`
 

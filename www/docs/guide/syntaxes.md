@@ -81,7 +81,7 @@ A block without `lang` uses the file default (CSS, unless overridden by `--custo
 
 ## Fixing embedded styles
 
-`--fix` applies fixes to extracted `<style>` sections and writes the updated markup back to disk. Remaining warnings are recomputed against the fixed sections, and `--compute-edit-info` ranges are in whole-file UTF-16 code-unit coordinates. Inline `style` attribute values are currently fixed only with `--fix=lax`; strict mode treats the root declaration list as a recoverable parse error and leaves the file untouched.
+`--fix` applies safe fixes to extracted `<style>` sections and writes the updated markup back to disk; `--fix-suggestions` also applies suggestion fixes with the same strict/lax rules. Remaining warnings are recomputed against the fixed sections, and `--compute-edit-info` ranges are in whole-file UTF-16 code-unit coordinates. Inline `style` attribute values are currently fixed only with `--fix=lax`; strict mode treats the root declaration list as a recoverable parse error and leaves the file untouched.
 
 ```sh
 npx oxstyle "src/**/*.vue" --fix

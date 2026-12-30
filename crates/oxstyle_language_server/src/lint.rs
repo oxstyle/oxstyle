@@ -447,9 +447,10 @@ pub(crate) fn lint_text(
         return output;
     };
     let mut has_error_issue = false;
+    let plugin_issues = oxstyle::plugin_config_issues(config);
     // Errors are fatal only when validation is enabled; warnings always surface
     // as notices and linting continues.
-    for issue in config.issues() {
+    for issue in config.issues().iter().chain(plugin_issues.iter()) {
         if issue.is_error() {
             has_error_issue = true;
         }
@@ -881,6 +882,95 @@ mod tests {
                 .map(|diagnostic| &diagnostic.message)
                 .collect::<Vec<_>>()
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lsp_reports_and_fixes_native_js_plugin_rules() {
+        let dir = std::env::temp_dir().join(format!("oxstyle-lsp-plugin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let author = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../napi/src-js/plugin.js")
+            .canonicalize()
+            .unwrap();
+        let text = author.display().to_string().replace('\\', "/");
+        let text = text.strip_prefix("//?/").unwrap_or(&text);
+        let url = format!("file:///{text}");
+        let plugin = format!(
+            "import {{ definePlugin, defineRule }} from {url:?};\n\
+export default definePlugin({{
+  rules: {{
+    \"acme-style/color-no-hex\": defineRule({{
+      meta: {{ messages: {{ unexpected: 'Unexpected hex color \"{{{{color}}}}\".' }}, fixable: \"safe\" }},
+      interests: {{ nodes: [\"Declaration\"], views: [\"value\"] }},
+      visit: {{ Declaration(decl, context) {{
+        if (decl.prop !== \"color\") return;
+        for (const token of decl.value.tokens) {{
+          if (!/^#[0-9a-f]+$/i.test(token.text)) continue;
+          context.report({{
+            node: token,
+            messageId: \"unexpected\",
+            data: {{ color: token.text }},
+            fix: {{ kind: \"safe\", edits: [context.edit.replace(token.span, \"currentColor\")] }},
+          }});
+        }}
+      }} }},
+    }}),
+  }},
+}});\n"
+        );
+        std::fs::write(dir.join("plugin.mjs"), plugin).unwrap();
+        std::fs::write(
+            dir.join(".oxstylerc.json"),
+            r#"{"jsPlugins":["./plugin.mjs"],"rules":{"acme-style/color-no-hex":true}}"#,
+        )
+        .unwrap();
+        let file = dir.join("style.css");
+        let options = Options {
+            cwd: dir.clone(),
+            config: None,
+            config_basedir: None,
+            disable_nested_config: false,
+            patch: oxstyle::LintPatch::default(),
+            custom_syntax: None,
+            quiet: false,
+            validate: true,
+            ignore_path: Vec::new(),
+            ignore_pattern: Vec::new(),
+            default_ignores: true,
+            ignore_files: false,
+            config_ignores: true,
+        };
+        let settings = Settings::default();
+        let (mut workspace, notices) = CachedWorkspace::build(&options, &settings, &dir);
+        assert!(
+            notices.is_empty(),
+            "{:?}",
+            notices.iter().map(|n| &n.message).collect::<Vec<_>>()
+        );
+        let source = "a { color: #fff; }";
+        let output = lint_text(&mut workspace, &settings, Some(&file), "css", source, None);
+        assert!(!output.fatal);
+        assert_eq!(output.diagnostics.len(), 1);
+        let diagnostic = &output.diagnostics[0];
+        assert_eq!(
+            diagnostic.code.as_ref().map(|code| format!("{code:?}")),
+            Some("String(\"acme-style/color-no-hex\")".to_owned())
+        );
+        assert_eq!(diagnostic.range.start.line, 0);
+        assert_eq!(diagnostic.range.start.character, 11);
+        assert_eq!(diagnostic.range.end.character, 15);
+
+        let fixed = lint_text(
+            &mut workspace,
+            &settings,
+            Some(&file),
+            "css",
+            source,
+            Some(FixMode::Strict),
+        );
+        assert_eq!(fixed.fixed.as_deref(), Some("a { color: currentColor; }"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

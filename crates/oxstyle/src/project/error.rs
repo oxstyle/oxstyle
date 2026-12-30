@@ -58,6 +58,8 @@ pub enum UsageError {
     InvalidResults,
     UnsupportedCustomSyntax(String),
     InvalidFixMode(String),
+    /// `fix: false` combined with `fixSuggestions: true`.
+    ConflictingFixOptions,
     /// A malformed path or glob; the message comes from the walker/glob parser.
     InvalidGlob(String),
     SuppressionFileNotFound(PathBuf),
@@ -77,6 +79,9 @@ impl fmt::Display for UsageError {
                 write!(f, "Unsupported customSyntax: {name}")
             }
             Self::InvalidFixMode(mode) => write!(f, "Invalid fix mode: {mode}"),
+            Self::ConflictingFixOptions => {
+                f.write_str("Cannot use `fix: false` with `fixSuggestions: true` options")
+            }
             Self::InvalidGlob(message) => f.write_str(message),
             Self::SuppressionFileNotFound(path) => write!(
                 f,
@@ -129,6 +134,8 @@ pub enum ConfigFailure {
     IgnoreFiles(String),
     /// Reference files could not be resolved or parsed.
     ReferenceFiles(String),
+    /// Native JavaScript plugin modules could not be loaded.
+    Plugins(String),
     NoConfig {
         subject: PathBuf,
     },
@@ -158,7 +165,7 @@ impl ConfigFailure {
                 diagnostic
             }
             Self::Inline(error) => error.diagnostic(),
-            Self::IgnoreFiles(message) | Self::ReferenceFiles(message) => {
+            Self::IgnoreFiles(message) | Self::ReferenceFiles(message) | Self::Plugins(message) => {
                 NativeDiagnostic::error(DiagnosticCode::ConfigFileError, message.clone())
             }
             Self::NoConfig { subject } => NativeDiagnostic::error(
@@ -285,6 +292,7 @@ pub enum LintError {
     UnknownFormatter,
     Serialization(String),
     Suppressions(String),
+    Plugins(String),
 }
 
 impl fmt::Display for LintError {
@@ -296,7 +304,8 @@ impl fmt::Display for LintError {
             Self::InvalidCacheStrategy(error) => error.fmt(f),
             Self::IgnoreMatcher(message)
             | Self::Serialization(message)
-            | Self::Suppressions(message) => f.write_str(message),
+            | Self::Suppressions(message)
+            | Self::Plugins(message) => f.write_str(message),
             Self::UnknownFormatter => f.write_str(INVALID_FORMATTER_OPTION_MESSAGE),
         }
     }
@@ -374,6 +383,7 @@ impl Error for ProjectError {
             Self::Config(
                 ConfigFailure::IgnoreFiles(_)
                 | ConfigFailure::ReferenceFiles(_)
+                | ConfigFailure::Plugins(_)
                 | ConfigFailure::NoConfig { .. },
             )
             | Self::Usage(_)
@@ -470,6 +480,10 @@ mod tests {
             (
                 UsageError::InvalidFixMode("y".into()),
                 "Invalid fix mode: y",
+            ),
+            (
+                UsageError::ConflictingFixOptions,
+                "Cannot use `fix: false` with `fixSuggestions: true` options",
             ),
             (UsageError::InvalidGlob("bad glob".into()), "bad glob"),
             (

@@ -49,9 +49,14 @@ impl Report {
                 } else {
                     Fixable::No
                 };
-                let metadata = rule_metadata
-                    .entry(rule.name)
-                    .or_insert_with_key(|name| RuleMetadata::new(name, fixable));
+                let metadata_url = rule.metadata_url;
+                let metadata = rule_metadata.entry(rule.name).or_insert_with_key(|name| {
+                    let mut metadata = RuleMetadata::new(name, fixable);
+                    if let Some(url) = metadata_url {
+                        metadata.url = Some(url);
+                    }
+                    metadata
+                });
                 metadata.fixable = fixable;
                 if let Some(descriptor) = rule.descriptor {
                     metadata.descriptor = Some(descriptor);
@@ -261,6 +266,7 @@ mod tests {
                     name: "color-hex-length".into(),
                     fixable: true,
                     url: Some("https://example.com/hex".into()),
+                    metadata_url: None,
                     descriptor: Some(DESCRIPTOR),
                 }],
                 cached: false,
@@ -430,12 +436,14 @@ mod tests {
                     name: "suppressions".into(),
                     fixable: false,
                     url: Some("https://example.com/dead".into()),
+                    metadata_url: None,
                     descriptor: None,
                 },
                 RunRule {
                     name: "configuration".into(),
                     fixable: false,
                     url: Some("https://example.com/dead".into()),
+                    metadata_url: None,
                     descriptor: None,
                 },
             ];

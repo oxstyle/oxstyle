@@ -16,7 +16,7 @@ use oxc_span::SourceType;
 
 use super::{
     file_kind::FileKind,
-    fix::apply_fixes,
+    fix::{FixPolicy, apply_fixes},
     pass::{LintPass, lint_css_in_js_fragment},
     runner::{FixMode, Outcome, RunOptions},
 };
@@ -514,7 +514,7 @@ pub(crate) fn lint_script(
     let mut pass = initial;
     let mut applied_fixers: Vec<(String, usize)> = Vec::new();
     for _ in 0..MAX_FIX_PASSES {
-        let Some(next) = apply_fixes(&current, &pass.fixes, true) else {
+        let Some(next) = apply_fixes(&current, &pass.fixes, FixPolicy::SafeOnly) else {
             break;
         };
         let Some(candidate) = lint_script_pass(

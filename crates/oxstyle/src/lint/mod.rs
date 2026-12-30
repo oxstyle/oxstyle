@@ -18,4 +18,5 @@ pub use options::{
     DisableReportSetting, DisableScope, LanguageOptions, LintOptions, LintPatch, RuleOverride,
     RuleOverrideAction,
 };
+pub(crate) use options::{JsMessageOverride, JsPluginSpec, JsRuleSetting};
 pub(crate) use reference::ReferenceRoots;

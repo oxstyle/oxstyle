@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::{
     FileCache, Formatter, GlobOptions, Ignores, LintError, LintSettings, ProjectError, RunFile,
     STALE_SUPPRESSION_RULE, UsageError, absolute, apply_suppressions, file_kind::FileKind,
-    lint_files_cached, try_lint_source,
+    lint_files_cached, plugin, try_lint_source,
 };
 pub use crate::diagnostic::RunConfigIssue;
 use crate::{
@@ -165,13 +165,26 @@ fn globals(config: &LoadedConfig) -> Globals {
     }
 }
 
-fn config_issues(inline: Option<&LoadedConfig>, pool: &ConfigPool) -> Vec<RunConfigIssue> {
+fn config_issues(
+    inline: Option<&LoadedConfig>,
+    pool: &ConfigPool,
+    validate: bool,
+) -> Vec<RunConfigIssue> {
     let mut issues = Vec::new();
     if let Some(config) = inline {
+        let config_path = config.path().map(Path::to_path_buf);
         issues.extend(config.issues().iter().cloned().map(|issue| RunConfigIssue {
-            config_path: config.path().map(Path::to_path_buf),
+            config_path: config_path.clone(),
             issue,
         }));
+        issues.extend(
+            plugin::config_issues(config, validate)
+                .into_iter()
+                .map(|issue| RunConfigIssue {
+                    config_path: config_path.clone(),
+                    issue,
+                }),
+        );
     }
     for config in pool.configs() {
         let config_path = config.path().map(Path::to_path_buf);
@@ -179,6 +192,14 @@ fn config_issues(inline: Option<&LoadedConfig>, pool: &ConfigPool) -> Vec<RunCon
             config_path: config_path.clone(),
             issue,
         }));
+        issues.extend(
+            plugin::config_issues(config, validate)
+                .into_iter()
+                .map(|issue| RunConfigIssue {
+                    config_path: config_path.clone(),
+                    issue,
+                }),
+        );
     }
     issues
 }
@@ -197,10 +218,10 @@ fn first_config_error(issues: &[RunConfigIssue], validate: bool, abort: bool) ->
 fn invalid_warnings(config: &LoadedConfig, validate: bool) -> Vec<RunConfigIssue> {
     if validate {
         let config_path = config.path().map(Path::to_path_buf);
-        config
-            .issues()
-            .iter()
-            .cloned()
+        let mut issues = config.issues().to_vec();
+        issues.extend(plugin::config_issues(config, true));
+        issues
+            .into_iter()
             .map(|issue| RunConfigIssue {
                 config_path: config_path.clone(),
                 issue,
@@ -333,7 +354,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
                         &pool.configs()[index]
                     }
                 };
-                reported_issues = config_issues(inline.as_ref(), &pool);
+                reported_issues = config_issues(inline.as_ref(), &pool, validate);
                 config_error_path =
                     first_config_error(&reported_issues, validate, abort_on_config_error);
                 let config_ignored = settings.ignore_config_files
@@ -362,7 +383,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
                     return Err(ProjectError::Usage(UsageError::MissingInput));
                 }
                 lint_files_cached(&[], &[], settings, &mut file_cache, use_cache)?;
-                reported_issues = config_issues(inline.as_ref(), &pool);
+                reported_issues = config_issues(inline.as_ref(), &pool, validate);
                 config_error_path =
                     first_config_error(&reported_issues, validate, abort_on_config_error);
             } else {
@@ -393,7 +414,7 @@ pub fn run(request: RunRequest) -> Result<RunOutput, ProjectError> {
                     }
                     inputs.push((path, index));
                 }
-                reported_issues = config_issues(inline.as_ref(), &pool);
+                reported_issues = config_issues(inline.as_ref(), &pool, validate);
                 config_error_path =
                     first_config_error(&reported_issues, validate, abort_on_config_error);
                 if config_error_path.is_none() {

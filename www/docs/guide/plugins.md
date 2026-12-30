@@ -46,9 +46,9 @@ Including `node_modules/...` path variants or `index.js` suffixes for those pack
 
 ## What is not supported
 
-JavaScript plugins are not executed. Any other entry in `plugins` produces a non-fatal warning that names the ignored plugin entry and explains that its rules are unavailable. If the config also enables rules from that plugin, those rules are reported as unknown rules with a hint that JavaScript plugin rules are not executed. The same applies to JavaScript custom syntax modules and Stylelint processors.
+Existing Stylelint JavaScript plugins are not executed. Any other entry in `plugins` produces a non-fatal warning that names the ignored plugin entry and explains that its rules are unavailable. If the config also enables rules from that plugin, those rules are reported as unknown rules with a hint that JavaScript plugin rules are not executed. The same applies to JavaScript custom syntax modules and Stylelint processors.
 
-If your config depends on a third-party JavaScript plugin, keep that rule in Stylelint or run both linters while you replace the plugin with built-in rules. There is no plugin API for adding new rules to Oxstyle at runtime.
+If your config depends on a third-party Stylelint JavaScript plugin, port its rules to the [native JavaScript plugin API](/guide/javascript-plugins), keep that rule in Stylelint while you migrate, or run both linters while you replace the plugin with built-in rules. Native oxstyle plugins are loaded through the separate `jsPlugins` key.
 
 ## Presets
 

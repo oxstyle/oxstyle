@@ -342,6 +342,7 @@ impl<'a> Tester<'a> {
                 crate::project::runner::RunOptions {
                     quiet: false,
                     fix: fix.then_some(crate::project::runner::FixMode::Lax),
+                    fix_suggestions: false,
                     compute_edit_info: false,
                     collect_timings: false,
                 },

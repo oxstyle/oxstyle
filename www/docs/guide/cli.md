@@ -61,8 +61,9 @@ By default every linted file uses the nearest config above it. Pass `--no-nested
 
 | Option | Description |
 | --- | --- |
-| `--fix[=strict\|lax]` | Apply safe fixes in place, or write fixed stdin to stdout. Defaults to strict. Use `--fix=lax` for lax mode. |
-| `--compute-edit-info` | Attach fix range and replacement text to fixable JSON warnings. Ignored with `--fix`. |
+| `--fix[=strict\|lax]` | Apply safe fixes in place, or write fixed stdin to stdout. Defaults to strict. Use `--fix=lax` for lax mode. Never applies suggestion fixes. |
+| `--fix-suggestions` | Also apply suggestion fixes. Implies `--fix` (strict unless `--fix=strict\|lax` is also given); may change behavior, so review the result. |
+| `--compute-edit-info` | Attach fix range and replacement text to fixable JSON warnings. Ignored with `--fix` or `--fix-suggestions`. |
 | `-f, --formatter <NAME>` | Report format: `agent`, `checkstyle`, `compact`, `github`, `gitlab`, `json`, `junit`, `sarif`, `string`, `tap`, `unix` or `verbose`. Defaults to `string`. `--format <NAME>` is an alias. |
 | `--color`, `--no-color` | Force or disable colored output. |
 | `-o, --output-file <PATH>` | Also write the uncolored report to a file. Parent directories are created. |
@@ -81,6 +82,16 @@ Reports are written to stderr. `--fix` does not suppress the report for remainin
 Suppressions are experimental: runs that activate `--suppress`, `--suppress-location` or `--prune-suppressions` print the experimental notice to stderr with the human-readable `string`, `verbose`, `compact` and `unix` formatters. The notice is omitted with `--silent` and with machine-readable formatters (`json`, `sarif`, `gitlab`, `checkstyle`, `junit`, `tap`, `github`, `agent`) so machine output stays parseable. `--suppress`, `--suppress=<rule>` and `--prune-suppressions` require file paths or globs; combining `--suppress` with `--suppress=<rule>`, or using either suppression mode with piped stdin, exits `64`. When a suppressions file exists, its counts are applied on every run and unused entries are pruned when recording new suppressions. `--prune-suppressions` removes stale entries explicitly without recording new problems and exits `64` with the resolved path when the suppressions file does not exist; it cannot be combined with `--suppress`. `--fix` never edits the suppressions file automatically. On a normal run with an active suppressions file, stale entries produce a `warning`-severity diagnostic with rule `suppressions` naming the stale files/rules and a runnable `oxstyle --prune-suppressions` command with the current paths and `--suppress-location` when used; normal lint findings are still reported. `--quiet` and config `quiet` suppress these maintenance diagnostics, `--silent` suppresses the report and notice, and `--deny-warnings`/`--max-warnings` ignore the stale diagnostic. See [Bulk suppressions](/guide/suppressions).
 
 `--fix=lax` recovers files with syntax errors and applies fixes, while strict mode does not fix files with any syntax error.
+
+`--fix` and `--fix-suggestions` share the same strict/lax modes, rollback rules, fixpoint passes, stdin output and cache invalidation. The difference is the fix kinds applied: `--fix` applies safe fixes only, while `--fix-suggestions` also applies suggestion fixes (including `suggestion` fixes from native JS plugins). `--fix-suggestions` without `--fix` implies strict fixing; combining flags such as `--fix=lax --fix-suggestions` selects lax mode with suggestions.
+
+```sh
+npx oxstyle "src/**/*.css" --fix                  # safe fixes only
+npx oxstyle "src/**/*.css" --fix-suggestions      # safe + suggestion fixes
+npx oxstyle "src/**/*.css" --fix=lax --fix-suggestions
+```
+
+Suggestion fixes may change behavior; review the diff. The Node API equivalent is `fixSuggestions: true` (which conflicts with `fix: false`).
 
 ### Ignore and disable options
 

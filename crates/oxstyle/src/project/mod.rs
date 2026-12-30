@@ -14,6 +14,7 @@ mod execute;
 pub mod file_kind;
 pub(crate) mod fix;
 pub(crate) mod pass;
+mod plugin;
 mod reference;
 mod run;
 pub mod runner;
@@ -51,7 +52,7 @@ pub use crate::diagnostic::{Linted, RunFile, RunRule};
 use crate::{
     Syntax,
     config::LoadedConfig,
-    diagnostic::{Severity, StylelintWarning},
+    diagnostic::{Issue, Severity, StylelintWarning},
     lint::{DisableReportSetting, LintPatch},
 };
 
@@ -318,7 +319,11 @@ impl Ignores {
 pub struct LintSettings {
     pub custom_syntax: Option<Syntax>,
     pub quiet: bool,
+    /// `Some(mode)` fixes; `None` leaves fixing to the config's `fix` option.
     pub fix: Option<FixMode>,
+    /// Apply suggestion fixes in addition to safe fixes while fixing. Implies
+    /// fixing in strict mode when `fix` is `None`.
+    pub fix_suggestions: bool,
     pub compute_edit_info: bool,
     /// Whether the config's `ignoreFiles` apply to files in this run.
     pub ignore_config_files: bool,
@@ -334,6 +339,7 @@ impl Default for LintSettings {
             custom_syntax: None,
             quiet: false,
             fix: None,
+            fix_suggestions: false,
             compute_edit_info: false,
             ignore_config_files: true,
             collect_timings: false,
@@ -351,6 +357,15 @@ pub fn custom_url<'a>(rules: &'a [RunRule], rule: &str) -> Option<&'a str> {
         .iter()
         .find(|run| run.name == rule)
         .and_then(|run| run.url.as_deref())
+}
+
+/// Validates `jsPlugins` modules, rule names and rule options for a loaded config.
+///
+/// Returns the same config issues the CLI and Node API report. Plugin-free configs
+/// return an empty list without starting Node.
+#[must_use]
+pub fn plugin_config_issues(config: &LoadedConfig) -> Vec<Issue> {
+    plugin::config_issues(config, true)
 }
 
 /// Lints one text.
@@ -401,11 +416,12 @@ pub(crate) fn try_lint_source(
     let quiet = settings.quiet || resolved.options.quiet;
     let fix = settings
         .fix
-        .or_else(|| resolved.options.fix.then_some(FixMode::Strict));
+        .or_else(|| (settings.fix_suggestions || resolved.options.fix).then_some(FixMode::Strict));
     let compute_edit_info = settings.compute_edit_info || resolved.options.compute_edit_info;
     let run = RunOptions {
         quiet,
         fix,
+        fix_suggestions: settings.fix_suggestions,
         compute_edit_info,
         collect_timings: settings.collect_timings,
     };
@@ -427,7 +443,9 @@ pub(crate) fn try_lint_source(
     let rules = if warnings.iter().any(|w| w.rule == PARSE_ERROR_RULE) {
         Vec::new()
     } else {
-        resolved.run_rules().to_vec()
+        let mut rules = resolved.run_rules().to_vec();
+        rules.extend(plugin::run_rules(&resolved));
+        rules
     };
     // After fixing, warning positions describe the new text, so edit info (which is
     // relative to `source`) is only meaningful without a fix. A syntax error has none.
@@ -629,6 +647,56 @@ mod tests {
             fix: Some(FixMode::Lax),
             ..LintSettings::default()
         }
+    }
+
+    #[test]
+    fn fix_suggestions_implies_strict_fixing_even_when_config_fix_is_false() {
+        let config = loaded(json!({
+            "fix": false,
+            "rules": { "color-hex-length": "short" }
+        }));
+        let linted = super::lint_source(
+            SOURCE,
+            None,
+            &config,
+            LintSettings {
+                fix_suggestions: true,
+                ..LintSettings::default()
+            },
+        );
+        assert!(linted.autofixed);
+        assert_eq!(linted.fixed.as_deref(), Some("a { color: #fff; }"));
+        assert!(linted.warnings.is_empty());
+    }
+
+    #[test]
+    fn cache_keys_include_the_fix_suggestions_setting() {
+        let dir = TempDir::new("cache-fix-suggestions");
+        let clean = dir.write("clean.css", b"a { color: red; }");
+        let inputs = vec![(clean, 0)];
+        let config = || loaded(json!({"rules": {"block-no-empty": true}}));
+        let settings = || LintSettings {
+            fix_suggestions: true,
+            ..LintSettings::default()
+        };
+        let mut cache = super::FileCache::new(None, "metadata", &dir.0).unwrap();
+        let first =
+            super::lint_files_cached(&inputs, &[config()], settings(), &mut cache, true).unwrap();
+        assert!(!first[0].as_ref().unwrap().cached);
+
+        let mut cache = super::FileCache::new(None, "metadata", &dir.0).unwrap();
+        let second = super::lint_files_cached(
+            &inputs,
+            &[config()],
+            LintSettings::default(),
+            &mut cache,
+            true,
+        )
+        .unwrap();
+        assert!(
+            !second[0].as_ref().unwrap().cached,
+            "changing fixSuggestions must invalidate the cache"
+        );
     }
 
     // ---- SourceText -------------------------------------------------------------------

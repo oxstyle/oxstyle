@@ -173,13 +173,19 @@ struct Cli {
         num_args = 0..=1,
         require_equals = true,
         default_missing_value = "strict",
-        help = "Fix problems in place, or write fixed stdin to stdout (--fix[=strict|lax])"
+        help = "Fix safe problems in place, or write fixed stdin to stdout (--fix[=strict|lax])"
     )]
     fix: Option<FixArg>,
 
     #[arg(
         long,
-        help = "Attach edit info to warnings in json output (ignored with --fix)"
+        help = "Also apply suggestion fixes (implies --fix; use with --fix=lax for lax syntax recovery)"
+    )]
+    fix_suggestions: bool,
+
+    #[arg(
+        long,
+        help = "Attach edit info to warnings in json output (ignored with --fix or --fix-suggestions)"
     )]
     compute_edit_info: bool,
 
@@ -647,7 +653,12 @@ fn lint_settings(cli: &Cli) -> LintSettings {
     LintSettings {
         custom_syntax: cli.custom_syntax.as_deref().and_then(syntax_from_name),
         quiet: cli.quiet,
-        fix: cli.fix_mode(),
+        // `--fix-suggestions` opts into suggestion fixes and implies strict fixing
+        // unless `--fix=strict|lax` chooses the syntax mode.
+        fix: cli
+            .fix_mode()
+            .or_else(|| cli.fix_suggestions.then_some(FixMode::Strict)),
+        fix_suggestions: cli.fix_suggestions,
         compute_edit_info: cli.compute_edit_info,
         ignore_config_files: !cli.no_ignore(IgnoreKind::Config),
         collect_timings: cli.debug.contains(&DebugOption::Timings),

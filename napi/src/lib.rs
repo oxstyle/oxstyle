@@ -200,16 +200,25 @@ pub struct LinterOptions {
     ///
     /// @see [disableDefaultIgnores](https://stylelint.io/user-guide/options/#disabledefaultignores)
     pub disable_default_ignores: Option<bool>,
-    /// Automatically fix problems where possible.
+    /// Automatically fix safe problems where possible.
     ///
     /// `true` uses strict mode. Pass `"strict"` or `"lax"` to choose a mode explicitly.
-    /// In lax mode only recoverable style syntax errors may be fixed.
+    /// In lax mode only recoverable style syntax errors may be fixed. Suggestion fixes
+    /// require `fixSuggestions: true`.
     ///
     /// @default false
     ///
     /// @see [fix](https://stylelint.io/user-guide/options/#fix)
     #[napi(ts_type = "FixOption")]
     pub fix: Option<Either<bool, String>>,
+    /// Apply suggestion fixes in addition to safe fixes.
+    ///
+    /// Implies fixing in strict mode unless `fix` chooses `"strict"` or `"lax"`. Cannot
+    /// be combined with `fix: false`. Suggestion fixes can change behavior, so review
+    /// the result.
+    ///
+    /// @default false
+    pub fix_suggestions: Option<bool>,
     /// Attach the fix range and replacement text to warnings when not fixing.
     ///
     /// @default false
@@ -740,15 +749,25 @@ fn run_lint(options: LinterOptions, include_report: bool) -> Result<LinterResult
         Some(name) => Some(parse_custom_syntax(name)?),
         None => None,
     };
+    let fix_suggestions = options.fix_suggestions.unwrap_or(false);
+    if fix_suggestions && matches!(&options.fix, Some(Either::A(false))) {
+        return Err(usage_error(UsageError::ConflictingFixOptions));
+    }
     let fix = match options.fix {
         Some(Either::A(flag)) => fix_from_bool(flag),
         Some(Either::B(ref mode)) => Some(parse_fix_mode(mode)?),
         None => None,
     };
+    let fix = if fix_suggestions {
+        fix.or(Some(FixMode::default()))
+    } else {
+        fix
+    };
     let settings = LintSettings {
         custom_syntax,
         quiet: options.quiet.unwrap_or(false),
         fix,
+        fix_suggestions,
         compute_edit_info: options.compute_edit_info.unwrap_or(false),
         ..LintSettings::default()
     };
