@@ -1261,6 +1261,68 @@ fn plugin_free_json_config_does_not_need_node() {
 }
 
 #[test]
+fn sample_plugin_fixtures_read_projected_views_across_syntaxes() {
+    let dir = TempDir::new("sample-plugins");
+    dir.write(
+        "sample-visitor.mjs",
+        include_str!("../../../napi/test/fixtures/plugins/sample-visitor.mjs"),
+    );
+    dir.write(
+        "sample-query.mjs",
+        include_str!("../../../napi/test/fixtures/plugins/sample-query.mjs"),
+    );
+    let config = json!({
+        "jsPlugins": ["./sample-visitor.mjs", "./sample-query.mjs"],
+        "rules": {
+            "sample/color-no-hex": true,
+            "sample/selector-no-id": true,
+            "sample/media-prelude": true
+        }
+    });
+
+    for (filename, code) in [
+        ("style.css", "a { color: #fff; }"),
+        ("style.scss", "$x: 1;\na { color: #fff; }"),
+        ("style.less", "@x: 1;\na { color: #fff; }"),
+        ("style.sass", "a\n  color: #fff\n"),
+    ] {
+        let output = run_request(
+            dir.path(),
+            config.clone(),
+            RunInput::Code {
+                text: code.to_owned(),
+                filename: Some(dir.path().join(filename)),
+            },
+            LintSettings::default(),
+            false,
+        )
+        .unwrap();
+        let warnings = &first_file(&output).linted.as_ref().unwrap().warnings;
+        assert_eq!(warnings.len(), 1, "{filename}: {warnings:?}");
+        assert_eq!(warnings[0].rule, "sample/color-no-hex");
+        assert_eq!(
+            warnings[0].text,
+            "Unexpected hex color \"#fff\". (sample/color-no-hex)"
+        );
+    }
+
+    let output = run_request(
+        dir.path(),
+        config.clone(),
+        RunInput::Code {
+            text: "#app { color: red; }\n@media print { a { color: red; } }".to_owned(),
+            filename: Some(dir.path().join("style.css")),
+        },
+        LintSettings::default(),
+        false,
+    )
+    .unwrap();
+    let warnings = &first_file(&output).linted.as_ref().unwrap().warnings;
+    let rules: Vec<&str> = warnings.iter().map(|warning| warning.rule).collect();
+    assert_eq!(rules, vec!["sample/selector-no-id", "sample/media-prelude"]);
+}
+
+#[test]
 fn js_plugins_config_shape_and_path_resolution() {
     let dir = TempDir::new("config-shape");
     let loaded = LoadedConfig::from_json(

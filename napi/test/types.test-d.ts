@@ -1,11 +1,23 @@
 // Compile-time tests for src-js/index.d.ts; run with `pnpm --dir napi test:types`.
 import oxstyle, { defineConfig, formatters, lint, resolveConfig } from "../src-js/index.js";
 import { definePlugin, defineRule } from "../src-js/plugin.js";
+import {
+  assertWarning,
+  assertWarnings,
+  testRule,
+} from "../src-js/plugin-testing.js";
 import type {
   Plugin as JsPlugin,
   Rule as JsRule,
   RuleContext as JsRuleContext,
 } from "../src-js/plugin.js";
+import type {
+  ConfigErrorFixture,
+  ExpectedWarning,
+  RejectFixture,
+  TestRuleOptions,
+  TestRuleSummary,
+} from "../src-js/plugin-testing.js";
 import type {
   CacheStrategy,
   ConfigOverride,
@@ -264,6 +276,51 @@ const jsPlugin: JsPlugin = definePlugin({
 });
 void jsPlugin;
 void fixMode;
+
+const expectedPluginWarning: ExpectedWarning = {
+  message: 'Unexpected hex color "#fff".',
+  line: 1,
+  column: 12,
+  endLine: 1,
+  endColumn: 16,
+  span: { start: 11, end: 15 },
+  severity: "warning",
+};
+const pluginRejectFixture: RejectFixture = {
+  code: "a { color: #fff; }",
+  ...expectedPluginWarning,
+  fix: { kind: "safe", output: "a { color: currentColor; }" },
+};
+const pluginConfigError: ConfigErrorFixture = {
+  config: "bad",
+  path: "rules.acme-style/color-no-hex",
+  message: /Expected true/,
+};
+const pluginTestOptions: TestRuleOptions = {
+  plugin: jsPlugin,
+  rule: "acme-style/color-no-hex",
+  syntax: "css",
+  config: [true, { severity: "warning" }],
+  accept: ["a { color: red; }", { code: "a { color: red; }", quiet: false }],
+  reject: [pluginRejectFixture],
+  configErrors: [pluginConfigError],
+  quiet: false,
+  ignoreDisables: false,
+  defaultSeverity: "warning",
+};
+const pluginTestSummary: Promise<TestRuleSummary> = testRule(pluginTestOptions);
+void pluginTestSummary;
+assertWarning({}, expectedPluginWarning, { code: "a { color: #fff; }", rule: "acme-style/color-no-hex" });
+assertWarnings([], [expectedPluginWarning], { code: "a { color: #fff; }" });
+type _testRuleRejectsUnknownSyntax = ExpectTrue<AssertNotAssignable<
+  { plugin: JsPlugin; rule: string; syntax: "postcss-html" },
+  TestRuleOptions
+>>;
+type _testRuleRequiresRule = ExpectTrue<AssertNotAssignable<{ plugin: JsPlugin }, TestRuleOptions>>;
+type _pluginFixRejectsUnknownKind = ExpectTrue<AssertNotAssignable<
+  { kind: "auto"; output: string },
+  NonNullable<RejectFixture["fix"]>
+>>;
 
 const api: PublicApi = {
   version: oxstyle.version,

@@ -31,6 +31,10 @@
     "./plugin": {
       "types": "./src-js/plugin.d.ts",
       "default": "./src-js/plugin.js"
+    },
+    "./plugin/testing": {
+      "types": "./src-js/plugin-testing.d.ts",
+      "default": "./src-js/plugin-testing.js"
     }
   },
   "bin": {
@@ -42,6 +46,8 @@
     "src-js/index.d.ts",
     "src-js/plugin.js",
     "src-js/plugin.d.ts",
+    "src-js/plugin-testing.js",
+    "src-js/plugin-testing.d.ts",
     "src-js/rules.d.ts",
     "src-js/cli.js",
     "configuration_schema.json",
@@ -59,6 +65,7 @@
     "generate:rules": "node scripts/generate-rules.mjs",
     "generate:schema": "node scripts/generate-schema.mjs",
     "test": "node --test test/index.test.mjs test/schema.test.mjs",
+    "test:plugins": "node --test test/plugin-harness.test.mjs",
     "test:types": "tsc --noEmit",
     "test:rules": "node scripts/generate-rules.mjs --check",
     "test:schema": "node scripts/generate-schema.mjs --check",
