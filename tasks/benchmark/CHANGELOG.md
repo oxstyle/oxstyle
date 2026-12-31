@@ -2,6 +2,50 @@
 
 <!-- Generated for the oxstyle-benchmark crate from napi/CHANGELOG.md by .github/scripts/sync-cargo-version.mjs. Do not edit manually. -->
 
+## 0.4.0
+
+### Minor Changes
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Add opt-in `cssInJs` extraction for tagged templates in JavaScript, JSX, TypeScript and TSX files, with lint diagnostics, fixes and edit information mapped back to original source positions.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Implement Stylelint-compatible CSS Value Definition Syntax parsing and matching for `languageOptions.syntax` and rule-level `propertiesSyntax` and `typesSyntax`, avoiding false positives for custom grammars.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Add `--report-disable-severity <error|warning>` to control the severity of diagnostics reported by the disable-directive checks (needless, invalid-scope, descriptionless and unscoped disables).
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Add structured native diagnostics for configuration, CLI and frontend failures with stable codes, exact nested paths for `languageOptions` errors, actionable remediation and consistent rendering across the CLI, Node API and LSP.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Add the native JavaScript plugin API through `jsPlugins`, running plugin rules in a lazy Node sidecar with read-only model views and Rust-owned lint policy, plus opt-in suggestion fix application with `--fix-suggestions` / `fixSuggestions`.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Add `--no-nested-config` (alias `--disable-nested-config`), Node API `disableNestedConfig` and the LSP equivalent to resolve every input against one root configuration instead of nested config files.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Add the first-party plugin test harness under `oxstyle/plugin/testing` for testing native plugin rules through the production Node API, parser and host-policy path.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Add opt-in `projectAnalysis` mode (`--project-analysis` / `--no-project-analysis`, config, Node API and LSP) that follows local `@use`, `@forward` and `@import` dependencies and includes imported files in reference resolution and cache invalidation.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Extract the shared `oxstyle_diagnostics` crate and make `oxstyle_report` a pure render library whose `Report::render` receives an explicit `RenderContext` instead of reading terminal or environment state.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Add `--prune-suppressions` to remove stale suppressions without recording new problems, and report stale suppression entries with a diagnostic that includes the command to prune them.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Add the built-in `oxstyle:tailwind` preset for Tailwind CSS v4, with embedded directives, functions and type/property definitions, while preserving the external `@dreamsicle.io/stylelint-config-tailwindcss` path and merging `languageOptions` additions.
+
+### Patch Changes
+
+- [`4c2de6b`](https://github.com/oxstyle/oxstyle/commit/4c2de6bcaa28b9380a080eb613dfae27b7b90190) Thanks [@outslept](https://github.com/outslept)! - Reduce CLI and language-server dependencies: the CLI and conformance runner use `bpaf` instead of `clap`, file URIs use `url-fluent-uri` without the `url`/ICU stack, and `textwrap` is pinned to 0.16.2. Clean up and document the diagnostics, report and language-server APIs, split report formatters into modules, and fix LSP settings, line-ending and local file-read handling.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Fix at-rule and at-rule-descriptor scanners for indented Sass/SugarSS so indented at-rules no longer consume the rest of the file and later at-rules and descriptors are reported correctly.
+
+- [`07a8144`](https://github.com/oxstyle/oxstyle/commit/07a8144e9b5576ab51284d6e1cd077dfaa8057ad) Thanks [@outslept](https://github.com/outslept)! - Add `--migrate` for non-destructive Stylelint config migration, with JSON/JSONC/JS/TS input, comment-preserving JSONC output, built-in plugin stripping, explicit diagnostics for unsupported pieces and documented exit codes.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Reduce allocations across built-in lint rules, lowering memory use on normal stylesheet workloads without changing findings.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Reduce allocations across Less rules and their shared paths.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Reduce allocations across the `order/` rules.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Skip descriptor checks in `at-rule-descriptor-no-unknown` for prelude-only custom at-rules that have no declared descriptors.
+
+- [`763957a`](https://github.com/oxstyle/oxstyle/commit/763957abe47ddf3639eb14ac280fabe076dfd059) Thanks [@outslept](https://github.com/outslept)! - Use `unicode-width` for terminal report width calculations, fixing wrapping for wide characters and grapheme sequences while keeping existing formatter output stable.
+
 ## 0.3.0
 
 ### Minor Changes
