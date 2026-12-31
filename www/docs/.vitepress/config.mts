@@ -8,7 +8,7 @@ const version =
     /^version = "([^"]+)"/m,
   )?.[1] ?? ''
 
-const repository = 'https://github.com/outslept/oxstyle'
+const repository = 'https://github.com/oxstyle/oxstyle'
 
 const guideSidebar = [
   {

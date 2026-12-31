@@ -17,7 +17,7 @@ import InstallCommand from './InstallCommand.vue'
           </a>
           <a
             class="ox-button ox-button--secondary"
-            href="https://github.com/outslept/oxstyle"
+            href="https://github.com/oxstyle/oxstyle"
             target="_blank"
             rel="noopener noreferrer"
           >
