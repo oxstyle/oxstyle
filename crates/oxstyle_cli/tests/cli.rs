@@ -64,6 +64,35 @@ fn run_with_stdin(dir: &Path, args: &[&str], input: &[u8]) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// A `PATH` that contains no `node` executable: an empty directory, plus the system
+/// directory on Windows so process startup still finds the system libraries.
+fn node_free_path(empty_bin: &Path) -> std::ffi::OsString {
+    #[cfg(windows)]
+    {
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            let system32 = PathBuf::from(system_root).join("System32");
+            if system32.is_dir() {
+                let mut path = empty_bin.as_os_str().to_os_string();
+                path.push(";");
+                path.push(system32.as_os_str());
+                return path;
+            }
+        }
+    }
+    empty_bin.as_os_str().to_os_string()
+}
+
+fn run_without_node(dir: &Path, args: &[&str]) -> Output {
+    let empty_bin = dir.join("empty-bin");
+    fs::create_dir_all(&empty_bin).unwrap();
+    let path = node_free_path(&empty_bin);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oxstyle"));
+    command.current_dir(dir).args(args).env("PATH", &path);
+    #[cfg(windows)]
+    command.env("Path", &path);
+    command.output().unwrap()
+}
+
 fn stderr_text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
@@ -2006,4 +2035,80 @@ fn stdin_fix_restores_a_byte_order_mark() {
     let output = run_with_stdin(dir.path(), &["--fix"], b"a { color: #ffffff; }");
     assert_eq!(output.status.code(), Some(0), "{}", stderr_text(&output));
     assert_eq!(output.stdout, b"a { color: #fff; }");
+}
+
+// JSON and JSONC configs are read natively, so they must keep working when no Node.js
+// executable is reachable. The clean file exits 0; the violating file still reports
+// its warning, which proves the config was actually loaded without Node.
+#[test]
+fn json_configs_do_not_require_node() {
+    for (name, config) in [
+        (".oxstylerc.json", r#"{"rules":{"block-no-empty":true}}"#),
+        (
+            ".oxstylerc.jsonc",
+            "{\n// comment\n\"rules\": {\"block-no-empty\": true,},\n}",
+        ),
+    ] {
+        let dir = TempDir::new("json-without-node");
+        write(dir.path(), name, config);
+        write(dir.path(), "a.css", "a {}");
+        write(dir.path(), "clean.css", "a { color: red; }");
+
+        let output = run_without_node(dir.path(), &["clean.css"]);
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert!(output.stdout.is_empty(), "{name}");
+        assert!(output.stderr.is_empty(), "{name}: {}", stderr_text(&output));
+
+        let output = run_without_node(dir.path(), &["a.css"]);
+        assert_eq!(output.status.code(), Some(2), "{name}");
+        let stderr = stderr_text(&output);
+        assert!(stderr.contains("Empty block"), "{name}: {stderr}");
+        assert!(stderr.contains("block-no-empty"), "{name}: {stderr}");
+
+        let output = run_without_node(dir.path(), &["--print-config", "a.css"]);
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert!(output.stderr.is_empty(), "{name}: {}", stderr_text(&output));
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["rules"]["block-no-empty"], serde_json::json!([true]));
+    }
+}
+
+// JavaScript and TypeScript configs are evaluated through Node, so without Node they
+// must fail with the configuration error and exit code 78 instead of linting.
+#[test]
+fn module_configs_without_node_fail_with_a_config_error() {
+    for name in ["config.mjs", "config.js", "config.ts"] {
+        let dir = TempDir::new("module-without-node");
+        write(
+            dir.path(),
+            name,
+            "export default { rules: { 'block-no-empty': true } };",
+        );
+        write(dir.path(), "a.css", "a {}");
+
+        let output = run_without_node(dir.path(), &["--config", name, "a.css"]);
+        assert_eq!(output.status.code(), Some(78), "{name}");
+        let stderr = stderr_text(&output);
+        assert!(
+            stderr.contains("Cannot start Node.js to load the configuration:"),
+            "{name}: {stderr}"
+        );
+        assert!(stderr.contains(name), "{name}: {stderr}");
+    }
+
+    let dir = TempDir::new("module-discovery-without-node");
+    write(
+        dir.path(),
+        "oxstyle.config.mts",
+        "export default { rules: { 'block-no-empty': true } };",
+    );
+    write(dir.path(), "a.css", "a {}");
+    let output = run_without_node(dir.path(), &["a.css"]);
+    assert_eq!(output.status.code(), Some(78));
+    let stderr = stderr_text(&output);
+    assert!(
+        stderr.contains("Cannot start Node.js to load the configuration:"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("oxstyle.config.mts"), "{stderr}");
 }
