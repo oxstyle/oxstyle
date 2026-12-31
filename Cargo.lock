@@ -917,7 +917,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cow-utils",
  "globset",
@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle-benchmark"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "criterion2",
  "oxstyle",
@@ -951,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle-conformance"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bpaf",
  "cow-utils",
@@ -963,7 +963,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle-napi"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cow-utils",
  "napi",
@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle_cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bpaf",
  "cow-utils",
@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle_diagnostics"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle_language_server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cow-utils",
  "memchr",
@@ -1016,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "oxstyle_report"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "oxstyle_diagnostics",
  "rustc-hash",
