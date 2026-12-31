@@ -270,30 +270,40 @@ jobs:
         include:
           - runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            run_tests: true
+            run_node_tests: true
+            run_cli_smoke: true
           - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-            run_tests: true
+            run_node_tests: true
+            run_cli_smoke: true
+          # Static musl CLIs run on matching-architecture Ubuntu runners, but a
+          # glibc Node.js host cannot load the musl addon.
           - runner: ubuntu-22.04
             target: x86_64-unknown-linux-musl
-            run_tests: false
+            run_node_tests: false
+            run_cli_smoke: true
           - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-musl
-            run_tests: false
+            run_node_tests: false
+            run_cli_smoke: true
           # Build both macOS targets on Intel runners: arm64 runners queue for long
           # stretches, and arm64 binaries cannot be executed there for tests.
           - runner: macos-15-intel
             target: aarch64-apple-darwin
-            run_tests: false
+            run_node_tests: false
+            run_cli_smoke: false
           - runner: macos-15-intel
             target: x86_64-apple-darwin
-            run_tests: true
+            run_node_tests: true
+            run_cli_smoke: true
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
-            run_tests: true
+            run_node_tests: true
+            run_cli_smoke: true
           - runner: windows-2025
             target: aarch64-pc-windows-msvc
-            run_tests: false
+            run_node_tests: false
+            run_cli_smoke: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -333,7 +343,7 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --dir napi run build
       - name: Test Node-API
-        if: matrix.run_tests
+        if: matrix.run_node_tests
         run: |
           pnpm --dir napi test
           pnpm --dir napi run verify
@@ -341,12 +351,12 @@ jobs:
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: pnpm --dir napi run test:plugins
       - name: Run system tests
-        if: matrix.run_tests
+        if: matrix.run_node_tests
         run: node --test "napi/test/system/**/*.test.*js"
       - name: Build and test CLI
         env:
           RELEASE: ${{ inputs.release }}
-          RUN_TESTS: ${{ matrix.run_tests }}
+          RUN_CLI_SMOKE: ${{ matrix.run_cli_smoke }}
         run: |
           if [[ $TARGET == *-musl ]]; then
             cargo zigbuild --locked --release --bin oxstyle --target "$TARGET"
@@ -355,8 +365,25 @@ jobs:
           fi
           executable=oxstyle
           if [[ "$RUNNER_OS" == Windows ]]; then executable=oxstyle.exe; fi
-          if [[ $RUN_TESTS == true ]]; then
-            "target/$TARGET/release/$executable" --version
+          if [[ $RUN_CLI_SMOKE == true ]]; then
+            binary="$PWD/target/$TARGET/release/$executable"
+            "$binary" --version
+            smoke=$(mktemp -d)
+            trap 'rm -rf "$smoke"' EXIT
+            printf '{"rules":{"color-no-invalid-hex":true}}\n' > "$smoke/.oxstylerc.json"
+            printf 'a { color: #12; }\n' > "$smoke/sample.css"
+            set +e
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              output=$(cd "$smoke" && "$binary" sample.css 2>&1)
+            else
+              output=$(cd "$smoke" && PATH=/nonexistent "$binary" sample.css 2>&1)
+            fi
+            status=$?
+            set -e
+            if [[ $status -ne 2 ]] || ! grep -F 'color-no-invalid-hex' <<< "$output" > /dev/null; then
+              printf 'CLI smoke test failed with exit code %s:\n%s\n' "$status" "$output" >&2
+              exit 1
+            fi
           fi
           if [[ "$RELEASE" == true ]]; then
             tar -czf "oxstyle-$TARGET.tar.gz" -C "target/$TARGET/release" "$executable"
