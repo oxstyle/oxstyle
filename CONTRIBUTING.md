@@ -287,6 +287,12 @@ test the Node-API package, system tests and CLI on the native matrix. Matching j
 pull request touches the relevant paths. The separate `.github/workflows/security.yml` workflow
 checks workflow scripts, workflow security and dependency policy.
 
+A Node compatibility matrix runs the JavaScript-facing checks on the supported Node.js lines
+declared in `napi/package.json`: 22.22.2, 24.15.0 and the current Node.js 26 release. Each
+version reuses the Linux x64 binding from the canonical Node.js 24.24.0 native build and runs
+the package tests, `napi` verify checks, CLI smoke test and an `oxstyle.config.ts`
+configuration case. The canonical build and release jobs remain on Node.js 24.24.0.
+
 ### Before submitting checklist
 
 - [ ] Formatting passes (`just fmt` and `cargo fmt --all --check`)
