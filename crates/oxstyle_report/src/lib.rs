@@ -18,3 +18,4 @@ pub use result::{
     Deprecation, Fixable, FixedRule, InvalidOptionWarning, LintResult, ParseError, Report,
     ReportParts, RuleDescriptor, RuleMetadata, Severity, Warning, WarningFix,
 };
+pub use text::strip_terminal_sequences;

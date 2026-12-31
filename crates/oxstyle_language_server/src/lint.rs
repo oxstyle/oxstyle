@@ -623,8 +623,12 @@ pub(crate) fn lint_files(
     };
     let mut results = Vec::new();
     for file in files {
-        let Ok(source) = SourceText::read(&file) else {
-            continue;
+        let source = match SourceText::read(&file) {
+            Ok(source) => source,
+            Err(error) => {
+                notices.push(Notice::from_error(&ProjectError::io(&file, error)));
+                continue;
+            }
         };
         let language_id = language_id_for_path(&file);
         let mut output = lint_text(

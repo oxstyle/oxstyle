@@ -17,7 +17,6 @@ pub use lint::diagnostic;
 pub use lint::diagnostic::{RuleDescriptor, RuleTiming};
 pub use lint::{DisableReportSetting, LintPatch, RuleOverride, RuleOverrideAction};
 pub use oxc_css_parser::Syntax;
-pub use oxstyle_diagnostics::strip_terminal_sequences;
 pub use project::file_kind;
 pub use project::runner;
 pub use project::{

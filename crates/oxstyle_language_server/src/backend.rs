@@ -39,6 +39,7 @@ use tower_lsp_server::{
 
 use crate::{
     Options,
+    formatting::preferred_line_ending,
     lint::{self, CachedWorkspace, Document, Notice},
     position::{
         apply_content_changes, byte_offset_of_position, file_path_to_uri, position_of_byte,
@@ -243,10 +244,10 @@ impl Backend {
         state.format_counter += 1;
         let id = format!("oxstyle-format-{}", state.format_counter);
         state.format_registrations.insert(uri.clone(), id.clone());
-        let scheme = uri.scheme().to_owned();
+        let scheme = uri.scheme().as_str().to_owned();
         let path = uri_to_file_path(uri)
             .map(|path| path.to_string_lossy().cow_replace('\\', "/").into_owned())
-            .unwrap_or_else(|| uri.path().to_owned());
+            .unwrap_or_else(|| uri.path().as_str().to_owned());
         // LSP glob patterns treat brackets and braces specially; replace them so
         // literal path characters do not change the pattern.
         let pattern: String = path
@@ -451,7 +452,7 @@ async fn settings_for(
                 }
             }
         }
-        _ => Arc::new(Settings::default()),
+        _ => Arc::clone(&global),
     };
     state
         .lock()
@@ -716,11 +717,6 @@ async fn validate_document(client: Client, state: Arc<tokio::sync::Mutex<ServerS
             .send_notification::<StatusNotification>(StatusParams { uri, state: status })
             .await;
     }
-}
-
-// Line ending used in generated disable comments.
-fn line_ending() -> &'static str {
-    if cfg!(windows) { "\r\n" } else { "\n" }
 }
 
 // Lint positions are BOM-less; edits against the LSP document need the BOM offset.
@@ -1386,7 +1382,7 @@ impl LanguageServer for Backend {
         }
         if quickfix_allowed {
             let location = settings.disable_rule_location();
-            let eol = line_ending();
+            let eol = preferred_line_ending(&doc.text);
             let source_index = LineIndex::new(source);
             let mut seen_line: FxHashSet<(&str, u32)> = FxHashSet::default();
             let mut seen_file: FxHashSet<&str> = FxHashSet::default();

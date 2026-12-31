@@ -2,7 +2,8 @@
 
 use std::{fs, io, io::Write as _, path::Path};
 
-use oxstyle::{Formatter, strip_terminal_sequences};
+use oxstyle::Formatter;
+use oxstyle_report::strip_terminal_sequences;
 
 use super::error::{CliError, CliResult};
 
@@ -47,7 +48,7 @@ pub(super) fn max_warnings_exceeded_text(
 ) -> String {
     use std::fmt::Write as _;
 
-    let mut output = String::with_capacity(eol.len() * 2 + 96 + if colored { 18 } else { 0 });
+    let mut output = String::new();
     output.push_str(eol);
     if colored {
         output.push_str("\u{1b}[31m");

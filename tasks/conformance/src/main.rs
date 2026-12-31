@@ -15,7 +15,7 @@ use std::io::{self, Write as _};
 use std::panic;
 use std::process::ExitCode;
 
-use clap::Parser;
+use bpaf::Bpaf;
 
 use crate::corpus::{SUITES, Suite, ensure_repo, extract_all, repos_dir, snapshots_dir};
 use crate::evaluate::run_group;
@@ -26,38 +26,37 @@ use crate::snapshot::{render_failures_snapshot, render_summary_snapshot, verify_
 /// fixtures do not overflow the default stack on Windows (1 MiB) or Linux (8 MiB).
 const WORKER_STACK_SIZE: usize = 64 * 1024 * 1024;
 
-#[derive(Parser, Debug)]
-#[command(
-    name = "oxstyle-conformance",
-    about = "Stylelint conformance suite runner"
-)]
+#[derive(Debug, Clone, Bpaf)]
+#[bpaf(options)]
+/// Stylelint conformance suite runner
 struct Cli {
-    /// Filter rules by substring (e.g. `color`, `block-no-empty`).
-    /// Partial runs print to stdout and leave snapshot files untouched.
-    filters: Vec<String>,
-
     /// Only run the named upstream suite(s): stylelint, stylelint-order,
     /// stylelint-scss, stylelint-less, stylelint-stylistic. Repeatable; defaults to all suites.
-    #[arg(short, long = "suite", value_name = "NAME")]
+    #[bpaf(short('s'), long("suite"), argument("NAME"), many)]
     suites: Vec<String>,
 
     /// Print individual failure records to stdout.
     /// Automatically enabled when rule filters or suite selection are provided.
-    #[arg(short, long)]
+    #[bpaf(short('v'), long("verbose"), switch)]
     verbose: bool,
 
     /// Verify that generated snapshots match `tasks/conformance/snapshots/*.snap`
     /// and that zero panics occurred. Returns non-zero exit code on mismatch.
-    #[arg(long)]
+    #[bpaf(long("check"), switch)]
     check: bool,
 
     /// Only clone/update the selected upstream suites at their pinned SHAs.
-    #[arg(long)]
+    #[bpaf(long("clone"), switch)]
     clone: bool,
 
     /// Remove `tasks/conformance/repos`.
-    #[arg(long)]
+    #[bpaf(long("clean"), switch)]
     clean: bool,
+
+    /// Filter rules by substring (e.g. `color`, `block-no-empty`).
+    /// Partial runs print to stdout and leave snapshot files untouched.
+    #[bpaf(positional("FILTER"), many)]
+    filters: Vec<String>,
 }
 
 fn execute_suite(
@@ -215,7 +214,7 @@ fn execute_suite(
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = cli().run();
 
     if cli.clean {
         let dir = repos_dir();

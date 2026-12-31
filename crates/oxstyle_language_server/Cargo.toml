@@ -23,6 +23,7 @@ cow-utils = { workspace = true }
 memchr = { workspace = true }
 oxstyle = { workspace = true }
 oxstyle_diagnostics = { workspace = true }
+percent-encoding = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
