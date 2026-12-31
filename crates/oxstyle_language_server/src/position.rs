@@ -4,20 +4,82 @@
 //! positions count UTF-16 code units (0-based). Edits and fixes use UTF-8 byte
 //! offsets. Keeping the conversions in one place makes the difference explicit.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    str::FromStr,
+};
 
 use memchr::memchr;
 use oxstyle::diagnostic::LineIndex;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use tower_lsp_server::gen_lsp_types::{Position, Range, TextDocumentContentChangeEvent, Uri};
+
+fn u32_to_usize(value: u32) -> usize {
+    usize::try_from(value).expect("u32 fits in usize")
+}
+
+fn usize_to_u32(value: usize) -> u32 {
+    u32::try_from(value).expect("position exceeds u32 range")
+}
+
+const PATH_ENCODE_SET: AsciiSet = NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~')
+    .remove(b'/');
 
 /// Converts a file URI to a local path.
 pub(crate) fn uri_to_file_path(uri: &Uri) -> Option<PathBuf> {
-    uri.to_file_path().ok()
+    let path = uri.path().decode().to_string_lossy();
+    if path.is_empty() {
+        return None;
+    }
+    if cfg!(windows) {
+        let auth_host = uri.authority().map_or_default(|authority| authority.host());
+        if auth_host.is_empty() {
+            let path = path.get(1..)?;
+            return Some(PathBuf::from(path));
+        }
+        return Some(
+            Path::new(&format!("{auth_host}:"))
+                .components()
+                .chain(Path::new(path.as_ref()).components())
+                .collect(),
+        );
+    }
+    Some(PathBuf::from(path.as_ref()))
 }
 
 /// Converts a local path to a file URI.
 pub(crate) fn file_path_to_uri(path: &Path) -> Option<Uri> {
-    Uri::from_file_path(path).ok()
+    if !path.is_absolute() {
+        return None;
+    }
+    #[cfg(windows)]
+    let raw = {
+        let normalized = path.to_string_lossy().replace('\\', "/");
+        let mut chars = normalized.chars();
+        let drive = chars
+            .next()
+            .filter(|character| character.is_ascii_alphabetic())
+            .map(|character| character.to_ascii_uppercase())
+            .filter(|_| normalized.as_bytes().get(1) == Some(&b':'));
+        let normalized = match drive {
+            Some(drive) => format!("{drive}{}", &normalized[1..]),
+            None => normalized,
+        };
+        format!(
+            "file:///{}",
+            utf8_percent_encode(&normalized, &PATH_ENCODE_SET)
+        )
+    };
+    #[cfg(not(windows))]
+    let raw = format!(
+        "file://{}",
+        utf8_percent_encode(&path.to_string_lossy(), &PATH_ENCODE_SET)
+    );
+    Uri::from_str(&raw).ok()
 }
 
 /// Byte offset where the 0-based LSP `line` starts in `source`.
@@ -25,8 +87,8 @@ pub(crate) fn file_path_to_uri(path: &Path) -> Option<Uri> {
 /// Out-of-range lines clamp to the end of the source.
 fn line_start(index: &LineIndex, source: &str, line: u32) -> usize {
     index
-        .byte_offset(source, line as usize + 1, 1)
-        .map_or(source.len(), |offset| offset as usize)
+        .byte_offset(source, u32_to_usize(line) + 1, 1)
+        .map_or(source.len(), u32_to_usize)
 }
 
 /// End of the text of the line that starts at `start`, excluding the line ending.
@@ -45,10 +107,10 @@ fn line_content_end(source: &str, start: usize) -> usize {
 fn line_content_bounds(source: &str, index: &LineIndex, line: usize) -> (usize, usize) {
     let line_count = index.line_count().max(1);
     let line = line.clamp(1, line_count);
-    let start = line_start(index, source, (line - 1) as u32);
+    let start = line_start(index, source, usize_to_u32(line - 1));
     // Next line start minus its newline terminator; CRLF drops both bytes.
     let mut end = if line < line_count {
-        line_start(index, source, line as u32).saturating_sub(1)
+        line_start(index, source, usize_to_u32(line)).saturating_sub(1)
     } else {
         source.len()
     };
@@ -72,7 +134,7 @@ fn character_from_scalar_column(index: &LineIndex, text: &str, column: usize) ->
             .map_or(text.len(), |(offset, _)| offset);
         text[..byte].encode_utf16().count()
     };
-    character as u32
+    usize_to_u32(character)
 }
 
 /// LSP position of a 1-based `(line, column)` whose column counts Unicode scalars.
@@ -86,7 +148,7 @@ pub(crate) fn position_from_line_col(
     let line = line.clamp(1, line_count);
     let (start, end) = line_content_bounds(source, index, line);
     let character = character_from_scalar_column(index, &source[start..end], column);
-    Position::new((line - 1) as u32, character)
+    Position::new(usize_to_u32(line - 1), character)
 }
 
 /// LSP position of a UTF-8 byte offset in `source`.
@@ -95,14 +157,14 @@ pub(crate) fn position_of_byte(source: &str, index: &LineIndex, mut offset: usiz
     while offset > 0 && !source.is_char_boundary(offset) {
         offset -= 1;
     }
-    let line = index.line_of(offset as u32);
-    let start = line_start(index, source, (line - 1) as u32);
+    let line = index.line_of(usize_to_u32(offset));
+    let start = line_start(index, source, usize_to_u32(line - 1));
     let character = if index.is_ascii() {
         offset - start
     } else {
         source[start..offset].encode_utf16().count()
     };
-    Position::new((line - 1) as u32, character as u32)
+    Position::new(usize_to_u32(line - 1), usize_to_u32(character))
 }
 
 /// LSP position of a UTF-16 code unit offset in `source`.
@@ -114,7 +176,7 @@ pub(crate) fn position_from_utf16_offset(source: &str, index: &LineIndex, target
             byte = offset;
             break;
         }
-        let next = units + ch.len_utf16() as u32;
+        let next = units + usize_to_u32(ch.len_utf16());
         // A target inside a surrogate pair clamps to the start of that character.
         if next > target {
             byte = offset;
@@ -146,8 +208,8 @@ pub(crate) fn range_from_line_cols(
         let start_character = character_from_scalar_column(index, text, column);
         let end_character = character_from_scalar_column(index, text, end_column);
         (
-            Position::new((clamped - 1) as u32, start_character),
-            Position::new((clamped - 1) as u32, end_character),
+            Position::new(usize_to_u32(clamped - 1), start_character),
+            Position::new(usize_to_u32(clamped - 1), end_character),
         )
     } else {
         (
@@ -175,14 +237,14 @@ pub(crate) fn byte_offset_of_position(
     index: &LineIndex,
     position: Position,
 ) -> usize {
-    let line = position.line as usize + 1;
+    let line = u32_to_usize(position.line) + 1;
     if line > index.line_count() {
         return source.len();
     }
     let start = line_start(index, source, position.line);
     let end = line_content_end(source, start);
     let text = &source[start..end];
-    let target = position.character as usize;
+    let target = u32_to_usize(position.character);
     // Columns beyond the line end clamp to the end of line content; a position
     // inside a surrogate pair clamps to that character's start.
     let mut units = 0usize;
@@ -242,6 +304,19 @@ mod tests {
     }
 
     #[test]
+    fn file_uris_round_trip_paths() {
+        let path = std::env::temp_dir()
+            .join("oxstyle uri test [[x]]")
+            .join("a b.css");
+        let uri = file_path_to_uri(&path).expect("file uri");
+        assert_eq!(uri_to_file_path(&uri), Some(path));
+        assert_eq!(
+            uri_to_file_path(&"file://".parse::<Uri>().expect("uri")),
+            None
+        );
+    }
+
+    #[test]
     fn warning_columns_are_converted_from_scalars_to_utf16() {
         let source = "a { content: \"😀\" }";
         let index = LineIndex::new(source);
@@ -250,7 +325,7 @@ mod tests {
             position_from_line_col(source, &index, 1, column),
             Position::new(
                 0,
-                source[..source.find('😀').unwrap()].encode_utf16().count() as u32
+                usize_to_u32(source[..source.find('😀').unwrap()].encode_utf16().count())
             )
         );
         let bmp = "色";
@@ -259,7 +334,7 @@ mod tests {
         let col = line.chars().position(|c| c.to_string() == bmp).unwrap() + 1;
         assert_eq!(
             position_from_line_col(&line, &index, 1, col).character,
-            col as u32 - 1
+            usize_to_u32(col - 1)
         );
     }
 

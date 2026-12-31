@@ -24,7 +24,7 @@ pub fn is_synthetic_rule_id(rule: &str) -> bool {
 /// Rule severity parsed from the configuration: an error or a warning.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Severity {
+pub enum RuleSeverity {
     /// A rule violation that makes the result errored.
     #[default]
     Error,
@@ -32,7 +32,7 @@ pub enum Severity {
     Warning,
 }
 
-impl Severity {
+impl RuleSeverity {
     /// The lowercase severity name used in reports.
     #[inline]
     #[must_use]

@@ -24,7 +24,7 @@ name = "oxstyle"
 path = "src/main.rs"
 
 [dependencies]
-clap = { workspace = true }
+bpaf = { workspace = true }
 cow-utils = { workspace = true }
 oxstyle = { workspace = true }
 oxstyle_language_server = { workspace = true }

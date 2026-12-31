@@ -121,11 +121,11 @@ impl RuleMetadata {
             Some(format!(
                 "https://github.com/stylelint-less/stylelint-less/blob/main/packages/stylelint-less/src/rules/{rule}"
             ))
-        } else if let Some(rest) = name.strip_prefix("@stylistic/") {
-            let rule = rest
+        } else if let Some(plugin_rule) = name.strip_prefix("@stylistic/") {
+            let rule = plugin_rule
                 .strip_prefix("scss/")
-                .or_else(|| rest.strip_prefix("less/"))
-                .unwrap_or(rest);
+                .or_else(|| plugin_rule.strip_prefix("less/"))
+                .unwrap_or(plugin_rule);
             Some(format!(
                 "https://stylelint-stylistic.github.io/rules/{rule}"
             ))

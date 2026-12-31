@@ -18,8 +18,7 @@ linter.
   `InvalidOptionWarning` and `FixedRule`).
 - Rule metadata and severity vocabulary (`RuleMetadata`, `RuleDescriptor`, `Fixable`,
   `RuleSeverity`, `Severity`, `WarningFix`).
-- Shared formatter identifiers (`Formatter`, `UnknownFormatter`) and terminal-control
-  stripping (`strip_terminal_sequences`).
+- Shared formatter identifiers (`Formatter`, `UnknownFormatter`).
 
 The crate has no dependency on the linter engine, CSS parser or reporting formatters.
 

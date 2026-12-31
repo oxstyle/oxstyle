@@ -97,7 +97,7 @@ fn short_version_and_output_flags_match_stylelint() {
         let error = Cli::try_parse_from(["oxstyle", flag])
             .err()
             .unwrap_or_else(|| panic!("{flag} stops parsing"));
-        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert!(error.is_stdout(), "{flag} should print version");
     }
     let cli = Cli::try_parse_from(["oxstyle"]).unwrap();
     assert_eq!(cli.output_file, None);
@@ -551,9 +551,8 @@ fn report_disable_severity_parses_error_and_warning_and_rejects_other_values() {
     );
 
     let error = Cli::try_parse_from(["oxstyle", "--report-disable-severity", "loud"])
-        .err()
-        .expect("invalid severity is rejected");
-    assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+        .expect_err("invalid severity is rejected");
+    assert!(error.is_stderr());
     assert!(Cli::try_parse_from(["oxstyle", "--report-disable-severity"]).is_err());
 }
 

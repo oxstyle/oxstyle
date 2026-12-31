@@ -19,8 +19,9 @@ pub(crate) fn format_document(text: &str, options: FormattingOptions) -> String 
     };
     let trim_trailing = options.trim_trailing_whitespace == Some(true);
     let insert_final_newline = options.insert_final_newline == Some(true);
-    let default_ending = dominant_line_ending(body);
+    let default_ending = preferred_line_ending(body);
 
+    let tab_size = usize::try_from(options.tab_size).expect("tab size fits in usize");
     let mut output = String::with_capacity(text.len() + default_ending.len());
     output.push_str(bom);
     let mut depth = 0usize;
@@ -54,7 +55,7 @@ pub(crate) fn format_document(text: &str, options: FormattingOptions) -> String 
             };
             if options.insert_spaces {
                 for _ in 0..line_depth {
-                    output.extend(std::iter::repeat_n(' ', options.tab_size as usize));
+                    output.extend(std::iter::repeat_n(' ', tab_size));
                 }
             } else {
                 for _ in 0..line_depth {
@@ -75,52 +76,27 @@ pub(crate) fn format_document(text: &str, options: FormattingOptions) -> String 
         && !output.ends_with('\n')
         && !output.ends_with('\r')
     {
-        // Use the file's dominant line ending and never add a newline to an
-        // empty document.
+        // Preserve CRLF and never add a newline to an empty document.
         output.push_str(default_ending);
     }
     output
 }
 
-// Splits one `split_inclusive('\n')` chunk into text and its exact original
-// line ending (CRLF, LF, CR, or none for the final line).
+// Splits one `split_inclusive('\n')` chunk into text and its original line
+// ending (CRLF, LF, or none for the final line).
 fn split_line_ending(chunk: &str) -> (&str, &str) {
     if let Some(content) = chunk.strip_suffix("\r\n") {
         (content, "\r\n")
     } else if let Some(content) = chunk.strip_suffix('\n') {
         (content, "\n")
-    } else if let Some(content) = chunk.strip_suffix('\r') {
-        (content, "\r")
     } else {
         (chunk, "")
     }
 }
 
-/// Prefers CRLF if present anywhere, then LF, then CR, defaulting to LF for
-/// documents with no line endings.
-fn dominant_line_ending(text: &str) -> &'static str {
-    let bytes = text.as_bytes();
-    let mut has_lf = false;
-    let mut has_cr = false;
-    for (index, &byte) in bytes.iter().enumerate() {
-        match byte {
-            b'\r' => {
-                if bytes.get(index + 1) == Some(&b'\n') {
-                    return "\r\n";
-                }
-                has_cr = true;
-            }
-            b'\n' => has_lf = true,
-            _ => {}
-        }
-    }
-    if has_lf {
-        "\n"
-    } else if has_cr {
-        "\r"
-    } else {
-        "\n"
-    }
+/// Preserves CRLF files when adding the final newline, defaulting to LF.
+pub(crate) fn preferred_line_ending(text: &str) -> &'static str {
+    if text.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
 /// Returns the brace depth delta and whether the line leaves a block comment open.
@@ -128,6 +104,7 @@ fn scan_line(line: &str, mut in_block_comment: bool) -> (isize, bool) {
     let mut delta = 0isize;
     let mut quote: Option<char> = None;
     let mut escaped = false;
+    let mut previous_character = None;
     let mut characters = line.chars().peekable();
 
     while let Some(character) = characters.next() {
@@ -154,11 +131,16 @@ fn scan_line(line: &str, mut in_block_comment: bool) -> (isize, bool) {
                 characters.next();
                 in_block_comment = true;
             }
-            '/' if characters.peek() == Some(&'/') => break,
+            '/' if characters.peek() == Some(&'/')
+                && !matches!(previous_character, Some(':' | '(')) =>
+            {
+                break;
+            }
             '{' => delta += 1,
             '}' => delta -= 1,
             _ => {}
         }
+        previous_character = Some(character);
     }
     (delta, in_block_comment)
 }
@@ -225,5 +207,16 @@ mod tests {
             format_document(multiline, options(true, 2, Some(true), Some(true))),
             "a {\n  /* {\n  } still comment\n  */\n  color: red;\n}\n",
         );
+    }
+
+    #[test]
+    fn braces_after_unquoted_urls_still_count() {
+        let text = "a { background: url(http://example.com/x); }\nb { background: url(//example.com/y); }\n";
+        assert_eq!(
+            format_document(text, options(true, 2, Some(true), Some(true))),
+            text,
+        );
+        assert_eq!(preferred_line_ending("a\r\nb"), "\r\n");
+        assert_eq!(preferred_line_ending("a\nb"), "\n");
     }
 }

@@ -1,9 +1,9 @@
 //! Command line application and library entry point for `oxstyle`.
 //!
-//! `main.rs` only delegates to [`run`]; argument parsing, exit codes and the
-//! lint workflow live here, with output writing and LSP dispatch in flat
-//! submodules. The lint run itself (configs, ignores, linting, fixes) lives in
-//! the `oxstyle` library, and report rendering lives in `oxstyle_report`.
+//! Argument parsing, exit codes and the lint workflow live here, with output
+//! writing and LSP dispatch in flat submodules. The lint run itself (configs,
+//! ignores, linting, fixes) lives in the `oxstyle` library, and report
+//! rendering lives in `oxstyle_report`.
 
 mod error;
 mod lsp;
@@ -16,9 +16,10 @@ use std::{
     fs,
     io::{self, IsTerminal, Read as _, Write as _},
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
-use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
+use bpaf::{Bpaf, Parser, construct, long, short};
 
 use oxstyle::{
     CONFIG_FILE_NAMES, ConfigPool, Ignores, LintFlags, LintPatch, LintSettings, MigrationFormat,
@@ -79,7 +80,7 @@ impl Exit {
 }
 
 /// Value of `--fix=<MODE>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FixArg {
     /// Fix only files without syntax errors (the default).
     Strict,
@@ -96,8 +97,22 @@ impl From<FixArg> for FixMode {
     }
 }
 
+impl FromStr for FixArg {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "strict" => Ok(Self::Strict),
+            "lax" => Ok(Self::Lax),
+            _ => Err(format!(
+                "invalid value {value:?} for '--fix <MODE>', expected strict or lax"
+            )),
+        }
+    }
+}
+
 /// Value of `--debug=<OPTIONS>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DebugOption {
     /// Print the files that will be linted, then exit.
     Files,
@@ -105,8 +120,22 @@ enum DebugOption {
     Timings,
 }
 
+impl FromStr for DebugOption {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "files" => Ok(Self::Files),
+            "timings" => Ok(Self::Timings),
+            _ => Err(format!(
+                "invalid value {value:?} for '--debug <OPTIONS>', expected files or timings"
+            )),
+        }
+    }
+}
+
 /// Value of `--report-disable-severity <SEVERITY>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReportSeverityArg {
     Error,
     Warning,
@@ -121,8 +150,22 @@ impl From<ReportSeverityArg> for Severity {
     }
 }
 
+impl FromStr for ReportSeverityArg {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "error" => Ok(Self::Error),
+            "warning" => Ok(Self::Warning),
+            _ => Err(format!(
+                "invalid value {value:?} for '--report-disable-severity <SEVERITY>', expected error or warning"
+            )),
+        }
+    }
+}
+
 /// Values accepted by `--no-ignore[=<KINDS>]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IgnoreKind {
     /// VCS ignore files (accepted; oxstyle does not read `.gitignore`).
     Vcs,
@@ -135,359 +178,297 @@ enum IgnoreKind {
     All,
 }
 
-#[derive(Parser)]
-#[command(
-    name = "oxstyle",
-    version,
-    disable_version_flag = true,
-    about = "CSS, SCSS, Sass, and Less linter"
-)]
-struct Cli {
-    #[arg(
-        value_name = "PATH_OR_GLOB",
-        help = "Files, directories, or quoted globs (prefix a glob with ! to exclude)"
-    )]
-    paths: Vec<PathBuf>,
+impl FromStr for IgnoreKind {
+    type Err = String;
 
-    #[arg(short, long, help = "Path to a JSON config file")]
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "vcs" => Ok(Self::Vcs),
+            "cli" => Ok(Self::Cli),
+            "config" => Ok(Self::Config),
+            "all" => Ok(Self::All),
+            _ => Err(format!(
+                "invalid value {value:?} for '--no-ignore <KINDS>', expected vcs, cli, config or all"
+            )),
+        }
+    }
+}
+
+fn validate_arg() -> impl Parser<bool> {
+    let validate = long("validate")
+        .help("Fail on config validation errors (default)")
+        .req_flag(true);
+    let no_validate = long("no-validate")
+        .help("Do not fail on config validation errors")
+        .req_flag(false);
+    construct!([validate, no_validate]).last().fallback(true)
+}
+
+fn project_analysis_arg() -> impl Parser<Option<bool>> {
+    let enable = long("project-analysis")
+        .help("Follow local stylesheet imports as reference sources")
+        .req_flag(true);
+    let disable = long("no-project-analysis")
+        .help("Disable following local stylesheet imports")
+        .req_flag(false);
+    construct!([enable, disable]).last().optional()
+}
+
+fn cache_arg() -> impl Parser<CacheChoice> {
+    let enable = long("cache")
+        .help("Store lint results in a cache file")
+        .req_flag(CacheChoice::Enabled);
+    let disable = long("no-cache")
+        .help("Disable the cache and remove the cache file")
+        .req_flag(CacheChoice::Disabled);
+    construct!([enable, disable])
+        .last()
+        .fallback(CacheChoice::Auto)
+}
+
+fn rule_filter() -> impl Parser<RuleOverride> {
+    let allow = short('A')
+        .long("allow")
+        .argument("NAME")
+        .help("Disable a rule or category (repeatable, applied left to right)")
+        .map(|target| RuleOverride {
+            action: RuleOverrideAction::Allow,
+            target,
+        });
+    let warn = short('W')
+        .long("warn")
+        .argument("NAME")
+        .help("Enable a rule or category as a warning (repeatable, applied left to right)")
+        .map(|target| RuleOverride {
+            action: RuleOverrideAction::Warn,
+            target,
+        });
+    let deny = short('D')
+        .long("deny")
+        .argument("NAME")
+        .help("Enable a rule or category as an error (repeatable, applied left to right)")
+        .map(|target| RuleOverride {
+            action: RuleOverrideAction::Deny,
+            target,
+        });
+    construct!([allow, warn, deny])
+}
+
+#[derive(Debug, Clone, Bpaf)]
+#[bpaf(options, version)]
+/// CSS, SCSS, Sass, and Less linter
+struct Cli {
+    /// Path to a JSON config file
+    #[bpaf(short('c'), long("config"), argument("PATH"))]
     config: Option<PathBuf>,
 
-    #[arg(
-        long,
-        value_name = "DIR",
-        help = "Base directory recorded in the config (relative extends/overrides)"
-    )]
+    /// Base directory recorded in the config (relative extends/overrides)
+    #[bpaf(long("config-basedir"), argument("DIR"))]
     config_basedir: Option<PathBuf>,
 
-    #[arg(
-        long,
-        visible_alias = "disable-nested-config",
-        help = "Use one config discovered from the working directory (or --config) for every input instead of nested configs"
-    )]
+    /// Use one config discovered from the working directory (or --config) for every input instead of nested configs
+    #[bpaf(long("no-nested-config"), long("disable-nested-config"), switch)]
     no_nested_config: bool,
 
-    #[arg(
-        long,
-        value_name = "MODE",
-        value_enum,
-        num_args = 0..=1,
-        require_equals = true,
-        default_missing_value = "strict",
-        help = "Fix safe problems in place, or write fixed stdin to stdout (--fix[=strict|lax])"
-    )]
+    /// Fix safe problems in place, or write fixed stdin to stdout (--fix[=strict|lax])
+    #[bpaf(long("fix"), argument("MODE"), adjacent, optional)]
     fix: Option<FixArg>,
 
-    #[arg(
-        long,
-        help = "Also apply suggestion fixes (implies --fix; use with --fix=lax for lax syntax recovery)"
-    )]
+    /// Also apply suggestion fixes (implies --fix; use with --fix=lax for lax syntax recovery)
+    #[bpaf(long("fix-suggestions"), switch)]
     fix_suggestions: bool,
 
-    #[arg(
-        long,
-        help = "Attach edit info to warnings in json output (ignored with --fix or --fix-suggestions)"
-    )]
+    /// Attach edit info to warnings in json output (ignored with --fix or --fix-suggestions)
+    #[bpaf(long("compute-edit-info"), switch)]
     compute_edit_info: bool,
 
-    #[arg(
-        short,
-        long,
-        visible_alias = "format",
-        help = "Report format (written to stderr): agent, checkstyle, compact, github, gitlab, json, junit, sarif, string, tap, unix or verbose"
-    )]
+    /// Report format (written to stderr): agent, checkstyle, compact, github, gitlab, json, junit, sarif, string, tap, unix or verbose
+    #[bpaf(short('f'), long("formatter"), long("format"), argument("FORMATTER"))]
     formatter: Option<String>,
 
-    #[arg(long, conflicts_with = "no_color", help = "Force colored output")]
+    /// Force colored output
+    #[bpaf(long("color"), switch)]
     color: bool,
 
-    #[arg(long, help = "Disable colored output")]
+    /// Disable colored output
+    #[bpaf(long("no-color"), switch)]
     no_color: bool,
 
-    #[arg(short, long, help = "Only report problems with error severity")]
+    /// Only report problems with error severity
+    #[bpaf(short('q'), long("quiet"), switch)]
     quiet: bool,
 
-    #[arg(
-        long,
-        overrides_with = "no_project_analysis",
-        help = "Follow local stylesheet imports as reference sources"
-    )]
-    project_analysis: bool,
+    #[bpaf(external(project_analysis_arg))]
+    project_analysis: Option<bool>,
 
-    #[arg(
-        long = "no-project-analysis",
-        overrides_with = "project_analysis",
-        help = "Disable following local stylesheet imports"
-    )]
-    no_project_analysis: bool,
-
-    #[arg(
-        long = "quiet-deprecation-warnings",
-        help = "Do not print deprecation warnings"
-    )]
+    /// Do not print deprecation warnings
+    #[bpaf(long("quiet-deprecation-warnings"), switch)]
     _quiet_deprecation_warnings: bool,
 
-    #[arg(
-        long,
-        overrides_with = "no_validate",
-        help = "Fail on config validation errors (default)"
-    )]
+    #[bpaf(external(validate_arg))]
     validate: bool,
 
-    #[arg(
-        long,
-        overrides_with = "validate",
-        help = "Do not fail on config validation errors"
-    )]
-    no_validate: bool,
-
-    #[arg(
-        long,
-        value_name = "NAME",
-        help = "Parse every file with this syntax (css, scss, sass, less, postcss-scss, ΓÇª)"
-    )]
+    /// Parse every file with this syntax (css, scss, sass, less, postcss-scss, …)
+    #[bpaf(long("custom-syntax"), argument("NAME"))]
     custom_syntax: Option<String>,
 
-    #[arg(
-        long = "globby-options",
-        value_name = "JSON",
-        help = "Options in JSON format used to match input globs (braceExpansion, caseSensitiveMatch, dot, extglob, followSymbolicLinks and ignore)"
-    )]
+    /// Options in JSON format used to match input globs (braceExpansion, caseSensitiveMatch, dot, extglob, followSymbolicLinks and ignore)
+    #[bpaf(long("globby-options"), argument("JSON"))]
     globby_options: Option<String>,
 
-    #[arg(long, help = "Accept stdin, even if empty")]
+    /// Accept stdin, even if empty
+    #[bpaf(long("stdin"), switch)]
     stdin: bool,
 
-    #[arg(
-        long,
-        help = "Virtual filename for stdin (used for syntax and config lookup)"
-    )]
+    /// Virtual filename for stdin (used for syntax and config lookup)
+    #[bpaf(long("stdin-filename"), argument("PATH"))]
     stdin_filename: Option<PathBuf>,
 
-    #[arg(long, help = "Succeed when no files matched")]
+    /// Succeed when no files matched
+    #[bpaf(long("allow-empty-input"), switch)]
     allow_empty_input: bool,
 
-    #[arg(
-        long,
-        overrides_with = "no_cache",
-        help = "Store lint results in a cache file"
-    )]
-    cache: bool,
+    #[bpaf(external(cache_arg))]
+    cache: CacheChoice,
 
-    #[arg(
-        long = "no-cache",
-        overrides_with = "cache",
-        help = "Disable the cache and remove the cache file"
-    )]
-    no_cache: bool,
-
-    #[arg(
-        long,
-        value_name = "PATH",
-        help = "Path to the cache file or directory"
-    )]
+    /// Path to the cache file or directory
+    #[bpaf(long("cache-location"), argument("PATH"))]
     cache_location: Option<String>,
 
-    #[arg(
-        long,
-        value_name = "STRATEGY",
-        help = "Cache strategy: metadata or content"
-    )]
+    /// Cache strategy: metadata or content
+    #[bpaf(long("cache-strategy"), argument("STRATEGY"))]
     cache_strategy: Option<String>,
 
-    #[arg(long, help = "Print the configuration for the given input path")]
+    /// Print the configuration for the given input path
+    #[bpaf(long("print-config"), switch)]
     print_config: bool,
 
-    #[arg(
-        long,
-        help = "Create a starter .oxstylerc.json configuration file and exit"
-    )]
+    /// Create a starter .oxstylerc.json configuration file and exit
+    #[bpaf(long("init"), switch)]
     init: bool,
 
-    #[arg(
-        long,
-        value_name = "PATH",
-        conflicts_with_all = ["paths", "init", "rules", "print_config", "lsp"],
-        help = "Migrate a Stylelint config to an oxstyle config (prints to stdout by default)"
-    )]
+    /// Migrate a Stylelint config to an oxstyle config (prints to stdout by default)
+    #[bpaf(long("migrate"), argument("PATH"))]
     migrate: Option<PathBuf>,
 
-    #[arg(
-        long,
-        value_name = "PATH",
-        requires = "migrate",
-        help = "Write the migrated config to this file instead of stdout"
-    )]
+    /// Write the migrated config to this file instead of stdout
+    #[bpaf(long("migrate-output"), argument("PATH"))]
     migrate_output: Option<PathBuf>,
 
-    #[arg(
-        long,
-        requires = "migrate_output",
-        help = "Overwrite the --migrate-output file if it already exists"
-    )]
+    /// Overwrite the --migrate-output file if it already exists
+    #[bpaf(long("force"), switch)]
     force: bool,
 
-    #[arg(long, help = "List all built-in rules and exit")]
+    /// List all built-in rules and exit
+    #[bpaf(long("rules"), switch)]
     rules: bool,
 
-    #[arg(
-        long,
-        value_name = "OPTIONS",
-        value_delimiter = ',',
-        help = "Debug output options: files (print files, then exit) and timings (per-rule timings)"
-    )]
+    /// Debug output options: files (print files, then exit) and timings (per-rule timings)
+    #[bpaf(long("debug"), argument("OPTIONS"), many)]
     debug: Vec<DebugOption>,
 
-    #[arg(
-        long,
-        value_name = "KINDS",
-        value_delimiter = ',',
-        num_args = 0..=1,
-        require_equals = true,
-        default_missing_value = "all",
-        help = "Ignore no files, or only disable cli, config, vcs or all (comma-separated)"
-    )]
+    /// Ignore no files, or only disable cli, config, vcs or all (comma-separated)
+    #[bpaf(long("no-ignore"), argument("KINDS"), adjacent, many)]
     no_ignore: Vec<IgnoreKind>,
 
-    #[arg(
-        short = 'i',
-        long,
-        help = "Read ignore patterns from this file instead of .oxstyleignore or .stylelintignore"
-    )]
+    /// Read ignore patterns from this file instead of .oxstyleignore or .stylelintignore
+    #[bpaf(short('i'), long("ignore-path"), argument("PATH"), many)]
     ignore_path: Vec<PathBuf>,
 
-    #[arg(long, help = "Additional Git-ignore pattern")]
+    /// Additional Git-ignore pattern
+    #[bpaf(long("ignore-pattern"), argument("PATTERN"), many)]
     ignore_pattern: Vec<String>,
 
-    #[arg(long, help = "Do not automatically ignore node_modules")]
+    /// Do not automatically ignore node_modules
+    #[bpaf(long("disable-default-ignores"), switch)]
     disable_default_ignores: bool,
 
-    #[arg(long, help = "Fail when the number of warnings exceeds this limit")]
+    /// Fail when the number of warnings exceeds this limit
+    #[bpaf(long("max-warnings"), argument("MAX"))]
     max_warnings: Option<usize>,
 
-    #[arg(long, help = "Ensure warnings produce a non-zero exit code")]
+    /// Ensure warnings produce a non-zero exit code
+    #[bpaf(long("deny-warnings"), switch)]
     deny_warnings: bool,
 
-    #[arg(long, help = "Do not display any diagnostics")]
+    /// Do not display any diagnostics
+    #[bpaf(long("silent"), switch)]
     silent: bool,
 
-    #[arg(
-        long,
-        value_name = "INT",
-        help = "Number of threads to use (0 uses the default)"
-    )]
+    /// Number of threads to use (0 uses the default)
+    #[bpaf(long("threads"), argument("INT"))]
     threads: Option<usize>,
 
-    #[arg(
-        short = 'A',
-        long = "allow",
-        value_name = "NAME",
-        help = "Disable a rule or category (repeatable, applied left to right)"
-    )]
-    allow: Vec<String>,
-
-    #[arg(
-        short = 'W',
-        long = "warn",
-        value_name = "NAME",
-        help = "Enable a rule or category as a warning (repeatable, applied left to right)"
-    )]
-    warn: Vec<String>,
-
-    #[arg(
-        short = 'D',
-        long = "deny",
-        value_name = "NAME",
-        help = "Enable a rule or category as an error (repeatable, applied left to right)"
-    )]
-    deny: Vec<String>,
-
-    #[arg(skip)]
+    #[bpaf(external(rule_filter), many, hide_usage)]
     rule_filters: Vec<RuleOverride>,
 
-    #[arg(long, help = "Ignore oxstyle-disable and stylelint-disable comments")]
+    /// Ignore oxstyle-disable and stylelint-disable comments
+    #[bpaf(long("ignore-disables"), switch)]
     ignore_disables: bool,
 
-    #[arg(long, help = "Report disable comments that suppress nothing")]
+    /// Report disable comments that suppress nothing
+    #[bpaf(long("report-needless-disables"), switch)]
     report_needless_disables: bool,
 
-    #[arg(long, help = "Report disable comments for rules that are not enabled")]
+    /// Report disable comments for rules that are not enabled
+    #[bpaf(long("report-invalid-scope-disables"), switch)]
     report_invalid_scope_disables: bool,
 
-    #[arg(long, help = "Report disable comments without a `-- description`")]
+    /// Report disable comments without a `-- description`
+    #[bpaf(long("report-descriptionless-disables"), switch)]
     report_descriptionless_disables: bool,
 
-    #[arg(long, help = "Report disable comments that are not scoped to a rule")]
+    /// Report disable comments that are not scoped to a rule
+    #[bpaf(long("report-unscoped-disables"), switch)]
     report_unscoped_disables: bool,
 
-    #[arg(
-        long,
-        value_name = "SEVERITY",
-        value_enum,
-        help = "Severity of reported disable comments: error or warning (overrides configured report severity)"
-    )]
+    /// Severity of reported disable comments: error or warning (overrides configured report severity)
+    #[bpaf(long("report-disable-severity"), argument("SEVERITY"))]
     report_disable_severity: Option<ReportSeverityArg>,
 
-    #[arg(
-        long,
-        value_name = "RULE",
-        num_args = 0..=1,
-        require_equals = true,
-        default_missing_value = "",
-        help = "Suppress all problems, or problems for the given rule"
-    )]
+    /// Suppress all problems, or problems for the given rule
+    #[bpaf(long("suppress"), argument("RULE"), adjacent, many)]
     suppress: Vec<String>,
 
-    #[arg(
-        long,
-        value_name = "PATH",
-        help = "Path to the suppressions file or its directory (default oxstyle-suppressions.json)"
-    )]
+    /// Path to the suppressions file or its directory (default oxstyle-suppressions.json)
+    #[bpaf(long("suppress-location"), argument("PATH"))]
     suppress_location: Option<String>,
 
-    #[arg(
-        long,
-        help = "Remove stale entries from the suppressions file without recording new problems"
-    )]
+    /// Remove stale entries from the suppressions file without recording new problems
+    #[bpaf(long("prune-suppressions"), switch)]
     prune_suppressions: bool,
 
-    #[arg(
-        short = 'o',
-        long,
-        help = "Also write the (uncolored) report to this file"
-    )]
+    /// Also write the (uncolored) report to this file
+    #[bpaf(short('o'), long("output-file"), argument("PATH"))]
     output_file: Option<PathBuf>,
 
-    #[arg(
-        long,
-        conflicts_with = "paths",
-        help = "Start the oxstyle language server over stdio"
-    )]
+    /// Start the oxstyle language server over stdio
+    #[bpaf(long("lsp"), switch)]
     lsp: bool,
 
-    #[arg(
-        short = 'v',
-        long = "version",
-        action = clap::ArgAction::Version,
-        help = "Print the version"
-    )]
-    version: (),
+    /// Files, directories, or quoted globs (prefix a glob with ! to exclude)
+    #[bpaf(positional("PATH_OR_GLOB"), many)]
+    paths: Vec<PathBuf>,
 }
 
 impl Cli {
-    fn try_parse_from<I, T>(args: I) -> Result<Self, clap::Error>
+    fn try_parse_from<I, T>(args: I) -> Result<Self, CliParseError>
     where
         I: IntoIterator<Item = T>,
         T: Into<OsString> + Clone,
     {
-        let matches = <Self as CommandFactory>::command().try_get_matches_from(args)?;
-        let mut cli = <Self as FromArgMatches>::from_arg_matches(&matches)?;
-        cli.rule_filters = collect_rule_filters(&matches);
+        let raw = args.into_iter().map(Into::into).collect();
+        let normalized = normalize_cli_args(raw);
+        let parser = cli().version_parser(long("version").short('v').help("Print the version"));
+        let cli = parser
+            .run_inner(bpaf::Args::from(normalized.as_slice()).set_name("oxstyle"))
+            .map_err(CliParseError::Failure)?;
+        validate_cli_options(&cli).map_err(CliParseError::Usage)?;
         Ok(cli)
     }
 
-    // `--validate` and `--no-validate` are overrides; validation defaults on.
     fn validate(&self) -> bool {
-        self.validate || !self.no_validate
+        self.validate
     }
 
     fn no_ignore(&self, kind: IgnoreKind) -> bool {
@@ -516,13 +497,7 @@ impl Cli {
     }
 
     fn cache_choice(&self) -> CacheChoice {
-        if self.cache {
-            CacheChoice::Enabled
-        } else if self.no_cache {
-            CacheChoice::Disabled
-        } else {
-            CacheChoice::Auto
-        }
+        self.cache
     }
 }
 
@@ -534,31 +509,137 @@ enum CacheChoice {
     Disabled,
 }
 
-fn collect_rule_filters(matches: &clap::ArgMatches) -> Vec<RuleOverride> {
-    let mut filters = Vec::new();
-    for (id, action) in [
-        ("allow", RuleOverrideAction::Allow),
-        ("warn", RuleOverrideAction::Warn),
-        ("deny", RuleOverrideAction::Deny),
-    ] {
-        let Some(indices) = matches.indices_of(id) else {
+#[derive(Debug)]
+enum CliParseError {
+    Failure(bpaf::ParseFailure),
+    Usage(String),
+}
+
+impl CliParseError {
+    #[cfg(test)]
+    fn is_stdout(&self) -> bool {
+        matches!(
+            self,
+            Self::Failure(bpaf::ParseFailure::Stdout(..) | bpaf::ParseFailure::Completion(_))
+        )
+    }
+
+    #[cfg(test)]
+    fn is_stderr(&self) -> bool {
+        matches!(
+            self,
+            Self::Failure(bpaf::ParseFailure::Stderr(_)) | Self::Usage(_)
+        )
+    }
+
+    fn report(self) -> u8 {
+        match self {
+            Self::Usage(message) => {
+                let _ = writeln!(io::stderr(), "Error: {message}");
+                EXIT_USAGE
+            }
+            Self::Failure(failure) => {
+                let success = matches!(
+                    failure,
+                    bpaf::ParseFailure::Stdout(..) | bpaf::ParseFailure::Completion(_)
+                );
+                failure.print_message(100);
+                if success { EXIT_OK } else { EXIT_USAGE }
+            }
+        }
+    }
+}
+
+/// Normalizes optional-value spellings into forms bpaf can parse.
+fn normalize_cli_args(mut args: Vec<OsString>) -> Vec<OsString> {
+    if !args.is_empty() {
+        args.remove(0);
+    }
+    let mut output = Vec::with_capacity(args.len());
+    let mut input = args.into_iter().peekable();
+    let mut options_done = false;
+    while let Some(argument) = input.next() {
+        if options_done {
+            output.push(argument);
+            continue;
+        }
+        let Some(text) = argument.to_str() else {
+            output.push(argument);
             continue;
         };
-        let Some(values) = matches.get_many::<String>(id) else {
+        if text == "--" {
+            options_done = true;
+            output.push(argument);
             continue;
+        }
+        match text {
+            "--fix" => output.push("--fix=strict".into()),
+            "--suppress" => output.push("--suppress=".into()),
+            "--no-ignore" => output.push("--no-ignore=all".into()),
+            _ if text.starts_with("--no-ignore=") => {
+                let kinds = &text["--no-ignore=".len()..];
+                for kind in kinds.split(',') {
+                    output.push(format!("--no-ignore={kind}").into());
+                }
+            }
+            "--debug" => {
+                let split = input
+                    .peek()
+                    .and_then(|value| value.to_str())
+                    .filter(|value| value.contains(','))
+                    .map(str::to_owned);
+                if let Some(value) = split {
+                    input.next();
+                    for option in value.split(',') {
+                        output.push(format!("--debug={option}").into());
+                    }
+                } else {
+                    output.push(argument);
+                }
+            }
+            _ if text.starts_with("--debug=") => {
+                let options = &text["--debug=".len()..];
+                for option in options.split(',') {
+                    output.push(format!("--debug={option}").into());
+                }
+            }
+            _ => output.push(argument),
+        }
+    }
+    output
+}
+
+fn validate_cli_options(cli: &Cli) -> Result<(), String> {
+    if cli.color && cli.no_color {
+        return Err("the argument '--color' cannot be used with '--no-color'".into());
+    }
+    if cli.migrate.is_some() {
+        let conflict = if !cli.paths.is_empty() {
+            Some("paths")
+        } else if cli.init {
+            Some("'--init'")
+        } else if cli.rules {
+            Some("'--rules'")
+        } else if cli.print_config {
+            Some("'--print-config'")
+        } else if cli.lsp {
+            Some("'--lsp'")
+        } else {
+            None
         };
-        for (index, value) in indices.zip(values) {
-            filters.push((
-                index,
-                RuleOverride {
-                    action,
-                    target: value.clone(),
-                },
+        if let Some(conflict) = conflict {
+            return Err(format!(
+                "the argument '--migrate <PATH>' cannot be used with {conflict}"
             ));
         }
     }
-    filters.sort_by_key(|(index, _)| *index);
-    filters.into_iter().map(|(_, filter)| filter).collect()
+    if cli.migrate_output.is_some() && cli.migrate.is_none() {
+        return Err("the argument '--migrate-output <PATH>' requires '--migrate <PATH>'".into());
+    }
+    if cli.force && cli.migrate_output.is_none() {
+        return Err("the argument '--force' requires '--migrate-output <PATH>'".into());
+    }
+    Ok(())
 }
 
 /// CLI flags that beat the config file (CLI > override > config > default).
@@ -574,13 +655,7 @@ fn cli_patch(cli: &Cli) -> LintPatch {
         compute_edit_info: cli.compute_edit_info.then_some(true),
     }
     .patch();
-    patch.project_analysis = if cli.project_analysis {
-        Some(true)
-    } else if cli.no_project_analysis {
-        Some(false)
-    } else {
-        None
-    };
+    patch.project_analysis = cli.project_analysis;
     patch.rule_overrides.clone_from(&cli.rule_filters);
     patch
 }
@@ -843,7 +918,7 @@ fn run_with_threads(cli: &Cli, request: RunRequest) -> CliResult<RunOutput> {
 }
 
 /// The formatter that `--formatter` names. Stylelint accepts any string and reports an
-/// error when it is none of its built-in formatters, so clap does not check the name.
+/// error when it is none of its built-in formatters, so the parser does not check the name.
 #[cfg(test)]
 fn checked_formatter(cli: &Cli) -> Result<Formatter, &'static str> {
     Formatter::from_name(cli.formatter_name()).ok_or_else(Formatter::invalid_option_message)
@@ -1267,7 +1342,7 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
         if cli.stdin {
             return Err(CliError::failure("No piped input for --stdin"));
         }
-        Cli::command().print_help().map_err(CliError::io)?;
+        print_help();
         return Ok(Exit::Ok);
     }
     let cwd = std::env::current_dir().map_err(CliError::io)?;
@@ -1403,6 +1478,13 @@ fn lint(mut cli: Cli) -> CliResult<Exit> {
     )
 }
 
+fn print_help() {
+    let parser = cli().version_parser(long("version").short('v').help("Print the version"));
+    if let Err(failure) = parser.run_inner(bpaf::Args::from(&["--help"]).set_name("oxstyle")) {
+        failure.print_message(100);
+    }
+}
+
 /// Runs the CLI and returns the process exit code.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> u8 {
     match Cli::try_parse_from(args) {
@@ -1413,15 +1495,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> u8 {
                 failure.exit_code()
             }
         },
-        Err(error) => {
-            // clap reports help/version on stdout (exit 0) and usage errors on
-            // stderr (exit 64).
-            let invalid = error.use_stderr();
-            if error.print().is_err() {
-                return EXIT_FAILURE;
-            }
-            if invalid { EXIT_USAGE } else { EXIT_OK }
-        }
+        Err(error) => error.report(),
     }
 }
 
